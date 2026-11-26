@@ -26,7 +26,10 @@ func Apply(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, error) 
 
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
-	if env != nil {
+	if env == nil {
+		env = &Env{}
+	}
+	{
 		e := *env
 		e.colType = func(name string) (types.Type, bool) {
 			if i, ok := resolveCol(idx, name); ok {
@@ -85,7 +88,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 			}
 		}
 		sort.SliceStable(filtered, func(i, j int) bool {
-			return less(idx, filtered[i], filtered[j], order)
+			return less(idx, filtered[i], filtered[j], order, env)
 		})
 	}
 
@@ -348,6 +351,9 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		return nullTruth(p.Op, v), nil
 	case tds.OpIn:
 		list, _ := p.Value.([]any)
+		if uuidOperandOf(env, p.LeftExpr, p.Column) {
+			return guidIn(v, list)
+		}
 		return inTruth(v, list, p.CaseSensitive), nil
 	case tds.OpLike:
 		pat := p.Value
@@ -374,6 +380,16 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 				return truthFalse, fmt.Errorf("exec: unknown column %q in WHERE", r.Name)
 			}
 			rhs = row[j]
+		}
+		lGUID, rGUID := uuidOperandOf(env, p.LeftExpr, p.Column), false
+		switch r := p.Value.(type) {
+		case *tds.ValueExpr:
+			rGUID = uuidOperandOf(env, r, "")
+		case tds.ColRef:
+			rGUID = uuidOperandOf(env, nil, r.Name)
+		}
+		if lGUID || rGUID {
+			return guidTruth(p.Op, v, rhs, lGUID, rGUID)
 		}
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
@@ -481,11 +497,11 @@ func satisfies(op tds.Op, c int) bool {
 	return false
 }
 
-func less(idx map[string]int, a, b []any, order []tds.OrderItem) bool {
+func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool {
 	for _, o := range order {
 		i := idx[o.Column]
-		c, ok := compareCS(a[i], b[i], o.CaseSensitive)
-		if !ok || c == 0 {
+		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
+		if c == 0 {
 			continue
 		}
 		if o.Desc {
@@ -494,6 +510,25 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem) bool {
 		return c < 0
 	}
 	return false
+}
+
+// orderCompare orders two sort keys as SQL Server does: NULL before every value, a uniqueidentifier by its bytes as they lie in memory, a pair it cannot compare as equal.
+func orderCompare(a, b any, exact, uuid bool) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	case uuid:
+		return strings.Compare(guidOrderKey(toStr(a)), guidOrderKey(toStr(b)))
+	}
+	c, ok := compareCS(a, b, exact)
+	if !ok {
+		return 0
+	}
+	return c
 }
 
 func compare(a, b any) (int, bool) { return compareCS(a, b, false) }

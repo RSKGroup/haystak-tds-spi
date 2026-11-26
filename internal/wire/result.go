@@ -73,11 +73,14 @@ func doneStatus(more bool) uint16 {
 }
 
 // BuildError builds an ERROR token + DONE(error) for a failed batch.
-func BuildError(msg string) []byte {
+func BuildError(msg string) []byte { return BuildErrorNumber(0, msg) }
+
+// BuildErrorNumber is BuildError with the error number SQL Server gives the failure (8169 for a text no uniqueidentifier reads).
+func BuildErrorNumber(number uint32, msg string) []byte {
 	var data []byte
-	data = append(data, 0, 0, 0, 0) // error number
-	data = append(data, 1)          // state
-	data = append(data, 16)         // severity/class
+	data = binary.LittleEndian.AppendUint32(data, number)
+	data = append(data, 1)  // state
+	data = append(data, 16) // severity/class
 	data = append(data, usVarchar(msg)...)
 	data = append(data, bVarchar("haystak")...) // server name
 	data = append(data, bVarchar("")...)        // proc name

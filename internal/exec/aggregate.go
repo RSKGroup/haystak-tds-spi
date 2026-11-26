@@ -123,7 +123,7 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 					rows[i] = []any{v}
 				}
 			}
-			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist)
+			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg))
 			if err != nil {
 				return nil, err
 			}
@@ -321,8 +321,8 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		}
 		sort.SliceStable(perm, func(a, b int) bool {
 			for j, o := range q.OrderBy {
-				c, ok := compareCS(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive)
-				if !ok || c == 0 {
+				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
+				if c == 0 {
 					continue
 				}
 				if o.Desc {
@@ -628,7 +628,7 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 			}
 			continue
 		}
-		v, err := computeAgg(it.Agg, it.Arg, it.Sep, idx, rows, it.AggDist)
+		v, err := computeAgg(it.Agg, it.Arg, it.Sep, idx, rows, it.AggDist, uuidOperandOf(env, nil, it.Arg))
 		if err != nil {
 			return nil, err
 		}
@@ -676,7 +676,7 @@ func groupingValue(gcols []string, isID bool, setCols map[string]bool) any {
 
 // computeAgg evaluates one aggregate function over a group's rows. arg is the column name ("*" or
 // "" for COUNT-all); idx is the pre-aggregation column index.
-func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct bool) (any, error) {
+func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid bool) (any, error) {
 	if distinct && arg != "" && arg != "*" {
 		if i, ok := resolveCol(idx, arg); ok {
 			seen := make(map[string]bool, len(rows))
@@ -819,7 +819,11 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				best = v
 				continue
 			}
-			if c, ok := compare(v, best); ok {
+			c, ok := compare(v, best)
+			if uuid {
+				c, ok = strings.Compare(guidOrderKey(toStr(v)), guidOrderKey(toStr(best))), true
+			}
+			if ok {
 				if (fn == tds.AggMin && c < 0) || (fn == tds.AggMax && c > 0) {
 					best = v
 				}

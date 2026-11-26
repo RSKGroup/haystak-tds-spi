@@ -55,6 +55,13 @@ func convertValue(v any, typ string, length, style int) any {
 	switch typ {
 	case "DATE", "DATETIME", "DATETIME2", "SMALLDATETIME", "TIME", "DATETIMEOFFSET":
 		return toDateValue(v, typ, length, style)
+	case "UNIQUEIDENTIFIER":
+		if s, ok := v.(string); ok {
+			if g, ok := readGUID(s); ok {
+				return g
+			}
+		}
+		return nil
 	}
 	if textType(typ) {
 		s := toStr(v)

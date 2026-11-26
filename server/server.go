@@ -296,13 +296,13 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	results, envDB, err := sess.ExecBatch(qctx, sql)
 	if err != nil {
 		s.logf("query error: %v", err)
-		_ = s.send(conn, wire.BuildError(err.Error()))
+		_ = s.send(conn, errorResponse(err))
 		return true
 	}
 	resp, err := buildResponse(results, envDB)
 	if err != nil {
 		s.logf("response error: %v", err)
-		_ = s.send(conn, wire.BuildError(err.Error()))
+		_ = s.send(conn, errorResponse(err))
 		return true
 	}
 	return s.send(conn, resp) == nil
@@ -363,4 +363,13 @@ func (s *Server) database() string {
 		return s.Database
 	}
 	return "master"
+}
+
+// errorResponse is the ERROR token for a failed statement, carrying the number SQL Server gives it when the error names one.
+func errorResponse(err error) []byte {
+	var numbered interface{ SQLNumber() int }
+	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 {
+		return wire.BuildErrorNumber(uint32(numbered.SQLNumber()), err.Error())
+	}
+	return wire.BuildError(err.Error())
 }

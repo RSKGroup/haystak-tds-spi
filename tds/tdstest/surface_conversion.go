@@ -10,6 +10,8 @@ var conversionCases = []Case{
 	{Element: "parser:TRY_CAST", Name: "TRY_CAST/ok", SQL: "SELECT TRY_CAST('42' AS INT)", Want: []any{42}},
 	{Element: "parser:TRY_CAST", Name: "TRY_CAST/fail", SQL: "SELECT TRY_CAST('x' AS INT)", Want: []any{P(isNull)}},
 	{Element: "parser:TRY_CONVERT", SQL: "SELECT TRY_CONVERT(INT,'42')", Want: []any{42}},
+	{Element: "parser:TRY_CAST", Name: "TRY_CAST/uniqueidentifier-braces-and-tail", SQL: "SELECT TRY_CAST('{f9bf2f19-a21a-47f8-9999-2f0deecb6afe}XX' AS uniqueidentifier)", Want: []any{"F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE"}},
+	{Element: "parser:TRY_CAST", Name: "TRY_CAST/uniqueidentifier-fail", SQL: "SELECT TRY_CAST('F9BF2F19-A21A-47F8-9999-2F0DEECB6AFG' AS uniqueidentifier)", Want: []any{P(isNull)}},
 	{Element: "parser:PARSE", SQL: "SELECT PARSE('42' AS INT)", Want: []any{42}},
 	{Element: "parser:TRY_PARSE", SQL: "SELECT TRY_PARSE('x' AS INT)", Want: []any{P(isNull)}},
 	{Element: "parser:CAST", Name: "CAST/date-drops-time", SQL: "SELECT CAST('1980-05-01 10:30' AS date)", Want: []any{dateIs(1980, 5, 1)}},
