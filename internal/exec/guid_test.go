@@ -226,3 +226,43 @@ func TestACastToUniqueidentifierReadsTheText(t *testing.T) {
 		}
 	}
 }
+
+// A GUID stored in lower case, or a cast of a text to uniqueidentifier, is read as a GUID too, on either side of the comparison.
+func TestAGUIDColumnHoldingLowerCaseAndACastCompareAsGUIDs(t *testing.T) {
+	cols := []catalog.Column{{Name: "t", Type: types.Type{Kind: types.String}}, {Name: "g", Type: types.Type{Kind: types.UUID}}}
+	data := [][]any{{"{" + strings.ToLower(guidA) + "}", strings.ToLower(guidA)}, {"xyz", guidB}}
+	run := func(q *tds.Query) (int, error) {
+		rs, err := Apply(cols, data, q)
+		if err != nil {
+			return 0, err
+		}
+		defer rs.Close()
+		n := 0
+		for rs.Next() {
+			n++
+		}
+		return n, nil
+	}
+	cast := &tds.ValueExpr{Kind: tds.ValCast, Cast: "UNIQUEIDENTIFIER", Left: &tds.ValueExpr{Kind: tds.ValCol, Col: "t"}}
+	if n, err := run(&tds.Query{Select: sel("g"), Where: pred("g", tds.OpEq, guidA)}); err != nil || n != 1 {
+		t.Errorf("a lower-case stored GUID against the upper-case text: %d rows, %v; want 1", n, err)
+	}
+	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{LeftExpr: cast, Op: tds.OpEq, Value: tds.ColRef{Name: "g"}}}}); err != nil || n != 1 {
+		t.Errorf("cast(t as uniqueidentifier) = g: %d rows, %v; want 1 (the second row's text is no GUID: NULL, unknown)", n, err)
+	}
+	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{Column: "g", Op: tds.OpEq, Value: cast}}}); err != nil || n != 1 {
+		t.Errorf("g = cast(t as uniqueidentifier): %d rows, %v; want 1", n, err)
+	}
+	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{LeftExpr: cast, Op: tds.OpEq, Value: "{" + guidA + "}"}}}); err != nil || n != 1 {
+		t.Errorf("cast(t as uniqueidentifier) = '{...}': %d rows, %v; want 1", n, err)
+	}
+	for _, c := range []struct {
+		n    int64
+		want string
+	}{{12, "tinyint"}, {255, "tinyint"}, {256, "smallint"}, {-1, "smallint"}, {40000, "int"}, {5000000000, "bigint"}} {
+		_, err := runGUID(guidPred(tds.OpEq, c.n))
+		if err == nil || !strings.HasSuffix(err.Error(), "incompatible with "+c.want) {
+			t.Errorf("g = %d: %v; want a clash with %s", c.n, err, c.want)
+		}
+	}
+}
