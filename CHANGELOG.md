@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.14.0 - 2026-11-26
 
 **A uniqueidentifier is compared, tested, ordered and cast as SQL Server does.** A comparison, IN or BETWEEN with a uniqueidentifier column compared its text with the other side's text, so a GUID written in braces (`'{F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE}'`) or followed by more text (`'...6AFEXX'`) found nothing where SQL Server finds the row, and a text that is no GUID (`'xyz'`, no dashes, a moved dash, a `G`, a leading space, an empty text, one brace) found nothing or the other members where SQL Server stops with error 8169. The other side is now read as SQL Server reads it (8-4-4-4-12 hex digits, in braces or not, the characters after the 36 ignored, either case), every member of an IN list is read before the first is compared, and a number beside a GUID is error 206 (`Operand type clash: uniqueidentifier is incompatible with tinyint`). `<`, `>`, `<=`, `>=`, ORDER BY, MIN and MAX order a uniqueidentifier by its bytes as they lie in memory, the last group first, as SQL Server does, where they ordered the text. `TRY_CAST(x AS uniqueidentifier)` answers the GUID, in upper case, for a text SQL Server reads and NULL for any other, where it answered the text as written.
 
