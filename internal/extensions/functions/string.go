@@ -16,13 +16,18 @@ import (
 
 func init() {
 	// LEN counts characters, not bytes, and ignores trailing spaces, as SQL Server does.
-	register("LEN", func(a []any) any { return sqlvalue.Len(argStr(a, 0)) })
+	register("LEN", func(a []any) any {
+		if s, ok := textOrNull(a, 0); ok {
+			return sqlvalue.Len(s)
+		}
+		return nil
+	})
 	register("DATALEN", func(a []any) any { return int64(len(argStr(a, 0))) })
 	register("UPPER", func(a []any) any { return strings.ToUpper(argStr(a, 0)) })
 	register("LOWER", func(a []any) any { return strings.ToLower(argStr(a, 0)) })
-	register("LTRIM", func(a []any) any { return sqlvalue.LTrim(argStr(a, 0)) })
-	register("RTRIM", func(a []any) any { return sqlvalue.RTrim(argStr(a, 0)) })
-	register("TRIM", func(a []any) any { return sqlvalue.Trim(argStr(a, 0)) })
+	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })
+	register("RTRIM", func(a []any) any { return textFn(a, sqlvalue.RTrim) })
+	register("TRIM", func(a []any) any { return textFn(a, sqlvalue.Trim) })
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
 		for _, v := range a {
@@ -34,7 +39,12 @@ func init() {
 	})
 	register("REPLACE", func(a []any) any {
 		if len(a) == 3 {
-			return sqlvalue.Replace(toStr(a[0]), toStr(a[1]), toStr(a[2]))
+			s, ok0 := textOrNull(a, 0)
+			find, ok1 := textOrNull(a, 1)
+			repl, ok2 := textOrNull(a, 2)
+			if ok0 && ok1 && ok2 {
+				return sqlvalue.Replace(s, find, repl)
+			}
 		}
 		return nil
 	})
@@ -67,8 +77,13 @@ func init() {
 		if len(a) < 2 {
 			return nil
 		}
+		find, ok0 := textOrNull(a, 0)
+		s, ok1 := textOrNull(a, 1)
+		if !ok0 || !ok1 {
+			return nil
+		}
 		start, _ := argInt(a, 2)
-		return sqlvalue.CharIndex(argStr(a, 0), argStr(a, 1), start)
+		return sqlvalue.CharIndex(find, s, start)
 	})
 	register("LEFT", func(a []any) any { return leftRight(a, true) })
 	register("RIGHT", func(a []any) any { return leftRight(a, false) })
@@ -98,7 +113,7 @@ func init() {
 		}
 		return string(s[:st]) + argStr(a, 3) + string(s[end:])
 	})
-	register("REVERSE", func(a []any) any { return sqlvalue.Reverse(argStr(a, 0)) })
+	register("REVERSE", func(a []any) any { return textFn(a, sqlvalue.Reverse) })
 	register("SPACE", func(a []any) any {
 		n, ok := argInt(a, 0)
 		if !ok || n <= 0 {

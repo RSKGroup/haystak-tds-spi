@@ -11,6 +11,7 @@ package functions
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -50,4 +51,37 @@ func toStr(v any) string {
 		return s
 	}
 	return ""
+}
+
+// textOrNull reads the i-th argument as the text SQL Server converts it to; ok is false for NULL.
+func textOrNull(a []any, i int) (string, bool) {
+	if i >= len(a) {
+		return "", false
+	}
+	switch v := a[i].(type) {
+	case nil:
+		return "", false
+	case string:
+		return v, true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case int:
+		return strconv.Itoa(v), true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case bool:
+		if v {
+			return "1", true
+		}
+		return "0", true
+	}
+	return "", true
+}
+
+// textFn applies a text function to the first argument, NULL for NULL.
+func textFn(a []any, f func(string) string) any {
+	if s, ok := textOrNull(a, 0); ok {
+		return f(s)
+	}
+	return nil
 }
