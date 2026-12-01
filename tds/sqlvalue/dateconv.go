@@ -1,7 +1,7 @@
 // Copyright 2026 RSKGroup, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-package functions
+package sqlvalue
 
 import (
 	"fmt"
@@ -232,3 +232,5 @@ func FormatDate(t time.Time, style int) (string, bool) {
 	}
 	return "", false
 }
+
+func daysInMonth(y int, m time.Month) int { return time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day() }

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 func init() {
@@ -146,7 +148,7 @@ func argTime(a []any, i int) (time.Time, bool) {
 }
 
 // parseTime reads a date argument given as text, as SQL Server's implicit conversion does (mdy).
-func parseTime(s string) (time.Time, bool) { return ParseDate(s, NoStyle) }
+func parseTime(s string) (time.Time, bool) { return sqlvalue.ParseDate(s, sqlvalue.NoStyle) }
 
 // normDatePart folds datepart abbreviations (yy, mm, dd) to a canonical token.
 func normDatePart(s string) string {

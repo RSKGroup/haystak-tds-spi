@@ -14,6 +14,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -23,7 +24,7 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 	if err != nil {
 		return nil, err
 	}
-	style := functions.NoStyle
+	style := sqlvalue.NoStyle
 	if len(ve.Args) > 0 {
 		sv, err := evalValue(idx, row, ve.Args[0], env)
 		if err != nil {
@@ -33,7 +34,7 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			style = int(n)
 		}
 	}
-	if t, ok := v.(time.Time); ok && style == functions.NoStyle && textType(ve.Cast) {
+	if t, ok := v.(time.Time); ok && style == sqlvalue.NoStyle && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
 		return convertValue(defaultText(t, src, scale), ve.Cast, ve.CastLen, style), nil
 	}
@@ -65,8 +66,8 @@ func convertValue(v any, typ string, length, style int) any {
 	}
 	if textType(typ) {
 		s := toStr(v)
-		if t, ok := v.(time.Time); ok && style != functions.NoStyle {
-			if f, ok := functions.FormatDate(t, style); ok {
+		if t, ok := v.(time.Time); ok && style != sqlvalue.NoStyle {
+			if f, ok := sqlvalue.FormatDate(t, style); ok {
 				s = f
 			}
 		}
@@ -97,7 +98,7 @@ func toDateValue(v any, typ string, scale, style int) any {
 				x = x[:m[0]]
 			}
 		}
-		p, ok := functions.ParseDate(x, style)
+		p, ok := sqlvalue.ParseDate(x, style)
 		if !ok {
 			return nil
 		}
@@ -211,7 +212,7 @@ func defaultText(t time.Time, typ string, scale int) string {
 	case "datetimeoffset":
 		return t.Format("2006-01-02 15:04:05") + fraction(t, scale) + t.Format(" -07:00")
 	}
-	s, _ := functions.FormatDate(t, 0)
+	s, _ := sqlvalue.FormatDate(t, 0)
 	return s
 }
 

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -668,7 +668,7 @@ func cmpTime(a, b time.Time) int {
 }
 
 // parseCompareTime reads text as SQL Server's implicit conversion does (mdy), so '01/01/2025' compares as a date.
-func parseCompareTime(s string) (time.Time, bool) { return functions.ParseDate(s, functions.NoStyle) }
+func parseCompareTime(s string) (time.Time, bool) { return sqlvalue.ParseDate(s, sqlvalue.NoStyle) }
 
 func isBoolType(v any) bool { _, ok := v.(bool); return ok }
 
