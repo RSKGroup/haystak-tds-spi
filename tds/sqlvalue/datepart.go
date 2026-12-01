@@ -114,7 +114,7 @@ func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
 		out = t.AddDate(0, 0, int(days))
 	default:
 		perSecond := map[string]int64{"hour": 0, "minute": 0, "second": 1, "millisecond": 1e3, "microsecond": 1e6, "nanosecond": 1e9}[name]
-		secs, nanos := n, int64(0)
+		var secs, nanos int64
 		switch name {
 		case "hour":
 			if n > math.MaxInt64/3600 || n < math.MinInt64/3600 {

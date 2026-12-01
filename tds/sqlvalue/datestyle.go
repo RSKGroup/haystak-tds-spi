@@ -109,7 +109,7 @@ func hijriParts(t time.Time) (day, month, year int, ok bool) {
 func hijriDate(t time.Time, layout string, wide bool) (string, error) {
 	day, month, year, ok := hijriParts(t)
 	if !ok {
-		return "", fmt.Errorf("The date provided is before the start of the Hijri calendar which in Microsoft's 'Kuwaiti Algorithm' is July 15th, 622 C.E. (Julian calendar) or July 18th, 622 C.E (proleptic Gregorian calendar).")
+		return "", sqlServerError("The date provided is before the start of the Hijri calendar which in Microsoft's 'Kuwaiti Algorithm' is July 15th, 622 C.E. (Julian calendar) or July 18th, 622 C.E (proleptic Gregorian calendar).")
 	}
 	if layout == "hijri131" {
 		return fmt.Sprintf("%2d/%02d/%04d", day, month, year), nil
@@ -130,6 +130,11 @@ func init() {
 		dateStyles[style] = dateStyles[want]
 	}
 }
+
+// sqlServerError is the text SQL Server gives an error, which keeps its capital and its full stop.
+type sqlServerError string
+
+func (e sqlServerError) Error() string { return string(e) }
 
 // HijriToGregorian is the Gregorian day the Kuwaiti algorithm gives a Hijri day; false for a day the calendar does not have.
 func HijriToGregorian(year, month, day int) (time.Time, bool) {
@@ -169,7 +174,7 @@ func FormatDateAs(t time.Time, kind string, scale, style int, wide bool) (string
 	}
 	spec, known := dateStyles[style]
 	if !known {
-		return "", fmt.Errorf("%d is not a valid style number when converting from %s to a character string.", style, kind)
+		return "", sqlServerError(fmt.Sprintf("%d is not a valid style number when converting from %s to a character string.", style, kind))
 	}
 	hasDate, hasClock := spec.date != "", spec.clock != clockNone
 	digits := scale
@@ -180,16 +185,16 @@ func FormatDateAs(t time.Time, kind string, scale, style int, wide bool) (string
 	case "date":
 		switch {
 		case style == 14 || style == 114:
-			return "", fmt.Errorf("%d is not a valid style number when converting from date to a character string.", style)
+			return "", sqlServerError(fmt.Sprintf("%d is not a valid style number when converting from date to a character string.", style))
 		case spec.clock == clockCompact:
 			return "000000", nil
 		case !hasDate:
-			return "", fmt.Errorf("Error converting data type date to varchar.")
+			return "", sqlServerError("Error converting data type date to varchar.")
 		}
 		return stylePart(t, spec.date, wide)
 	case "time":
 		if !hasClock || spec.clock == clockCompact {
-			return "", fmt.Errorf("Error converting data type time to varchar.")
+			return "", sqlServerError("Error converting data type time to varchar.")
 		}
 		return clockText(t, kind, spec, style, digits, true), nil
 	}
