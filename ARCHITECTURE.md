@@ -44,6 +44,10 @@ Aggregates are an `AggFunc` enum spanning `tds`, the parser, and `internal/exec`
 parser support, not just registration: reserved-keyword names (`LEFT`/`RIGHT`), datepart keywords
 (`DATEADD`/`DATEPART`), `IIF` (desugars to `CASE`), and `TRY_CAST`/`TRY_CONVERT`.
 
+## Pure value functions: `tds/sqlvalue`
+
+What is a function of values alone (date text by CONVERT style, the datepart functions, LEN, TRIM, REPLACE and the like) lives in the exported package `tds/sqlvalue`, which reads no catalog, session or store, so the registry in `internal/extensions/functions` and any other evaluator of T-SQL answer from one implementation. `tds/sqlvalue/sqlvaluetest` is a table of expressions with the text SQL Server prints for each; a suite that runs it shows a difference as a failing case on the side that drifted.
+
 ## The seam
 
 The engine implements `routines.Runner` and hands it to the feature packages:

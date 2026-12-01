@@ -37,6 +37,8 @@ Three things take more than a registration:
 - **Aggregates**: add an `AggFunc` value in `tds`, an entry in the `aggByName` map in
   `internal/exec/aggregate.go`, and the computation alongside it.
 
+A function that is a pure function of its values belongs in `tds/sqlvalue` (documented in one line, no dependency, no catalog or session), called from its registration; add its cases to `tds/sqlvalue/sqlvaluetest` with the text SQL Server prints, and the gateway's `internal/engine` suite runs them.
+
 Keep each SQL Server surface's own mapping: `COL_LENGTH`, `sys.columns.max_length`, `sp_columns` LENGTH,
 and `CHARACTER_MAXIMUM_LENGTH` each own their length logic. Do not fold superficially-similar functions
 into one shared helper just because their bodies match today — distinct surfaces evolve independently.
