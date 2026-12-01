@@ -34,9 +34,14 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			style = int(n)
 		}
 	}
-	if t, ok := v.(time.Time); ok && style == sqlvalue.NoStyle && textType(ve.Cast) {
+	if t, ok := v.(time.Time); ok && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
-		return convertValue(defaultText(t, src, scale), ve.Cast, ve.CastLen, style), nil
+		if style == sqlvalue.NoStyle {
+			return convertValue(defaultText(t, src, scale), ve.Cast, ve.CastLen, style), nil
+		}
+		if text, err := sqlvalue.FormatDateAs(t, src, scale, style, ve.Cast == "NVARCHAR" || ve.Cast == "NCHAR"); err == nil {
+			return convertValue(text, ve.Cast, ve.CastLen, sqlvalue.NoStyle), nil
+		}
 	}
 	return convertValue(v, ve.Cast, ve.CastLen, style), nil
 }
@@ -114,21 +119,19 @@ func toDateValue(v any, typ string, scale, style int) any {
 	default:
 		return nil
 	}
+	kind := strings.ToLower(typ)
 	switch typ {
 	case "DATE":
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 	case "TIME":
-		t = roundScale(t, scale)
+		t = sqlvalue.RoundTime(t, kind, scale)
 		return time.Date(1900, 1, 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
-	case "DATETIME2":
-		return roundScale(t, scale)
 	case "DATETIMEOFFSET":
 		if _, off := t.Zone(); off == 0 {
 			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.FixedZone("", 0))
 		}
-		return roundScale(t, scale)
 	}
-	return t
+	return sqlvalue.RoundTime(t, kind, scale)
 }
 
 func offsetSeconds(s string) int {
@@ -143,18 +146,6 @@ func offsetSeconds(s string) int {
 	hh, _ := strconv.Atoi(h)
 	mm, _ := strconv.Atoi(m)
 	return sign * (hh*3600 + mm*60)
-}
-
-// roundScale rounds t to scale fractional-second digits, as a time(n) or datetime2(n) value holds it.
-func roundScale(t time.Time, scale int) time.Time {
-	if scale < 0 || scale >= 9 {
-		return t
-	}
-	unit := time.Duration(1)
-	for i := scale; i < 9; i++ {
-		unit *= 10
-	}
-	return t.Round(unit)
 }
 
 // temporalType is the SQL type a datetime-valued expression has, with its scale, for CAST's default text.

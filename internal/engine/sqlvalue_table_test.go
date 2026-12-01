@@ -16,18 +16,17 @@ import (
 
 // gatewayDrift names each case this engine answers differently from SQL Server and why; a case that starts to agree must leave the list.
 var gatewayDrift = map[string]string{
-	"read smalldatetime rounds to the minute": "a smalldatetime is not rounded to the minute",
-	"ROUND(2.675, 2)":                         "a decimal is held as a float64, so its scale and its rounding are lost",
-	"ROUND(2.5, 0)":                           "a decimal is held as a float64, so its scale and its rounding are lost",
-	"ROUND(-2.5, 0)":                          "a decimal is held as a float64, so its scale and its rounding are lost",
-	"ROUND(1234.5678, -2)":                    "a decimal is held as a float64, so its scale and its rounding are lost",
-	"ROUND(2.567, 1, 1)":                      "a decimal is held as a float64, so its scale and its rounding are lost",
-	"ABS(-2.50)":                              "a decimal is held as a float64, so its scale and its rounding are lost",
-	"SIGN(2.50)":                              "a decimal is held as a float64, so its scale and its rounding are lost",
-	"POWER(2.5, 2)":                           "a decimal is held as a float64, so its scale and its rounding are lost",
-	"5 / 2.0":                                 "a decimal is held as a float64, so its scale and its rounding are lost",
-	"CAST(2.345 AS decimal(10,2))":            "a decimal is held as a float64, so its scale and its rounding are lost",
-	"CAST(2.50 AS varchar(10))":               "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ROUND(2.675, 2)":              "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ROUND(2.5, 0)":                "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ROUND(-2.5, 0)":               "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ROUND(1234.5678, -2)":         "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ROUND(2.567, 1, 1)":           "a decimal is held as a float64, so its scale and its rounding are lost",
+	"ABS(-2.50)":                   "a decimal is held as a float64, so its scale and its rounding are lost",
+	"SIGN(2.50)":                   "a decimal is held as a float64, so its scale and its rounding are lost",
+	"POWER(2.5, 2)":                "a decimal is held as a float64, so its scale and its rounding are lost",
+	"5 / 2.0":                      "a decimal is held as a float64, so its scale and its rounding are lost",
+	"CAST(2.345 AS decimal(10,2))": "a decimal is held as a float64, so its scale and its rounding are lost",
+	"CAST(2.50 AS varchar(10))":    "a decimal is held as a float64, so its scale and its rounding are lost",
 }
 
 func printed(v any) string {
