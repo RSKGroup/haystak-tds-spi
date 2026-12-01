@@ -59,7 +59,7 @@ func TestFormatDateWritesTextAsConvertDoes(t *testing.T) {
 		112: "20261201",
 		121: "2026-12-01 15:04:05.123",
 		126: "2026-12-01T15:04:05.123",
-		127: "2026-12-01T15:04:05.123Z",
+		127: "2026-12-01T15:04:05.123",
 	}
 	for style, w := range want {
 		if got, ok := FormatDate(at, style); !ok || got != w {

@@ -9,7 +9,7 @@ func TestTextFunctionsFoldASCIICase(t *testing.T) {
 	if got := Replace("Smith and SMITH, smithy", "smith", "Jones"); got != "Jones and Jones, Jonesy" {
 		t.Errorf("Replace = %q", got)
 	}
-	if got := Replace("Émile émile", "émile", "x"); got != "Émile x" {
+	if got := Replace("\u00c9mile \u00e9mile", "\u00e9mile", "x"); got != "\u00c9mile x" {
 		t.Errorf("Replace must fold A-Z only, got %q", got)
 	}
 	if got := Replace("abc", "", "x"); got != "abc" {
@@ -30,13 +30,13 @@ func TestTextFunctionsCountCharactersNotBytes(t *testing.T) {
 	if got := Len("  ab "); got != 4 {
 		t.Errorf("Len = %d, want 4", got)
 	}
-	if got := Len("é"); got != 1 {
+	if got := Len("\u00e9"); got != 1 {
 		t.Errorf("Len of one accented letter = %d", got)
 	}
-	if got := Reverse("héllo"); got != "olléh" {
+	if got := Reverse("h\u00e9llo"); got != "oll\u00e9h" {
 		t.Errorf("Reverse = %q", got)
 	}
-	if got := CharIndex("é", "caféé", 5); got != 5 {
+	if got := CharIndex("\u00e9", "caf\u00e9\u00e9", 5); got != 5 {
 		t.Errorf("CharIndex = %d, want 5", got)
 	}
 	for _, c := range []struct {
@@ -66,7 +66,7 @@ func TestTrimRemovesSpacesOnly(t *testing.T) {
 }
 
 func TestCharIsCodePage1252(t *testing.T) {
-	for n, want := range map[int64]string{65: "A", 200: "È", 128: "€", 159: "Ÿ", 129: "\u0081"} {
+	for n, want := range map[int64]string{65: "A", 200: "\u00c8", 128: "\u20ac", 159: "\u0178", 129: "\u0081"} {
 		if got, ok := Char(n); !ok || got != want {
 			t.Errorf("Char(%d) = %q, %v, want %q", n, got, ok, want)
 		}

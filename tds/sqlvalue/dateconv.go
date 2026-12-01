@@ -4,7 +4,6 @@
 package sqlvalue
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -148,89 +147,10 @@ func monthNumber(s string) (int, bool) {
 	return 0, false
 }
 
-// FormatDate writes t as CONVERT(varchar, t, style) does; ok is false for a style it does not know.
+// FormatDate writes t as CONVERT(varchar, t, style) does for a datetime; ok is false for a style it does not know.
 func FormatDate(t time.Time, style int) (string, bool) {
-	y, mo, d := t.Date()
-	h, mi, s := t.Clock()
-	ms := t.Nanosecond() / 1e6
-	yy, mon := y%100, monthAbbr[mo-1]
-	h12, ampm := h%12, "AM"
-	if h12 == 0 {
-		h12 = 12
-	}
-	if h >= 12 {
-		ampm = "PM"
-	}
-	switch style {
-	case 0, 100:
-		return fmt.Sprintf("%s %2d %d %2d:%02d%s", mon, d, y, h12, mi, ampm), true
-	case 1:
-		return fmt.Sprintf("%02d/%02d/%02d", mo, d, yy), true
-	case 101:
-		return fmt.Sprintf("%02d/%02d/%04d", mo, d, y), true
-	case 2:
-		return fmt.Sprintf("%02d.%02d.%02d", yy, mo, d), true
-	case 102:
-		return fmt.Sprintf("%04d.%02d.%02d", y, mo, d), true
-	case 3:
-		return fmt.Sprintf("%02d/%02d/%02d", d, mo, yy), true
-	case 103:
-		return fmt.Sprintf("%02d/%02d/%04d", d, mo, y), true
-	case 4:
-		return fmt.Sprintf("%02d.%02d.%02d", d, mo, yy), true
-	case 104:
-		return fmt.Sprintf("%02d.%02d.%04d", d, mo, y), true
-	case 5:
-		return fmt.Sprintf("%02d-%02d-%02d", d, mo, yy), true
-	case 105:
-		return fmt.Sprintf("%02d-%02d-%04d", d, mo, y), true
-	case 6:
-		return fmt.Sprintf("%02d %s %02d", d, mon, yy), true
-	case 106:
-		return fmt.Sprintf("%02d %s %04d", d, mon, y), true
-	case 7:
-		return fmt.Sprintf("%s %02d, %02d", mon, d, yy), true
-	case 107:
-		return fmt.Sprintf("%s %02d, %04d", mon, d, y), true
-	case 8, 24, 108:
-		return fmt.Sprintf("%02d:%02d:%02d", h, mi, s), true
-	case 9, 109:
-		return fmt.Sprintf("%s %2d %d %2d:%02d:%02d:%03d%s", mon, d, y, h12, mi, s, ms, ampm), true
-	case 10:
-		return fmt.Sprintf("%02d-%02d-%02d", mo, d, yy), true
-	case 110:
-		return fmt.Sprintf("%02d-%02d-%04d", mo, d, y), true
-	case 11:
-		return fmt.Sprintf("%02d/%02d/%02d", yy, mo, d), true
-	case 111:
-		return fmt.Sprintf("%04d/%02d/%02d", y, mo, d), true
-	case 12:
-		return fmt.Sprintf("%02d%02d%02d", yy, mo, d), true
-	case 112:
-		return fmt.Sprintf("%04d%02d%02d", y, mo, d), true
-	case 13, 113:
-		return fmt.Sprintf("%02d %s %04d %02d:%02d:%02d:%03d", d, mon, y, h, mi, s, ms), true
-	case 14, 114:
-		return fmt.Sprintf("%02d:%02d:%02d:%03d", h, mi, s, ms), true
-	case 20, 120:
-		return fmt.Sprintf("%04d-%02d-%02d %02d:%02d:%02d", y, mo, d, h, mi, s), true
-	case 21, 25, 121:
-		return fmt.Sprintf("%04d-%02d-%02d %02d:%02d:%02d.%03d", y, mo, d, h, mi, s, ms), true
-	case 22:
-		return fmt.Sprintf("%02d/%02d/%02d %2d:%02d:%02d %s", mo, d, yy, h12, mi, s, ampm), true
-	case 23:
-		return fmt.Sprintf("%04d-%02d-%02d", y, mo, d), true
-	case 126, 127:
-		out := fmt.Sprintf("%04d-%02d-%02dT%02d:%02d:%02d", y, mo, d, h, mi, s)
-		if ms != 0 {
-			out += fmt.Sprintf(".%03d", ms)
-		}
-		if style == 127 {
-			out += "Z"
-		}
-		return out, true
-	}
-	return "", false
+	s, err := FormatDateAs(t, "datetime", 3, style, false)
+	return s, err == nil
 }
 
 func daysInMonth(y int, m time.Month) int { return time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day() }
