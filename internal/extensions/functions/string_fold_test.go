@@ -3,16 +3,20 @@
 
 package functions
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+)
 
 func TestStringSearchFunctionsFoldASCIICase(t *testing.T) {
-	if got := replaceFold("Smith and SMITH, smithy", "smith", "Jones"); got != "Jones and Jones, Jonesy" {
+	if got := sqlvalue.Replace("Smith and SMITH, smithy", "smith", "Jones"); got != "Jones and Jones, Jonesy" {
 		t.Errorf("REPLACE = %q", got)
 	}
-	if got := replaceFold("Émile émile", "émile", "x"); got != "Émile x" {
+	if got := sqlvalue.Replace("Émile émile", "émile", "x"); got != "Émile x" {
 		t.Errorf("REPLACE must fold A-Z only, got %q", got)
 	}
-	if got := replaceFold("abc", "", "x"); got != "abc" {
+	if got := sqlvalue.Replace("abc", "", "x"); got != "abc" {
 		t.Errorf("REPLACE with an empty pattern must return the input, got %q", got)
 	}
 	if got := registry["REPLACE"]([]any{"Mr SMITH", "smith", "Jones"}); got != "Mr Jones" {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,13 +16,13 @@ import (
 
 func init() {
 	// LEN counts characters, not bytes, and ignores trailing spaces, as SQL Server does.
-	register("LEN", func(a []any) any { return int64(utf8.RuneCountInString(strings.TrimRight(argStr(a, 0), " "))) })
+	register("LEN", func(a []any) any { return sqlvalue.Len(argStr(a, 0)) })
 	register("DATALEN", func(a []any) any { return int64(len(argStr(a, 0))) })
 	register("UPPER", func(a []any) any { return strings.ToUpper(argStr(a, 0)) })
 	register("LOWER", func(a []any) any { return strings.ToLower(argStr(a, 0)) })
-	register("LTRIM", func(a []any) any { return strings.TrimLeft(argStr(a, 0), " ") })
-	register("RTRIM", func(a []any) any { return strings.TrimRight(argStr(a, 0), " ") })
-	register("TRIM", func(a []any) any { return strings.TrimSpace(argStr(a, 0)) })
+	register("LTRIM", func(a []any) any { return sqlvalue.LTrim(argStr(a, 0)) })
+	register("RTRIM", func(a []any) any { return sqlvalue.RTrim(argStr(a, 0)) })
+	register("TRIM", func(a []any) any { return sqlvalue.Trim(argStr(a, 0)) })
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
 		for _, v := range a {
@@ -33,7 +34,7 @@ func init() {
 	})
 	register("REPLACE", func(a []any) any {
 		if len(a) == 3 {
-			return replaceFold(toStr(a[0]), toStr(a[1]), toStr(a[2]))
+			return sqlvalue.Replace(toStr(a[0]), toStr(a[1]), toStr(a[2]))
 		}
 		return nil
 	})
@@ -66,25 +67,8 @@ func init() {
 		if len(a) < 2 {
 			return nil
 		}
-		sub, s := argStr(a, 0), argStr(a, 1)
-		if sub == "" {
-			return int64(0)
-		}
-		start := 1
-		if n, ok := argInt(a, 2); ok && n > 1 {
-			start = int(n)
-		}
-		rs := []rune(s)
-		if start > len(rs) {
-			return int64(0)
-		}
-		tail := string(rs[start-1:])
-		// ASCII folding keeps byte offsets, so the match's byte index maps back through the unfolded tail.
-		idx := strings.Index(fold.Key(tail), fold.Key(sub))
-		if idx < 0 {
-			return int64(0)
-		}
-		return int64(start + utf8.RuneCountInString(tail[:idx]))
+		start, _ := argInt(a, 2)
+		return sqlvalue.CharIndex(argStr(a, 0), argStr(a, 1), start)
 	})
 	register("LEFT", func(a []any) any { return leftRight(a, true) })
 	register("RIGHT", func(a []any) any { return leftRight(a, false) })
@@ -114,13 +98,7 @@ func init() {
 		}
 		return string(s[:st]) + argStr(a, 3) + string(s[end:])
 	})
-	register("REVERSE", func(a []any) any {
-		r := []rune(argStr(a, 0))
-		for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
-			r[i], r[j] = r[j], r[i]
-		}
-		return string(r)
-	})
+	register("REVERSE", func(a []any) any { return sqlvalue.Reverse(argStr(a, 0)) })
 	register("SPACE", func(a []any) any {
 		n, ok := argInt(a, 0)
 		if !ok || n <= 0 {
@@ -140,10 +118,13 @@ func init() {
 	})
 	register("CHAR", func(a []any) any {
 		n, ok := argInt(a, 0)
-		if !ok || n < 0 || n > 255 {
+		if !ok {
 			return nil
 		}
-		return string([]byte{byte(n)})
+		if c, ok := sqlvalue.Char(n); ok {
+			return c
+		}
+		return nil
 	})
 	register("UNICODE", func(a []any) any {
 		s := argStr(a, 0)
@@ -438,20 +419,3 @@ func substr(str string, start, length int) string {
 }
 
 // replaceFold finds matches under the default collation and keeps the unmatched text as stored; ASCII folding preserves byte offsets.
-func replaceFold(s, old, repl string) string {
-	if old == "" {
-		return s
-	}
-	ks, ko := fold.Key(s), fold.Key(old)
-	var b strings.Builder
-	for {
-		i := strings.Index(ks, ko)
-		if i < 0 {
-			b.WriteString(s)
-			return b.String()
-		}
-		b.WriteString(s[:i])
-		b.WriteString(repl)
-		s, ks = s[i+len(old):], ks[i+len(old):]
-	}
-}
