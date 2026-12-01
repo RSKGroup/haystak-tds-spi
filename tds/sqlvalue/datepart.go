@@ -1,0 +1,191 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package sqlvalue
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"time"
+)
+
+// ErrDateRange is the error of a date function whose result lies outside years 1 to 9999 or outside what the count can hold.
+var ErrDateRange = errors.New("the result is outside the range of dates SQL Server holds")
+
+// ErrDatePart is the error of a datepart that T-SQL does not know.
+var ErrDatePart = errors.New("unknown datepart")
+
+var dateParts = map[string]string{
+	"year": "year", "yy": "year", "yyyy": "year",
+	"quarter": "quarter", "qq": "quarter", "q": "quarter",
+	"month": "month", "mm": "month", "m": "month",
+	"dayofyear": "dayofyear", "dy": "dayofyear", "y": "dayofyear",
+	"day": "day", "dd": "day", "d": "day",
+	"week": "week", "wk": "week", "ww": "week",
+	"weekday": "weekday", "dw": "weekday", "w": "weekday",
+	"hour": "hour", "hh": "hour",
+	"minute": "minute", "mi": "minute", "n": "minute",
+	"second": "second", "ss": "second", "s": "second",
+	"millisecond": "millisecond", "ms": "millisecond",
+	"microsecond": "microsecond", "mcs": "microsecond",
+	"nanosecond": "nanosecond", "ns": "nanosecond",
+}
+
+// DatePartName is the canonical name of a datepart keyword or abbreviation, in any case; false for a word that is no datepart.
+func DatePartName(word string) (string, bool) {
+	name, ok := dateParts[strings.ToLower(word)]
+	return name, ok
+}
+
+// DatePart is DATEPART(part, t) with DATEFIRST 7: Sunday is weekday 1 and week 1 is the week that holds January 1.
+func DatePart(part string, t time.Time) (int64, bool) {
+	name, ok := DatePartName(part)
+	if !ok {
+		return 0, false
+	}
+	switch name {
+	case "year":
+		return int64(t.Year()), true
+	case "quarter":
+		return int64((t.Month()-1)/3 + 1), true
+	case "month":
+		return int64(t.Month()), true
+	case "dayofyear":
+		return int64(t.YearDay()), true
+	case "day":
+		return int64(t.Day()), true
+	case "week":
+		jan1 := time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC).Weekday()
+		return int64((t.YearDay()-1+int(jan1))/7 + 1), true
+	case "weekday":
+		return int64(t.Weekday()) + 1, true
+	case "hour":
+		return int64(t.Hour()), true
+	case "minute":
+		return int64(t.Minute()), true
+	case "second":
+		return int64(t.Second()), true
+	case "millisecond":
+		return int64(t.Nanosecond() / 1e6), true
+	case "microsecond":
+		return int64(t.Nanosecond() / 1e3), true
+	}
+	return int64(t.Nanosecond()), true
+}
+
+// maxDays bounds the days a DATEADD may move a date, past which the year is outside 1 to 9999 whatever the date.
+const maxDays = 4000000
+
+// DateAdd is DATEADD(part, n, t): a month, quarter or year clamps to the last day of the month it lands in, and a result outside years 1 to 9999 is ErrDateRange.
+func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
+	name, ok := DatePartName(part)
+	if !ok {
+		return time.Time{}, ErrDatePart
+	}
+	var out time.Time
+	switch name {
+	case "year", "quarter", "month":
+		per := map[string]int64{"year": 12, "quarter": 3, "month": 1}[name]
+		if n > math.MaxInt32 || n < math.MinInt32 {
+			return time.Time{}, ErrDateRange
+		}
+		total := int64(t.Year())*12 + int64(t.Month()-1) + n*per
+		y, m := total/12, time.Month(total%12+1)
+		if total < 0 || y < 1 || y > 9999 {
+			return time.Time{}, ErrDateRange
+		}
+		d := t.Day()
+		if dim := daysInMonth(int(y), m); d > dim {
+			d = dim
+		}
+		out = time.Date(int(y), m, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	case "week", "day", "dayofyear", "weekday":
+		days := n
+		if name == "week" {
+			if n > maxDays || n < -maxDays {
+				return time.Time{}, ErrDateRange
+			}
+			days = n * 7
+		}
+		if days > maxDays || days < -maxDays {
+			return time.Time{}, ErrDateRange
+		}
+		out = t.AddDate(0, 0, int(days))
+	default:
+		perSecond := map[string]int64{"hour": 0, "minute": 0, "second": 1, "millisecond": 1e3, "microsecond": 1e6, "nanosecond": 1e9}[name]
+		secs, nanos := n, int64(0)
+		switch name {
+		case "hour":
+			if n > math.MaxInt64/3600 || n < math.MinInt64/3600 {
+				return time.Time{}, ErrDateRange
+			}
+			secs = n * 3600
+		case "minute":
+			if n > math.MaxInt64/60 || n < math.MinInt64/60 {
+				return time.Time{}, ErrDateRange
+			}
+			secs = n * 60
+		default:
+			secs = floorDiv(n, perSecond)
+			nanos = (n - secs*perSecond) * (1e9 / perSecond)
+		}
+		days := floorDiv(secs, 86400)
+		if days > maxDays || days < -maxDays {
+			return time.Time{}, ErrDateRange
+		}
+		out = t.AddDate(0, 0, int(days)).Add(time.Duration(secs-days*86400)*time.Second + time.Duration(nanos))
+	}
+	if out.Year() < 1 || out.Year() > 9999 {
+		return time.Time{}, ErrDateRange
+	}
+	return out, nil
+}
+
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if (a%b != 0) && ((a < 0) != (b < 0)) {
+		q--
+	}
+	return q
+}
+
+// DateDiff is DATEDIFF_BIG(part, from, to): the datepart boundaries crossed on the wall clock, not the whole units elapsed; a week begins on Sunday whatever DATEFIRST is.
+func DateDiff(part string, from, to time.Time) (int64, error) {
+	name, ok := DatePartName(part)
+	if !ok {
+		return 0, ErrDatePart
+	}
+	wall := func(t time.Time) time.Time {
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+	}
+	a, b := wall(from), wall(to)
+	day := func(t time.Time) int64 { return floorDiv(t.Unix(), 86400) }
+	switch name {
+	case "year":
+		return int64(b.Year() - a.Year()), nil
+	case "quarter":
+		return int64((b.Year()-a.Year())*4 + (int(b.Month())-1)/3 - (int(a.Month())-1)/3), nil
+	case "month":
+		return int64((b.Year()-a.Year())*12 + int(b.Month()) - int(a.Month())), nil
+	case "dayofyear", "day", "weekday":
+		return day(b) - day(a), nil
+	case "week":
+		return floorDiv(day(b)-3, 7) - floorDiv(day(a)-3, 7), nil // 1970-01-04 was a Sunday
+	case "hour":
+		return floorDiv(b.Unix(), 3600) - floorDiv(a.Unix(), 3600), nil
+	case "minute":
+		return floorDiv(b.Unix(), 60) - floorDiv(a.Unix(), 60), nil
+	case "second":
+		return b.Unix() - a.Unix(), nil
+	case "millisecond":
+		return (b.Unix()-a.Unix())*1e3 + int64(floorDiv(int64(b.Nanosecond()), 1e6)-floorDiv(int64(a.Nanosecond()), 1e6)), nil
+	case "microsecond":
+		return (b.Unix()-a.Unix())*1e6 + int64(floorDiv(int64(b.Nanosecond()), 1e3)-floorDiv(int64(a.Nanosecond()), 1e3)), nil
+	}
+	secs := b.Unix() - a.Unix()
+	if limit := int64(math.MaxInt64/1_000_000_000 - 1); secs > limit || secs < -limit {
+		return 0, ErrDateRange
+	}
+	return secs*1e9 + int64(b.Nanosecond()-a.Nanosecond()), nil
+}

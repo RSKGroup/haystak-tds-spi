@@ -152,29 +152,8 @@ func parseTime(s string) (time.Time, bool) { return sqlvalue.ParseDate(s, sqlval
 
 // normDatePart folds datepart abbreviations (yy, mm, dd) to a canonical token.
 func normDatePart(s string) string {
-	switch strings.ToLower(s) {
-	case "year", "yy", "yyyy":
-		return "year"
-	case "quarter", "qq", "q":
-		return "quarter"
-	case "month", "mm", "m":
-		return "month"
-	case "dayofyear", "dy", "y":
-		return "dayofyear"
-	case "day", "dd", "d":
-		return "day"
-	case "week", "wk", "ww":
-		return "week"
-	case "weekday", "dw", "w":
-		return "weekday"
-	case "hour", "hh":
-		return "hour"
-	case "minute", "mi", "n":
-		return "minute"
-	case "second", "ss", "s":
-		return "second"
-	case "millisecond", "ms":
-		return "millisecond"
+	if name, ok := sqlvalue.DatePartName(s); ok {
+		return name
 	}
 	return strings.ToLower(s)
 }
@@ -213,27 +192,11 @@ func dateAdd(a []any) any {
 	if !ok || !ok2 {
 		return nil
 	}
-	switch normDatePart(argStr(a, 0)) {
-	case "year":
-		return addMonths(t, int(n)*12)
-	case "quarter":
-		return addMonths(t, int(n)*3)
-	case "month":
-		return addMonths(t, int(n))
-	case "week":
-		return t.AddDate(0, 0, int(n)*7)
-	case "day", "dayofyear", "weekday":
-		return t.AddDate(0, 0, int(n))
-	case "hour":
-		return t.Add(time.Duration(n) * time.Hour)
-	case "minute":
-		return t.Add(time.Duration(n) * time.Minute)
-	case "second":
-		return t.Add(time.Duration(n) * time.Second)
-	case "millisecond":
-		return t.Add(time.Duration(n) * time.Millisecond)
+	out, err := sqlvalue.DateAdd(argStr(a, 0), n, t)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return out
 }
 
 // dateDiff counts datepart boundaries crossed (T-SQL), not elapsed time.
@@ -246,27 +209,11 @@ func dateDiff(a []any) any {
 	if !ok || !ok2 {
 		return nil
 	}
-	switch normDatePart(argStr(a, 0)) {
-	case "year":
-		return int64(end.Year() - start.Year())
-	case "quarter":
-		return int64((end.Year()-start.Year())*4 + quarter(end) - quarter(start))
-	case "month":
-		return int64((end.Year()-start.Year())*12 + int(end.Month()) - int(start.Month()))
-	case "week":
-		return int64(dayFloor(end).Sub(dayFloor(start)) / (7 * 24 * time.Hour))
-	case "day", "dayofyear", "weekday":
-		return int64(dayFloor(end).Sub(dayFloor(start)) / (24 * time.Hour))
-	case "hour":
-		return int64(end.Truncate(time.Hour).Sub(start.Truncate(time.Hour)) / time.Hour)
-	case "minute":
-		return int64(end.Truncate(time.Minute).Sub(start.Truncate(time.Minute)) / time.Minute)
-	case "second":
-		return int64(end.Truncate(time.Second).Sub(start.Truncate(time.Second)) / time.Second)
-	case "millisecond":
-		return int64(end.Truncate(time.Millisecond).Sub(start.Truncate(time.Millisecond)) / time.Millisecond)
+	n, err := sqlvalue.DateDiff(argStr(a, 0), start, end)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return n
 }
 
 func datePartNum(a []any) any {
@@ -277,30 +224,8 @@ func datePartNum(a []any) any {
 	if !ok {
 		return nil
 	}
-	switch normDatePart(argStr(a, 0)) {
-	case "year":
-		return int64(t.Year())
-	case "quarter":
-		return int64(quarter(t))
-	case "month":
-		return int64(t.Month())
-	case "day":
-		return int64(t.Day())
-	case "dayofyear":
-		return int64(t.YearDay())
-	case "weekday":
-		return int64(t.Weekday()) + 1 // T-SQL default @@DATEFIRST=7: Sunday=1..Saturday=7
-	case "week":
-		_, wk := t.ISOWeek()
-		return int64(wk)
-	case "hour":
-		return int64(t.Hour())
-	case "minute":
-		return int64(t.Minute())
-	case "second":
-		return int64(t.Second())
-	case "millisecond":
-		return int64(t.Nanosecond() / 1e6)
+	if n, ok := sqlvalue.DatePart(argStr(a, 0), t); ok {
+		return n
 	}
 	return nil
 }
