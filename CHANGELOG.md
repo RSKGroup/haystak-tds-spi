@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.15.0 - 2026-12-02
 
 **A new exported package, `tds/sqlvalue`, holds the functions of values that follow SQL Server's rules.** It reads and writes date text by CONVERT style (`ParseDate`, `FormatDate`, `FormatDateAs` with the Hijri styles, `HijriToGregorian`), counts dateparts (`DatePartName`, `DatePart`, `DateAdd`, `DateDiff`), rounds a time, datetime2, datetimeoffset or smalldatetime (`RoundTime`) and holds LEN, LTRIM, RTRIM, TRIM, REPLACE, REVERSE, CHARINDEX and CHAR (`Len`, `LTrim`, `RTrim`, `Trim`, `Replace`, `Reverse`, `CharIndex`, `Char`). Another evaluator of T-SQL can call them and get the answers the gateway gives. `tds/sqlvalue/sqlvaluetest` is a table of 367 expressions with the text SQL Server 2022 prints for each, for the suite of any evaluator that uses the package. No dependency is added and no exported name is removed.
 
