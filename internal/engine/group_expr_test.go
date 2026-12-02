@@ -121,3 +121,18 @@ func TestAGroupByExpressionReadsAVariable(t *testing.T) {
 		t.Errorf("%s = %s, want 0|2 ; 1|3 ; 2|2", sql, got)
 	}
 }
+
+func TestAGroupByExpressionOfACorrelatedSubqueryReadsTheOuterRow(t *testing.T) {
+	sql := "SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM sales s GROUP BY s.amount % (u.id + 1) HAVING COUNT(*) > 2)"
+	if got := rowText(qry(t, sql)); got != "ada" {
+		t.Errorf("%s = %s, want ada", sql, got)
+	}
+}
+
+// SQL Server reads a name inside an ORDER BY expression as a source column; the gateway has always read an output alias there first, and keeps doing so.
+func TestAnAliasInAnOrderByExpressionOfAGroupedQueryStillReadsTheOutputColumn(t *testing.T) {
+	sql := "SELECT DATEPART(week, d) AS w, COUNT(*) AS c FROM " + groupDates + " WHERE d IS NOT NULL GROUP BY DATEPART(week, d) ORDER BY w * -1"
+	if got := rowText(qry(t, sql)); got != "3|2 ; 2|3 ; 1|2" {
+		t.Errorf("%s = %s", sql, got)
+	}
+}
