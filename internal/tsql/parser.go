@@ -1473,13 +1473,53 @@ func (p *parser) groupByClause(q *tds.Query) error {
 		}
 		q.GroupBy, q.GroupingSets = universe, sets
 	default:
-		cols, err := p.groupIdentList(q)
+		cols, err := p.groupTermList(q)
 		if err != nil {
 			return err
 		}
 		q.GroupBy = cols
 	}
 	return nil
+}
+
+// groupTermList is the plain GROUP BY list: each term is a column, or an expression that q names by a synthetic column in GroupExprs.
+func (p *parser) groupTermList(q *tds.Query) ([]string, error) {
+	var out []string
+	for {
+		name, err := p.groupTerm(q)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+		if p.peek().kind != tComma {
+			return out, nil
+		}
+		p.next()
+	}
+}
+
+func (p *parser) groupTerm(q *tds.Query) (string, error) {
+	start := p.pos
+	if name, ok := p.qualifiedName(); ok {
+		if next := p.peek(); next.kind != tLParen && next.kind != tOp && next.kind != tStar {
+			return name, p.groupCollate(q, name)
+		}
+	}
+	p.pos = start
+	switch p.peek().kind {
+	case tEOF, tComma, tRParen, tStar, tDot, tColon:
+		return "", fmt.Errorf("tsql: expected column name, got %q", p.peek().text)
+	}
+	ve, err := p.valueExpr()
+	if err != nil {
+		return "", err
+	}
+	if ve.Kind == tds.ValCol {
+		return ve.Col, p.groupCollate(q, ve.Col)
+	}
+	name := fmt.Sprintf("__grp%d", len(q.GroupExprs))
+	q.GroupExprs = append(q.GroupExprs, tds.GroupExpr{Name: name, Expr: ve})
+	return name, p.groupCollate(q, name)
 }
 
 // groupIdentList is identList that also accepts `col COLLATE name`, recording _CS_ columns on q.

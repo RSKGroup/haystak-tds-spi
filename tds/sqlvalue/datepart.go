@@ -30,9 +30,11 @@ var dateParts = map[string]string{
 	"millisecond": "millisecond", "ms": "millisecond",
 	"microsecond": "microsecond", "mcs": "microsecond",
 	"nanosecond": "nanosecond", "ns": "nanosecond",
+	"iso_week": "iso_week", "isowk": "iso_week", "isoww": "iso_week",
 }
 
 // DatePartName is the canonical name of a datepart keyword or abbreviation, in any case; false for a word that is no datepart.
+// iso_week is a datepart of DATEPART, DATENAME and DATETRUNC only: DateAdd and DateDiff refuse it, as SQL Server does.
 func DatePartName(word string) (string, bool) {
 	name, ok := dateParts[strings.ToLower(word)]
 	return name, ok
@@ -60,6 +62,9 @@ func DatePart(part string, t time.Time) (int64, bool) {
 		return int64((t.YearDay()-1+int(jan1))/7 + 1), true
 	case "weekday":
 		return int64(t.Weekday()) + 1, true
+	case "iso_week":
+		_, week := t.ISOWeek()
+		return int64(week), true
 	case "hour":
 		return int64(t.Hour()), true
 	case "minute":
@@ -80,7 +85,7 @@ const maxDays = 4000000
 // DateAdd is DATEADD(part, n, t): a month, quarter or year clamps to the last day of the month it lands in, and a result outside years 1 to 9999 is ErrDateRange.
 func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
 	name, ok := DatePartName(part)
-	if !ok {
+	if !ok || name == "iso_week" {
 		return time.Time{}, ErrDatePart
 	}
 	var out time.Time
@@ -168,7 +173,7 @@ func floorDiv(a, b int64) int64 {
 // DateDiff is DATEDIFF_BIG(part, from, to): the datepart boundaries crossed on the wall clock, not the whole units elapsed; a week begins on Sunday whatever DATEFIRST is.
 func DateDiff(part string, from, to time.Time) (int64, error) {
 	name, ok := DatePartName(part)
-	if !ok {
+	if !ok || name == "iso_week" {
 		return 0, ErrDatePart
 	}
 	wall := func(t time.Time) time.Time {

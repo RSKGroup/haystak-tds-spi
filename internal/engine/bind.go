@@ -126,6 +126,12 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 			c.OrderBy[i] = o
 		}
 	}
+	if q.GroupExprs != nil {
+		c.GroupExprs = make([]tds.GroupExpr, len(q.GroupExprs))
+		for i, g := range q.GroupExprs {
+			c.GroupExprs[i] = tds.GroupExpr{Name: g.Name, Expr: b.val(g.Expr, inner)}
+		}
+	}
 	// A derived table cannot see its query's other sources, only what encloses the query.
 	c.FromSub = b.query(q.FromSub, local)
 	if q.FromFunc != nil {

@@ -204,6 +204,12 @@ const (
 	SetExcept                 // EXCEPT
 )
 
+// GroupExpr is one GROUP BY term that is an expression, such as DATEPART(week, d); Name is the synthetic column that stands for it in Query.GroupBy.
+type GroupExpr struct {
+	Name string
+	Expr *ValueExpr
+}
+
 // Query is the logical request handed to a backend; M1's parser produces it from T-SQL.
 type Query struct {
 	Database     string // db qualifier from db.schema.table (empty = current/default)
@@ -218,8 +224,9 @@ type Query struct {
 	Distinct     bool
 	Select       []SelectItem // empty = all columns (*)
 	Where        *Expr
-	GroupBy      []string   // grouping-column universe (all columns across GroupingSets when those are set)
-	GroupingSets [][]string // GROUP BY ROLLUP/CUBE/GROUPING SETS: aggregate once per set, union; nil = single GroupBy
+	GroupBy      []string    // grouping-column universe (all columns across GroupingSets when those are set)
+	GroupExprs   []GroupExpr // GROUP BY terms that are expressions, each named in GroupBy by its Name
+	GroupingSets [][]string  // GROUP BY ROLLUP/CUBE/GROUPING SETS: aggregate once per set, union; nil = single GroupBy
 	Having       *Expr
 	OrderBy      []OrderItem
 	Limit        int

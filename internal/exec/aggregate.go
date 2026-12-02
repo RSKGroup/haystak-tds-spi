@@ -433,7 +433,23 @@ func evalAggValue(origIdx map[string]int, group [][]any, outIdx map[string]int, 
 	if bound.Kind == tds.ValLit {
 		return bound.Lit, nil
 	}
-	return evalValue(outIdx, outRow, bound, env)
+	idx, row := aggScope(origIdx, group, outIdx, outRow)
+	return evalValue(idx, row, bound, env)
+}
+
+// aggScope is the row an ORDER BY or HAVING expression reads: the output columns, and behind them the group's first row for a grouped column the select list leaves out.
+func aggScope(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any) (map[string]int, []any) {
+	if len(group) == 0 {
+		return outIdx, outRow
+	}
+	idx := make(map[string]int, len(origIdx)+len(outIdx))
+	for name, i := range origIdx {
+		idx[name] = len(outRow) + i
+	}
+	for name, i := range outIdx {
+		idx[name] = i
+	}
+	return idx, append(append(make([]any, 0, len(outRow)+len(group[0])), outRow...), group[0]...)
 }
 
 func evalAggExpr(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any, e *tds.Expr, env *Env) (bool, error) {

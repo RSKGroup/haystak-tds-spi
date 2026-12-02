@@ -155,6 +155,31 @@ func materializeOrderExprs(cols []catalog.Column, idx map[string]int, rows [][]a
 	return newCols, out, indexCols(newCols), newOrder, nil
 }
 
+// materializeGroupExprs computes each GROUP BY expression into an appended column named by its GroupExpr, which GroupBy already lists.
+func materializeGroupExprs(cols []catalog.Column, idx map[string]int, rows [][]any, groups []tds.GroupExpr, env *Env) ([]catalog.Column, [][]any, error) {
+	if len(groups) == 0 {
+		return cols, rows, nil
+	}
+	newCols := append([]catalog.Column{}, cols...)
+	for _, g := range groups {
+		newCols = append(newCols, catalog.Column{Name: g.Name, Type: exprType(g.Expr, cols, idx)})
+	}
+	out := make([][]any, len(rows))
+	for r, row := range rows {
+		nr := make([]any, len(newCols))
+		copy(nr, row)
+		for k, g := range groups {
+			v, err := evalValue(idx, row, g.Expr, env)
+			if err != nil {
+				return nil, nil, err
+			}
+			nr[len(cols)+k] = v
+		}
+		out[r] = nr
+	}
+	return newCols, out, nil
+}
+
 // FoldConst evaluates an expression that reads no column, subquery, aggregate or env scalar; ok is false otherwise.
 func FoldConst(ve *tds.ValueExpr) (any, bool) {
 	if !isConst(ve) {

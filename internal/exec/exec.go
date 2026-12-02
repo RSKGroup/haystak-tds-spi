@@ -56,9 +56,13 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		if err != nil {
 			return nil, err
 		}
+		gCols, gRows, err := materializeGroupExprs(mCols, indexCols(mCols), mRows, q.GroupExprs, env)
+		if err != nil {
+			return nil, err
+		}
 		q2 := *q
 		q2.Select = mSel
-		return aggregate(mCols, indexCols(mCols), mRows, &q2, env)
+		return aggregate(gCols, indexCols(gCols), gRows, &q2, env)
 	}
 
 	wCols, wRows, wSel, err := materializeWindows(cols, idx, filtered, q.Select, env)

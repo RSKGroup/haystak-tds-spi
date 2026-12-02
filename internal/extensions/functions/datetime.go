@@ -111,6 +111,8 @@ func dateTrunc(a []any) any {
 		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
 	case "week":
 		return dayFloor(t).AddDate(0, 0, -int(dayFloor(t).Weekday())) // back to Sunday
+	case "iso_week":
+		return dayFloor(t).AddDate(0, 0, -(int(dayFloor(t).Weekday())+6)%7) // back to Monday
 	case "day", "dayofyear", "weekday":
 		return dayFloor(t)
 	case "hour":
