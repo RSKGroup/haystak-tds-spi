@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.16.0 - 2026-12-02
 
-**A datetime plus or minus a number answers the date.** `d + 1`, `1 + d` and `d - 1` answered NULL, where SQL Server adds the days; a fraction of a day adds seconds (`d + 0.5` is twelve hours later), a NULL or a result outside years 1 to 9999 answers NULL, and the column keeps the date's own type. The rule is `sqlvalue.PlusDays(n)`, the DATEADD that `datetime + n` is, which the report evaluator of haystak-next shares. A date, time, datetime2 or datetimeoffset value is also answered where SQL Server stops with error 206, because the gateway does not know a value's SQL type at the operator; `n - d` stays NULL (SQL Server answers a date).
+**A datetime plus or minus a number answers the date.** `d + 1`, `1 + d` and `d - 1` answered NULL, where SQL Server adds the days; a fraction of a day adds seconds (`d + 0.5` is twelve hours later), a NULL or a result outside years 1 to 9999 answers NULL, and the column keeps the date's own type. The rule is `sqlvalue.PlusDays(n)`, the DATEADD that `datetime + n` is, for any evaluator that wants the same rule. A date, time, datetime2 or datetimeoffset value is also answered where SQL Server stops with error 206, because the gateway does not know a value's SQL type at the operator; `n - d` stays NULL (SQL Server answers a date).
 
 **`iso_week` is a datepart.** `DATEPART(iso_week, d)` (also `isowk` and `isoww`), `DATENAME(iso_week, d)` and `DATETRUNC(iso_week, d)` (the Monday of the ISO week) answered NULL; they answer as SQL Server does (`'2026-03-06'` is week 10, `'2024-12-29'` is 52, `'2021-01-03'` is 53). `DATEADD` and `DATEDIFF` do not take it, as in SQL Server, and answer NULL. `sqlvalue.DatePartName` knows the three spellings, `sqlvalue.DatePart` counts the week, and `sqlvalue.DateAdd` and `sqlvalue.DateDiff` refuse it with `ErrDatePart`.
 
