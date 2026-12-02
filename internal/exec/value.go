@@ -845,6 +845,22 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 		case "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME":
 			return types.Type{Kind: types.Time}
+		case "DATEADD", "DATETRUNC":
+			if len(ve.Args) > 1 {
+				if t := exprType(ve.Args[len(ve.Args)-1], cols, idx); t.Kind == types.Time {
+					return t
+				}
+			}
+			if ve.Func == "DATETRUNC" {
+				return types.Type{Kind: types.Time, Name: "datetime2"}
+			}
+			return types.Type{Kind: types.Time, Name: "datetime"}
+		case "EOMONTH", "DATEFROMPARTS":
+			return types.Type{Kind: types.Time, Name: "date"}
+		case "DATEPART":
+			return types.Type{Kind: types.Int32}
+		case "DATEDIFF", "DATEDIFF_BIG":
+			return types.Type{Kind: types.Int64}
 		case "ABS":
 			if len(ve.Args) == 1 {
 				return exprType(ve.Args[0], cols, idx)

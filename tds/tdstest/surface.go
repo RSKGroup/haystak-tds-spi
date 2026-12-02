@@ -16,6 +16,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 // P is a predicate cell: a Case.Want entry of type P passes when it returns true for the actual cell.
@@ -206,6 +207,19 @@ func wantCols(names ...string) checkFn {
 			if !have[strings.ToLower(n)] {
 				tb.Errorf("missing column %q; have %v", n, colNames(cols))
 			}
+		}
+	}
+}
+
+// wantType asserts the first column's kind and, when name is not empty, its SQL type name: the type a BI client reads for a computed column.
+func wantType(kind types.Kind, name string) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		tb.Helper()
+		if len(cols) == 0 {
+			tb.Fatalf("no columns")
+		}
+		if got := cols[0].Type; got.Kind != kind || !strings.EqualFold(got.Name, name) {
+			tb.Errorf("column type = kind %v name %q, want kind %v name %q", got.Kind, got.Name, kind, name)
 		}
 	}
 }

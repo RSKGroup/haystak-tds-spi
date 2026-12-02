@@ -3,6 +3,8 @@
 
 package tdstest
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+
 var datetimeCases = []Case{
 	{Element: "func:YEAR", SQL: "SELECT YEAR(DATEFROMPARTS(2024,3,15))", Want: []any{2024}},
 	{Element: "func:MONTH", SQL: "SELECT MONTH(DATEFROMPARTS(2024,3,15))", Want: []any{3}},
@@ -25,5 +27,17 @@ var datetimeCases = []Case{
 	{Element: "func:DATEFROMPARTS", SQL: "SELECT DATEFROMPARTS(2024,2,29)", Want: []any{contains("2024-02-29")}},
 	{Element: "func:DATETIMEFROMPARTS", SQL: "SELECT DATETIMEFROMPARTS(2024,1,1,1,1,1,0)", Want: []any{contains("2024-01-01 01:01:01")}},
 	{Element: "func:TODATETIMEOFFSET", SQL: "SELECT FORMAT(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,9,0,0,0), '+05:00'), 'HH')", Want: []any{"09"}},
+	{Element: "func:DATEADD", Name: "DATEADD/type-of-a-date", SQL: "SELECT DATEADD(day,1,DATEFROMPARTS(2024,1,15))", Check: wantType(types.Time, "date")},
+	{Element: "func:DATEADD", Name: "DATEADD/type-of-a-datetime", SQL: "SELECT DATEADD(day,1,CAST('2024-01-15 10:00' AS datetime))", Check: wantType(types.Time, "datetime")},
+	{Element: "func:DATEADD", Name: "DATEADD/type-of-a-datetime2", SQL: "SELECT DATEADD(day,1,CAST('2024-01-15 10:00' AS datetime2))", Check: wantType(types.Time, "datetime2")},
+	{Element: "func:DATEADD", Name: "DATEADD/type-of-a-text", SQL: "SELECT DATEADD(day,1,'2024-01-15')", Check: wantType(types.Time, "datetime")},
+	{Element: "func:DATETRUNC", Name: "DATETRUNC/type-of-a-date", SQL: "SELECT DATETRUNC(month,DATEFROMPARTS(2024,3,15))", Check: wantType(types.Time, "date")},
+	{Element: "func:DATETRUNC", Name: "DATETRUNC/type-of-a-datetime", SQL: "SELECT DATETRUNC(day,CAST('2024-01-15 10:00' AS datetime))", Check: wantType(types.Time, "datetime")},
+	{Element: "func:DATETRUNC", Name: "DATETRUNC/type-of-a-text", SQL: "SELECT DATETRUNC(day,'2024-01-15 10:00')", Check: wantType(types.Time, "datetime2")},
+	{Element: "func:EOMONTH", Name: "EOMONTH/type", SQL: "SELECT EOMONTH(CAST('2024-02-10 10:00' AS datetime))", Check: wantType(types.Time, "date")},
+	{Element: "func:DATEFROMPARTS", Name: "DATEFROMPARTS/type", SQL: "SELECT DATEFROMPARTS(2024,2,29)", Check: wantType(types.Time, "date")},
+	{Element: "func:DATEPART", Name: "DATEPART/type", SQL: "SELECT DATEPART(month,DATEFROMPARTS(2024,3,15))", Check: wantType(types.Int32, "")},
+	{Element: "func:DATEDIFF", Name: "DATEDIFF/type", SQL: "SELECT DATEDIFF(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
+	{Element: "func:DATEDIFF_BIG", Name: "DATEDIFF_BIG/type", SQL: "SELECT DATEDIFF_BIG(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
 	{Element: "func:SWITCHOFFSET", SQL: "SELECT FORMAT(SWITCHOFFSET(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,12,0,0,0), '+00:00'), '+05:00'), 'HH')", Want: []any{"17"}},
 }
