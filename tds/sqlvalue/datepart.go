@@ -6,6 +6,8 @@ package sqlvalue
 import (
 	"errors"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -31,10 +33,11 @@ var dateParts = map[string]string{
 	"microsecond": "microsecond", "mcs": "microsecond",
 	"nanosecond": "nanosecond", "ns": "nanosecond",
 	"iso_week": "iso_week", "isowk": "iso_week", "isoww": "iso_week",
+	"tzoffset": "tzoffset", "tz": "tzoffset",
 }
 
 // DatePartName is the canonical name of a datepart keyword or abbreviation, in any case; false for a word that is no datepart.
-// iso_week is a datepart of DATEPART, DATENAME and DATETRUNC only: DateAdd and DateDiff refuse it, as SQL Server does.
+// iso_week is a datepart of DATEPART, DATENAME and DATETRUNC only, and tzoffset of DATEPART and DATENAME: DateAdd and DateDiff refuse them, as SQL Server does.
 func DatePartName(word string) (string, bool) {
 	name, ok := dateParts[strings.ToLower(word)]
 	return name, ok
@@ -65,6 +68,9 @@ func DatePart(part string, t time.Time) (int64, bool) {
 	case "iso_week":
 		_, week := t.ISOWeek()
 		return int64(week), true
+	case "tzoffset":
+		_, off := t.Zone()
+		return int64(off / 60), true
 	case "hour":
 		return int64(t.Hour()), true
 	case "minute":
@@ -85,7 +91,7 @@ const maxDays = 4000000
 // DateAdd is DATEADD(part, n, t): a month, quarter or year clamps to the last day of the month it lands in, and a result outside years 1 to 9999 is ErrDateRange.
 func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
 	name, ok := DatePartName(part)
-	if !ok || name == "iso_week" {
+	if !ok || name == "iso_week" || name == "tzoffset" {
 		return time.Time{}, ErrDatePart
 	}
 	var out time.Time
@@ -173,7 +179,7 @@ func floorDiv(a, b int64) int64 {
 // DateDiff is DATEDIFF_BIG(part, from, to): the datepart boundaries crossed on the wall clock, not the whole units elapsed; a week begins on Sunday whatever DATEFIRST is.
 func DateDiff(part string, from, to time.Time) (int64, error) {
 	name, ok := DatePartName(part)
-	if !ok || name == "iso_week" {
+	if !ok || name == "iso_week" || name == "tzoffset" {
 		return 0, ErrDatePart
 	}
 	wall := func(t time.Time) time.Time {
@@ -208,4 +214,49 @@ func DateDiff(part string, from, to time.Time) (int64, error) {
 		return 0, ErrDateRange
 	}
 	return secs*1e9 + int64(b.Nanosecond()-a.Nanosecond()), nil
+}
+
+// OffsetText is a UTC offset in minutes as DATENAME(tzoffset, ...) writes it: +01:00, -05:30.
+func OffsetText(minutes int64) string {
+	sign := "+"
+	if minutes < 0 {
+		sign, minutes = "-", -minutes
+	}
+	return sign + twoDigits(minutes/60) + ":" + twoDigits(minutes%60)
+}
+
+func twoDigits(n int64) string {
+	if n < 10 {
+		return "0" + strconv.FormatInt(n, 10)
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+var reTextOffset = regexp.MustCompile(`^(.*?)\s*(Z|[+-]\d{1,2}:\d{2})$`)
+
+// ParseDateWithOffset reads a date text that ends in an offset (+01:00, -05:30, Z) as the time it names in that offset, which DATEPART(tzoffset, ...) reads back; false for a text with no offset or no date.
+func ParseDateWithOffset(text string) (time.Time, bool) {
+	m := reTextOffset.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, ok := ParseDate(m[1], NoStyle)
+	if !ok {
+		return time.Time{}, false
+	}
+	off := 0
+	if m[2] != "Z" {
+		sign := 1
+		if m[2][0] == '-' {
+			sign = -1
+		}
+		h, mm, _ := strings.Cut(m[2][1:], ":")
+		hh, _ := strconv.Atoi(h)
+		mi, _ := strconv.Atoi(mm)
+		if hh > 14 || mi > 59 {
+			return time.Time{}, false
+		}
+		off = sign * (hh*3600 + mi*60)
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.FixedZone("", off)), true
 }

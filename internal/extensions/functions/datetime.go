@@ -222,7 +222,7 @@ func datePartNum(a []any) any {
 	if len(a) < 2 {
 		return nil
 	}
-	t, ok := argTime(a, 1)
+	t, ok := dateArg(a)
 	if !ok {
 		return nil
 	}
@@ -232,11 +232,21 @@ func datePartNum(a []any) any {
 	return nil
 }
 
+// dateArg is the date a datepart function reads: a text that ends in an offset keeps it for tzoffset, which is the only part that tells it.
+func dateArg(a []any) (time.Time, bool) {
+	if str, isText := a[1].(string); isText && normDatePart(argStr(a, 0)) == "tzoffset" {
+		if t, ok := sqlvalue.ParseDateWithOffset(str); ok {
+			return t, true
+		}
+	}
+	return argTime(a, 1)
+}
+
 func dateName(a []any) any {
 	if len(a) < 2 {
 		return nil
 	}
-	t, ok := argTime(a, 1)
+	t, ok := dateArg(a)
 	if !ok {
 		return nil
 	}
@@ -245,6 +255,11 @@ func dateName(a []any) any {
 		return t.Month().String()
 	case "weekday":
 		return t.Weekday().String()
+	case "tzoffset":
+		if n, ok := datePartNum(a).(int64); ok {
+			return sqlvalue.OffsetText(n)
+		}
+		return nil
 	}
 	if n, ok := datePartNum(a).(int64); ok {
 		return strconv.FormatInt(n, 10)

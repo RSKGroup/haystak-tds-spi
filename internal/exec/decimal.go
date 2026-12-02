@@ -243,3 +243,38 @@ func negatedLiteral(ve *tds.ValueExpr) bool {
 	_, rok := ve.Right.Lit.(int64)
 	return ve.Left.Kind == tds.ValLit && ve.Right.Kind == tds.ValLit && zok && zero == 0 && rok
 }
+
+// tzoffsetOfAColumn refuses DATEPART and DATENAME of tzoffset over anything that reads a column: a stored datetimeoffset holds UTC and not its source's offset, so an answer of 0 would be wrong against a source that stores one.
+func tzoffsetOfAColumn(ve *tds.ValueExpr) error {
+	if (ve.Func != "DATEPART" && ve.Func != "DATENAME") || len(ve.Args) != 2 || ve.Args[0].Kind != tds.ValLit {
+		return nil
+	}
+	word, _ := ve.Args[0].Lit.(string)
+	if part, ok := sqlvalue.DatePartName(word); !ok || part != "tzoffset" || !readsColumn(ve.Args[1]) {
+		return nil
+	}
+	return &sqlError{9810, "The datepart tzoffset of a stored column is not answered: the column holds UTC and not the offset of its source, so 0 would be wrong where the source stores one."}
+}
+
+func readsColumn(ve *tds.ValueExpr) bool {
+	if ve == nil {
+		return false
+	}
+	if ve.Kind == tds.ValCol {
+		return true
+	}
+	if readsColumn(ve.Left) || readsColumn(ve.Right) || readsColumn(ve.Operand) || readsColumn(ve.Else) {
+		return true
+	}
+	for _, a := range ve.Args {
+		if readsColumn(a) {
+			return true
+		}
+	}
+	for _, w := range ve.Whens {
+		if readsColumn(w.Match) || readsColumn(w.Result) {
+			return true
+		}
+	}
+	return false
+}

@@ -250,6 +250,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			}
 			args[i] = v
 		}
+		if err := tzoffsetOfAColumn(ve); err != nil {
+			return nil, err
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			textArgs(ve.Args, args, pos, env)
 		}
