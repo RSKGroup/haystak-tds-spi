@@ -142,6 +142,21 @@ func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
 	return out, nil
 }
 
+// PlusDays is the DATEADD that datetime + n is: a whole n adds that many days, any other n adds the fraction of a day as seconds, rounded to the second; an n past the range of dates is a count DateAdd refuses.
+func PlusDays(n float64) (part string, count int64) {
+	switch {
+	case math.IsNaN(n):
+		return "day", 0
+	case n > 1e9:
+		return "day", 1e9
+	case n < -1e9:
+		return "day", -1e9
+	case n == math.Trunc(n):
+		return "day", int64(n)
+	}
+	return "second", int64(math.Round(n * 86400))
+}
+
 func floorDiv(a, b int64) int64 {
 	q := a / b
 	if (a%b != 0) && ((a < 0) != (b < 0)) {

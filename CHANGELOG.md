@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**A datetime plus or minus a number answers the date.** `d + 1`, `1 + d` and `d - 1` answered NULL, where SQL Server adds the days; a fraction of a day adds seconds (`d + 0.5` is twelve hours later), a NULL or a result outside years 1 to 9999 answers NULL, and the column keeps the date's own type. The rule is `sqlvalue.PlusDays(n)`, the DATEADD that `datetime + n` is, which the report evaluator of haystak-next shares. A date, time, datetime2 or datetimeoffset value is also answered where SQL Server stops with error 206, because the gateway does not know a value's SQL type at the operator; `n - d` stays NULL (SQL Server answers a date).
+
 ## v1.15.0 - 2026-12-02
 
 **A new exported package, `tds/sqlvalue`, holds the functions of values that follow SQL Server's rules.** It reads and writes date text by CONVERT style (`ParseDate`, `FormatDate`, `FormatDateAs` with the Hijri styles, `HijriToGregorian`), counts dateparts (`DatePartName`, `DatePart`, `DateAdd`, `DateDiff`), rounds a time, datetime2, datetimeoffset or smalldatetime (`RoundTime`) and holds LEN, LTRIM, RTRIM, TRIM, REPLACE, REVERSE, CHARINDEX and CHAR (`Len`, `LTrim`, `RTrim`, `Trim`, `Replace`, `Reverse`, `CharIndex`, `Char`). Another evaluator of T-SQL can call them and get the answers the gateway gives. `tds/sqlvalue/sqlvaluetest` is a table of 367 expressions with the text SQL Server 2022 prints for each, for the suite of any evaluator that uses the package. No dependency is added and no exported name is removed.

@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -280,6 +282,9 @@ func evalBinary(op string, l, r any) any {
 			}
 		}
 	}
+	if out, ok := plusDays(op, l, r); ok {
+		return out
+	}
 	if li, ok := l.(int64); ok {
 		if ri, ok := r.(int64); ok {
 			switch op {
@@ -326,6 +331,31 @@ func evalBinary(op string, l, r any) any {
 		}
 	}
 	return nil
+}
+
+// plusDays is datetime + n, n + datetime and datetime - n as SQL Server answers them; ok is false when neither operand is a time beside a number.
+func plusDays(op string, l, r any) (any, bool) {
+	t, tok := l.(time.Time)
+	n, nok := toFloatOk(r)
+	if !tok {
+		t, tok = r.(time.Time)
+		n, nok = toFloatOk(l)
+		if op != "+" {
+			return nil, false
+		}
+	}
+	if !tok || !nok || (op != "+" && op != "-") {
+		return nil, false
+	}
+	if op == "-" {
+		n = -n
+	}
+	part, count := sqlvalue.PlusDays(n)
+	out, err := sqlvalue.DateAdd(part, count, t)
+	if err != nil {
+		return nil, true
+	}
+	return out, true
 }
 
 // envScalars are the catalog scalars resolved against *Env below, not via the registry; keep in lockstep with evalFunc.
@@ -722,6 +752,20 @@ func castValue(v any, typ string) any {
 	return v
 }
 
+// plusDaysType is the type of datetime + n, n + datetime and datetime - n: the date's own type.
+func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
+	number := func(t types.Type) bool {
+		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64
+	}
+	switch {
+	case lt.Kind == types.Time && number(rt) && (op == "+" || op == "-"):
+		return lt, true
+	case rt.Kind == types.Time && number(lt) && op == "+":
+		return rt, true
+	}
+	return types.Type{}, false
+}
+
 func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
 	switch ve.Kind {
 	case tds.ValLit:
@@ -747,6 +791,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		rt := exprType(ve.Right, cols, idx)
 		if ve.Op == "+" && lt.Kind == types.String {
 			return types.Type{Kind: types.String, MaxLen: 255}
+		}
+		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
+			return t
 		}
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
 			return types.Type{Kind: types.Float64}
