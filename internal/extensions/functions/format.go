@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 func init() {
@@ -29,6 +31,8 @@ func init() {
 
 func numOf(v any) (float64, bool) {
 	switch n := v.(type) {
+	case sqlvalue.Decimal:
+		return n.Float64(), true
 	case int64:
 		return float64(n), true
 	case int:

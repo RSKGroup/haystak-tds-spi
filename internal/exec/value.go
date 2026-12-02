@@ -221,7 +221,7 @@ func isConst(ve *tds.ValueExpr) bool {
 func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any, error) {
 	switch ve.Kind {
 	case tds.ValLit:
-		return ve.Lit, nil
+		return litOf(ve), nil
 	case tds.ValCol:
 		i, ok := resolveCol(idx, ve.Col)
 		if !ok {
@@ -236,6 +236,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		r, err := evalValue(idx, row, ve.Right, env)
 		if err != nil {
 			return nil, err
+		}
+		if out, ok := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
+			return out, nil
 		}
 		return evalBinary(ve.Op, l, r), nil
 	case tds.ValFunc:
@@ -780,7 +783,7 @@ func castValue(v any, typ string) any {
 // plusDaysType is the type of datetime + n, n + datetime and datetime - n: the date's own type.
 func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
 	number := func(t types.Type) bool {
-		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64
+		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64 || t.Kind == types.Decimal
 	}
 	switch {
 	case lt.Kind == types.Time && number(rt) && (op == "+" || op == "-"):
@@ -803,6 +806,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 			return types.Type{Kind: types.Int64}
 		case float64:
+			if ve.Dec != nil {
+				return decimalType(ve.Dec.Precision(), ve.Dec.Scale())
+			}
 			return types.Type{Kind: types.Float64}
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
@@ -819,6 +825,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		}
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
 			return t
+		}
+		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
+			return decimalType(p, s)
 		}
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
 			return types.Type{Kind: types.Float64}
@@ -865,6 +874,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if len(ve.Args) == 1 {
 				return exprType(ve.Args[0], cols, idx)
 			}
+		case "ROUND", "SIGN", "POWER":
+			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
+				return decimalType(p, s)
+			}
 		case "ISNULL", "COALESCE", "NULLIF":
 			if len(ve.Args) > 0 {
 				t := exprType(ve.Args[0], cols, idx)
@@ -891,7 +904,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Bool}
 		case "BIGINT":
 			return types.Type{Kind: types.Int64}
-		case "FLOAT", "REAL", "DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY":
+		case "DECIMAL", "NUMERIC":
+			return decimalType(ve.CastPrec, ve.CastScale)
+		case "FLOAT", "REAL", "MONEY", "SMALLMONEY":
 			return types.Type{Kind: types.Float64}
 		case "DATE":
 			return types.Type{Kind: types.Time, Name: "date"}
@@ -954,6 +969,8 @@ func valuesColType(data [][]any, i int) types.Type {
 			return types.Type{Kind: types.Int32}
 		case float64:
 			return types.Type{Kind: types.Float64}
+		case sqlvalue.Decimal:
+			return decimalType(n.Precision(), n.Scale())
 		case bool:
 			return types.Type{Kind: types.Bool}
 		}
@@ -1032,6 +1049,8 @@ func toStr(v any) string {
 
 func toInt(v any) (int64, bool) {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return int64(x.Float64()), true
 	case int64:
 		return x, true
 	case int:
@@ -1049,6 +1068,8 @@ func toInt(v any) (int64, bool) {
 
 func toFloatOk(v any) (float64, bool) {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return x.Float64(), true
 	case int64:
 		return float64(x), true
 	case int:

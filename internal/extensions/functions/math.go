@@ -6,12 +6,17 @@ package functions
 import (
 	"math"
 	"math/rand"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 func init() {
 	register("ABS", func(a []any) any {
 		if len(a) < 1 {
 			return nil
+		}
+		if d, ok := a[0].(sqlvalue.Decimal); ok {
+			return d.Abs()
 		}
 		if i, ok := a[0].(int64); ok {
 			if i < 0 {
@@ -43,7 +48,19 @@ func init() {
 	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * math.Pi / 180 }) })
 	register("SQUARE", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * x }) })
 	register("PI", func([]any) any { return math.Pi })
-	register("POWER", func(a []any) any { return mathFn2(a, math.Pow) })
+	register("POWER", func(a []any) any {
+		if d, ok := arg0(a).(sqlvalue.Decimal); ok {
+			if y, ok := toFloatOk(arg1(a)); ok {
+				out, err := d.Pow(y)
+				if err != nil {
+					return nil
+				}
+				return out
+			}
+			return nil
+		}
+		return mathFn2(a, math.Pow)
+	})
 	register("ATN2", func(a []any) any { return mathFn2(a, math.Atan2) })
 	register("LOG", func(a []any) any {
 		x, ok := toFloatOk(arg0(a))
@@ -56,6 +73,21 @@ func init() {
 		return math.Log(x)
 	})
 	register("ROUND", func(a []any) any {
+		if d, ok := arg0(a).(sqlvalue.Decimal); ok {
+			n, ok := argInt(a, 1)
+			if len(a) > 1 && !ok {
+				return nil
+			}
+			trunc := false
+			if f, ok := argInt(a, 2); ok {
+				trunc = f != 0
+			}
+			out, err := d.Round(int(n), trunc)
+			if err != nil {
+				return nil
+			}
+			return out
+		}
 		x, ok := toFloatOk(arg0(a))
 		if !ok {
 			return nil
@@ -68,6 +100,9 @@ func init() {
 		return math.Round(x*f) / f
 	})
 	register("SIGN", func(a []any) any {
+		if d, ok := arg0(a).(sqlvalue.Decimal); ok {
+			return d.SignDecimal()
+		}
 		x, ok := toFloatOk(arg0(a))
 		if !ok {
 			return nil
@@ -120,6 +155,8 @@ func arg1(a []any) any {
 
 func toFloatOk(v any) (float64, bool) {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return x.Float64(), true
 	case int64:
 		return float64(x), true
 	case int:

@@ -3,6 +3,8 @@
 
 package tds
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+
 // Op is a predicate comparison or membership operator.
 type Op int
 
@@ -109,21 +111,24 @@ const (
 // ValueExpr is a scalar select-list expression: column, literal, arithmetic, function,
 // CASE, or CAST.
 type ValueExpr struct {
-	Kind    ValueKind
-	Col     string
-	Lit     any
-	Op      string // ValBinary: + - * / %
-	Left    *ValueExpr
-	Right   *ValueExpr
-	Func    string // ValFunc: UPPER, LEN, ISNULL, ...
-	Args    []*ValueExpr
-	Operand *ValueExpr // ValCase: simple-CASE operand (nil for searched CASE)
-	Whens   []CaseWhen // ValCase
-	Else    *ValueExpr // ValCase
-	Cast    string     // ValCast: target type name (INT, VARCHAR, ...)
-	CastLen int        // ValCast: string length (30 if not given, 0 for MAX), or time/datetime2/datetimeoffset scale; style is Args[0]
-	AggDist bool       // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
-	Sub     *Query     // ValSubquery: scalar subquery, resolved to a literal before exec
+	Kind      ValueKind
+	Col       string
+	Lit       any
+	Op        string // ValBinary: + - * / %
+	Left      *ValueExpr
+	Right     *ValueExpr
+	Func      string // ValFunc: UPPER, LEN, ISNULL, ...
+	Args      []*ValueExpr
+	Operand   *ValueExpr        // ValCase: simple-CASE operand (nil for searched CASE)
+	Whens     []CaseWhen        // ValCase
+	Else      *ValueExpr        // ValCase
+	Dec       *sqlvalue.Decimal // ValLit: the exact value of a decimal literal such as 2.50, whose Lit is the nearest float64
+	Cast      string            // ValCast: target type name (INT, VARCHAR, ...)
+	CastLen   int               // ValCast: string length (30 if not given, 0 for MAX), or time/datetime2/datetimeoffset scale; style is Args[0]
+	CastPrec  int               // ValCast to DECIMAL or NUMERIC: the precision (18 if not given)
+	CastScale int               // ValCast to DECIMAL or NUMERIC: the scale (0 if not given)
+	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
+	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
 }
 
 // CaseWhen is one WHEN arm of a CASE expression.

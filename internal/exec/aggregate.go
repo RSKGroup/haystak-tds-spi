@@ -431,7 +431,7 @@ func evalAggValue(origIdx map[string]int, group [][]any, outIdx map[string]int, 
 		return nil, err
 	}
 	if bound.Kind == tds.ValLit {
-		return bound.Lit, nil
+		return litOf(bound), nil
 	}
 	idx, row := aggScope(origIdx, group, outIdx, outRow)
 	return evalValue(idx, row, bound, env)
@@ -858,7 +858,7 @@ func groupExprValue(idx map[string]int, group [][]any, ve *tds.ValueExpr, setCol
 		return nil, err
 	}
 	if bound.Kind == tds.ValLit {
-		return bound.Lit, nil
+		return litOf(bound), nil
 	}
 	width := 0
 	for _, i := range idx {

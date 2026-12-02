@@ -104,7 +104,7 @@ func TestJSONFunctions(t *testing.T) {
 func TestMathFunctions(t *testing.T) {
 	rows := qry(t, "SELECT CEILING(2.1), FLOOR(2.9), ROUND(123.456,2), POWER(2,10), SQRT(16), SQUARE(5), SIGN(-7), ABS(-3)")
 	r := rows[0]
-	if cell(r[0]) != "3" || cell(r[1]) != "2" || cell(r[2]) != "123.46" || cell(r[3]) != "1024" {
+	if cell(r[0]) != "3" || cell(r[1]) != "2" || cell(r[2]) != "123.460" || cell(r[3]) != "1024" {
 		t.Errorf("CEILING/FLOOR/ROUND/POWER = %v", r[0:4])
 	}
 	if cell(r[4]) != "4" || cell(r[5]) != "25" || cell(r[6]) != "-1" || cell(r[7]) != "3" {

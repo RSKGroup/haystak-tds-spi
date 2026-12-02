@@ -114,6 +114,8 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 // IsAggregate reports whether q is a GROUP BY / aggregate-function query.
 func toFloat(v any) float64 {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return x.Float64()
 	case int64:
 		return float64(x)
 	case int:
@@ -549,6 +551,9 @@ func compareCS(a, b any, exact bool) (int, bool) {
 			return cmpBool(ab, bb), true
 		}
 	}
+	if c, ok := cmpDecimal(a, b); ok {
+		return c, true
+	}
 	switch av := a.(type) {
 	case int64:
 		switch bv := b.(type) {
@@ -678,6 +683,8 @@ func isBoolType(v any) bool { _, ok := v.(bool); return ok }
 
 func boolish(v any) (bool, bool) {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return x.Sign() != 0, true
 	case bool:
 		return x, true
 	case int64:

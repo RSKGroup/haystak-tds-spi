@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 // registry maps an upper-cased function name to its implementation.
@@ -69,6 +71,8 @@ func textOrNull(a []any, i int) (string, bool) {
 		return strconv.Itoa(v), true
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case sqlvalue.Decimal:
+		return v.String(), true
 	case bool:
 		if v {
 			return "1", true

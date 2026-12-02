@@ -3,7 +3,11 @@
 
 package functions
 
-import "github.com/RSKGroup/haystak-tds-spi/internal/fold"
+import (
+	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+)
 
 func init() {
 	register("ISNULL", coalesce)
@@ -41,6 +45,10 @@ func eqVals(x, y any) bool {
 		return false
 	}
 	switch xv := x.(type) {
+	case sqlvalue.Decimal:
+		if yv, ok := toFloatOk(y); ok {
+			return xv.Float64() == yv
+		}
 	case int64:
 		if yv, ok := y.(int64); ok {
 			return xv == yv

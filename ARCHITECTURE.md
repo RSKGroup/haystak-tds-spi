@@ -48,6 +48,8 @@ parser support, not just registration: reserved-keyword names (`LEFT`/`RIGHT`), 
 
 What is a function of values alone (date text by CONVERT style, the datepart functions, LEN, TRIM, REPLACE and the like) lives in the exported package `tds/sqlvalue`, which reads no catalog, session or store, so the registry in `internal/extensions/functions` and any other evaluator of T-SQL answer from one implementation. `tds/sqlvalue/sqlvaluetest` is a table of expressions with the text SQL Server prints for each; a suite that runs it shows a difference as a failing case on the side that drifted.
 
+A decimal is held as `sqlvalue.Decimal`, an exact number with the precision and scale of its SQL Server type: a decimal literal (`ValueExpr.Dec`), a CAST to decimal or numeric, and what `+ - * / %`, ROUND, ABS, SIGN and POWER make of them. A decimal beside a float or a text, and every number a backend hands over (a decimal column arrives as a float64), is a float64 as before; the engine reads a `Decimal` through the same helpers it reads a float64 with, so an aggregate, a sort or a comparison over one answers as it did.
+
 ## The seam
 
 The engine implements `routines.Runner` and hands it to the feature packages:

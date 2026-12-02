@@ -16,6 +16,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -171,6 +172,8 @@ func bytesLen(n int) P {
 
 func toFloat(v any) (float64, bool) {
 	switch n := v.(type) {
+	case sqlvalue.Decimal:
+		return n.Float64(), true
 	case float64:
 		return n, true
 	case float32:

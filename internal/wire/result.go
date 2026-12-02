@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -239,6 +240,9 @@ func encodeDecimal(t types.Type, v any) []byte {
 	if prec == 0 {
 		prec = 18
 	}
+	if d, ok := v.(sqlvalue.Decimal); ok {
+		return encodeExactDecimal(t, prec, d)
+	}
 	storage := decStorage(prec)
 	magSize := int(storage) - 1
 	f := toFloat(v)
@@ -248,11 +252,32 @@ func encodeDecimal(t types.Type, v any) []byte {
 		f = -f
 	}
 	mag := uint64(math.Round(f * math.Pow(10, float64(t.Scale))))
+
 	out := make([]byte, 0, 1+1+magSize)
 	out = append(out, storage, sign)
 	var mb [16]byte
 	binary.LittleEndian.PutUint64(mb[:8], mag)
 	return append(out, mb[:magSize]...)
+}
+
+// encodeExactDecimal writes a decimal's own digits at the column's scale, rounded half away from zero; a value the column's precision cannot hold is NULL.
+func encodeExactDecimal(t types.Type, prec int, d sqlvalue.Decimal) []byte {
+	exact, err := d.Cast(prec, t.Scale)
+	if err != nil {
+		return []byte{0}
+	}
+	storage := decStorage(prec)
+	magSize := int(storage) - 1
+	sign := byte(1)
+	if exact.Sign() < 0 {
+		sign = 0
+	}
+	big := exact.Abs().Unscaled().Bytes() // big-endian
+	mag := make([]byte, magSize)
+	for i := 0; i < len(big) && i < magSize; i++ {
+		mag[i] = big[len(big)-1-i]
+	}
+	return append([]byte{storage, sign}, mag...)
 }
 
 func encodeGUID(v any) []byte {
@@ -384,6 +409,8 @@ func usVarchar(s string) []byte {
 
 func toInt64(v any) int64 {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return int64(x.Float64())
 	case int64:
 		return x
 	case int:
@@ -400,6 +427,8 @@ func toInt64(v any) int64 {
 
 func toFloat(v any) float64 {
 	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		return x.Float64()
 	case float64:
 		return x
 	case float32:

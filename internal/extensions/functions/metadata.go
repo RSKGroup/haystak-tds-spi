@@ -6,6 +6,8 @@ package functions
 import (
 	"sort"
 	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 func init() {
@@ -106,6 +108,8 @@ func argInt(a []any, i int) (int64, bool) {
 		return int64(v), true
 	case float64:
 		return int64(v), true
+	case sqlvalue.Decimal:
+		return int64(v.Float64()), true
 	}
 	return 0, false
 }

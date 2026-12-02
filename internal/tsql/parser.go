@@ -11,6 +11,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 // specialFuncs are the parser-only function-shaped constructs (conversion family + IIF), not in the registry.
@@ -133,6 +134,8 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 type parser struct {
 	toks []token
 	pos  int
+
+	castPrec, castScale int // the precision and scale castType read for the last DECIMAL or NUMERIC
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
@@ -861,6 +864,10 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if f.Kind == tds.ValLit && f.Dec != nil {
+			neg := f.Dec.Neg()
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg}, nil
+		}
 		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
 	}
 	return p.primaryValue()
@@ -904,7 +911,13 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &tds.ValueExpr{Kind: tds.ValLit, Lit: v}, nil
+		ve := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
+		if t.kind == tNumber && strings.Contains(t.text, ".") {
+			if d, ok := sqlvalue.ParseDecimal(t.text); ok {
+				ve.Dec = &d
+			}
+		}
+		return ve, nil
 	case p.identLike():
 		if strings.HasPrefix(t.text, "@@") {
 			p.next()
@@ -1122,11 +1135,12 @@ func (p *parser) castExpr() (*tds.ValueExpr, error) {
 	if err != nil {
 		return nil, err
 	}
+	prec, scale := p.castPrec, p.castScale
 	if p.peek().kind != tRParen {
 		return nil, fmt.Errorf("tsql: expected ')' after CAST, got %q", p.peek().text)
 	}
 	p.next()
-	return &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n}, nil
+	return &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n, CastPrec: prec, CastScale: scale}, nil
 }
 
 func (p *parser) convertExpr() (*tds.ValueExpr, error) {
@@ -1136,6 +1150,7 @@ func (p *parser) convertExpr() (*tds.ValueExpr, error) {
 	if err != nil {
 		return nil, err
 	}
+	prec, scale := p.castPrec, p.castScale
 	if p.peek().kind != tComma {
 		return nil, fmt.Errorf("tsql: expected ',' in CONVERT, got %q", p.peek().text)
 	}
@@ -1144,7 +1159,7 @@ func (p *parser) convertExpr() (*tds.ValueExpr, error) {
 	if err != nil {
 		return nil, err
 	}
-	ve := &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n}
+	ve := &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n, CastPrec: prec, CastScale: scale}
 	if p.peek().kind == tComma {
 		p.next()
 		style, err := p.valueExpr()
@@ -1172,13 +1187,19 @@ func (p *parser) castType() (string, int, error) {
 		return "", 0, fmt.Errorf("tsql: expected type name, got %q", t.text)
 	}
 	name := strings.ToUpper(t.text)
+	if name == "DEC" {
+		name = "DECIMAL"
+	}
 	p.next()
 	n := 0
+	p.castPrec, p.castScale = 0, 0
 	switch {
 	case scaledType(name):
 		n = 7 // SQL Server's default fractional-second scale
 	case sizedType(name):
 		n = 30 // CAST and CONVERT's default length; a declared variable's is 1, applied where it is declared
+	case decimalType(name):
+		p.castPrec = 18
 	}
 	if p.peek().kind == tLParen {
 		p.next()
@@ -1186,6 +1207,12 @@ func (p *parser) castType() (string, int, error) {
 			n = 0
 			if p.peek().kind == tNumber {
 				n, _ = strconv.Atoi(p.peek().text)
+			}
+		}
+		if decimalType(name) && p.peek().kind == tNumber {
+			p.castPrec, _ = strconv.Atoi(p.peek().text)
+			if p.peekN(1).kind == tComma && p.peekN(2).kind == tNumber {
+				p.castScale, _ = strconv.Atoi(p.peekN(2).text)
 			}
 		}
 		for p.peek().kind != tRParen && p.peek().kind != tEOF {
@@ -1197,6 +1224,8 @@ func (p *parser) castType() (string, int, error) {
 	}
 	return name, n, nil
 }
+
+func decimalType(name string) bool { return name == "DECIMAL" || name == "NUMERIC" || name == "DEC" }
 
 func scaledType(name string) bool {
 	return name == "TIME" || name == "DATETIME2" || name == "DATETIMEOFFSET"

@@ -340,6 +340,8 @@ func formatMessage(msg string, args []any) string {
 
 func toInt64(v any) (int64, bool) {
 	switch n := v.(type) {
+	case sqlvalue.Decimal:
+		return int64(n.Float64()), true
 	case int64:
 		return n, true
 	case int:
