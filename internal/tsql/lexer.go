@@ -174,6 +174,7 @@ func lex(s string) ([]token, error) {
 				for j < n && (isDigit(s[j]) || s[j] == '.') {
 					j++
 				}
+				j = exponentEnd(s, j)
 			}
 			toks = append(toks, token{tNumber, s[i:j]})
 			i = j
@@ -195,6 +196,24 @@ func lex(s string) ([]token, error) {
 	}
 	toks = append(toks, token{tEOF, ""})
 	return toks, nil
+}
+
+// exponentEnd is the end of an exponent (e or E, an optional sign and digits) that starts at j, or j when none does: a name that starts with e after a number is a name.
+func exponentEnd(s string, j int) int {
+	if j >= len(s) || (s[j] != 'e' && s[j] != 'E') {
+		return j
+	}
+	k := j + 1
+	if k < len(s) && (s[k] == '+' || s[k] == '-') {
+		k++
+	}
+	if k >= len(s) || !isDigit(s[k]) {
+		return j
+	}
+	for k < len(s) && isDigit(s[k]) {
+		k++
+	}
+	return k
 }
 
 func isDigit(c byte) bool    { return c >= '0' && c <= '9' }

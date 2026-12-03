@@ -49,4 +49,10 @@ var mathCases = []Case{
 	{Name: "lit/int-of-38-digits-is-a-numeric", SQL: "SELECT 99999999999999999999999999999999999999", Check: checks(wantDecimal(38, 0), firstCol("99999999999999999999999999999999999999"))},
 	{Name: "lit/int-of-39-digits-is-out-of-range", SQL: "SELECT 999999999999999999999999999999999999999", WantError: "The number '999999999999999999999999999999999999999' is out of the range for numeric representation (maximum precision 38)."},
 	{Name: "lit/int-of-38-nines-plus-one-overflows", SQL: "SELECT 99999999999999999999999999999999999999 + 1", WantError: "Arithmetic overflow error converting expression to data type numeric."},
+	{Name: "lit/exponent-1.5e0", SQL: "SELECT 1.5e0", Check: checks(wantType(types.Float64, ""), firstCol("1.5"))},
+	{Name: "lit/exponent-1e3-with-an-alias", SQL: "SELECT 1e3 AS a", Check: checks(wantCols("a"), wantType(types.Float64, ""), firstCol("1000"))},
+	{Name: "lit/exponent-1E-2", SQL: "SELECT 1E-2", Want: []any{approx(0.01)}},
+	{Name: "lit/exponent-then-arithmetic", SQL: "SELECT 1e3 + 1", Want: []any{approx(1001)}},
+	{Name: "lit/exponent-past-a-double-is-error-168", SQL: "SELECT 1e309", WantError: "The floating point value '1e309' is out of the range of computer representation (8 bytes)."},
+	{Name: "lit/a-name-that-starts-with-e-after-a-number", SQL: "SELECT CASE WHEN 1 = 1 THEN 5 ELSE 6 END", Want: []any{5}},
 }

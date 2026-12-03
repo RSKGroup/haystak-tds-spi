@@ -2052,6 +2052,13 @@ func (p *parser) literal() (any, error) {
 		return t.text, nil
 	case tNumber:
 		p.next()
+		if isExponent(t.text) {
+			f, err := strconv.ParseFloat(t.text, 64)
+			if err != nil {
+				return nil, &floatRange{t.text}
+			}
+			return f, nil
+		}
 		if strings.Contains(t.text, ".") {
 			f, err := strconv.ParseFloat(t.text, 64)
 			if err != nil {
@@ -2075,6 +2082,19 @@ func (p *parser) literal() (any, error) {
 		return nil, fmt.Errorf("tsql: expected literal, got %q", t.text)
 	}
 }
+
+// isExponent is a number token with an exponent (1e3, 1.5E-2), which is a float; a hex literal is not.
+func isExponent(text string) bool {
+	return strings.ContainsAny(text, "eE") && !strings.HasPrefix(text, "0x") && !strings.HasPrefix(text, "0X")
+}
+
+// floatRange is SQL Server's error 168 for a float literal past the range of a double.
+type floatRange struct{ text string }
+
+func (e *floatRange) Error() string {
+	return "The floating point value '" + e.text + "' is out of the range of computer representation (8 bytes)."
+}
+func (e *floatRange) SQLNumber() int { return 168 }
 
 // outOfRange is SQL Server's error 1007 for a number of more than 38 digits.
 type outOfRange struct{ text string }
