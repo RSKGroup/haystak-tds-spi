@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -139,7 +138,7 @@ func typeInfo(t types.Type) []byte {
 	case types.UUID:
 		return []byte{typeGUID, 16}
 	case types.Time:
-		return []byte{typeDATETIME2, 0}
+		return timeTypeInfo(t)
 	case types.Bytes:
 		maxBytes := 8000
 		if t.MaxLen > 0 && t.MaxLen < maxBytes {
@@ -198,7 +197,7 @@ func encodeValue(t types.Type, v any) []byte {
 	case types.UUID:
 		return encodeGUID(v)
 	case types.Time:
-		return encodeDateTime2(v)
+		return encodeTime(t, v)
 	case types.Bytes:
 		return encodeVarbinary(v)
 	default:
@@ -322,21 +321,6 @@ func hexVal(c byte) (byte, bool) {
 		return c - 'A' + 10, true
 	}
 	return 0, false
-}
-
-func encodeDateTime2(v any) []byte {
-	t, ok := v.(time.Time)
-	if !ok {
-		return []byte{0}
-	}
-	t = t.UTC()
-	secs := t.Hour()*3600 + t.Minute()*60 + t.Second()
-	days := daysSince1(t.Year(), int(t.Month()), t.Day())
-	return []byte{
-		6,
-		byte(secs), byte(secs >> 8), byte(secs >> 16),
-		byte(days), byte(days >> 8), byte(days >> 16),
-	}
 }
 
 func daysSince1(y, m, d int) int {

@@ -169,7 +169,7 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 			if t, ok := env.colType(ve.Col); ok && t.Kind == types.Time {
 				switch n := strings.ToLower(t.Name); n {
 				case "date", "smalldatetime", "time", "datetime2", "datetimeoffset":
-					return n, 7
+					return n, timeScale(t)
 				}
 			}
 		}
@@ -177,7 +177,16 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 		switch ve.Func {
 		case "SYSDATETIME", "SYSUTCDATETIME":
 			return "datetime2", 7
-		case "SYSDATETIMEOFFSET", "SWITCHOFFSET", "TODATETIMEOFFSET":
+		case "SYSDATETIMEOFFSET":
+			return "datetimeoffset", 7
+		case "SWITCHOFFSET", "TODATETIMEOFFSET":
+			if len(ve.Args) > 0 && ve.Args[0].Kind == tds.ValLit {
+				return "datetimeoffset", 7 // a text is a datetime2(7)
+			}
+			if len(ve.Args) > 0 {
+				_, scale := temporalType(ve.Args[0], env)
+				return "datetimeoffset", scale
+			}
 			return "datetimeoffset", 7
 		case "DATEFROMPARTS", "EOMONTH":
 			return "date", 0

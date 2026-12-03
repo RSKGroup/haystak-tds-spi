@@ -916,8 +916,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if serverPropertyArg(ve.Args) == "RESOURCELASTUPDATEDATETIME" {
 				return types.Type{Kind: types.Time}
 			}
-		case "GETDATE", "GETUTCDATE", "SYSDATETIME", "SYSUTCDATETIME":
-			return types.Type{Kind: types.Time}
+		case "GETDATE", "GETUTCDATE":
+			return types.Type{Kind: types.Time, Name: "datetime"}
+		case "SYSDATETIME", "SYSUTCDATETIME":
+			return types.Type{Kind: types.Time, Name: "datetime2", Scale: 7}
 		case "DATEADD", "DATETRUNC":
 			if len(ve.Args) > 1 {
 				if t := exprType(ve.Args[len(ve.Args)-1], cols, idx); t.Kind == types.Time {
@@ -925,15 +927,23 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				}
 			}
 			if ve.Func == "DATETRUNC" {
-				return types.Type{Kind: types.Time, Name: "datetime2"}
+				return types.Type{Kind: types.Time, Name: "datetime2", Scale: 7}
 			}
 			return types.Type{Kind: types.Time, Name: "datetime"}
 		case "EOMONTH", "DATEFROMPARTS":
 			return types.Type{Kind: types.Time, Name: "date"}
 		case "DATETIMEFROMPARTS":
 			return types.Type{Kind: types.Time, Name: "datetime"}
-		case "TODATETIMEOFFSET", "SWITCHOFFSET", "SYSDATETIMEOFFSET":
-			return types.Type{Kind: types.Time, Name: "datetimeoffset"}
+		case "SYSDATETIMEOFFSET":
+			return types.Type{Kind: types.Time, Name: "datetimeoffset", Scale: 7}
+		case "TODATETIMEOFFSET", "SWITCHOFFSET":
+			scale := 7 // a text is read as a datetime2(7)
+			if len(ve.Args) > 0 {
+				if t := exprType(ve.Args[0], cols, idx); t.Kind == types.Time {
+					scale = timeScale(t)
+				}
+			}
+			return types.Type{Kind: types.Time, Name: "datetimeoffset", Scale: scale}
 		case "DATEPART":
 			return types.Type{Kind: types.Int32}
 		case "DATEDIFF", "DATEDIFF_BIG":
@@ -978,8 +988,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Float64}
 		case "DATE":
 			return types.Type{Kind: types.Time, Name: "date"}
-		case "DATETIME", "DATETIME2", "SMALLDATETIME", "TIME", "DATETIMEOFFSET":
+		case "DATETIME", "SMALLDATETIME":
 			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast)}
+		case "DATETIME2", "TIME", "DATETIMEOFFSET":
+			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast), Scale: ve.CastLen}
 		}
 		if ve.CastLen > 0 {
 			return types.Type{Kind: types.String, MaxLen: ve.CastLen}
@@ -1045,6 +1057,22 @@ func valuesColType(data [][]any, i int) types.Type {
 		return types.Type{Kind: types.String, MaxLen: 4000}
 	}
 	return types.Type{Kind: types.String, MaxLen: 4000}
+}
+
+// timeScale is the digits of a fraction of a second a time type holds: 3 for a datetime, none for a date and a smalldatetime, the declared scale of a time, datetime2 or datetimeoffset, and for a time with no name its scale or 7.
+func timeScale(t types.Type) int {
+	switch strings.ToLower(t.Name) {
+	case "datetime":
+		return 3
+	case "date", "smalldatetime":
+		return 0
+	case "time", "datetime2", "datetimeoffset":
+		return t.Scale
+	}
+	if t.Scale > 0 {
+		return t.Scale
+	}
+	return 7
 }
 
 // widerType returns the higher-precedence type for ISNULL/COALESCE, following SQL numeric promotion

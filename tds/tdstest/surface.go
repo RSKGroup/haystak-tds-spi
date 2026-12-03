@@ -252,6 +252,21 @@ func wantDecimal(prec, scale int) checkFn {
 	}
 }
 
+// wantTime asserts the first column is a date or time type of this name and, for a time, datetime2 or datetimeoffset, of this scale: the type a BI client reads for a date column.
+func wantTime(name string, scale int) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		tb.Helper()
+		if len(cols) == 0 {
+			tb.Fatalf("no columns")
+		}
+		got := cols[0].Type
+		scaled := name == "time" || name == "datetime2" || name == "datetimeoffset"
+		if got.Kind != types.Time || !strings.EqualFold(got.Name, name) || (scaled && got.Scale != scale) {
+			tb.Errorf("column type = kind %v name %q scale %d, want time %q scale %d", got.Kind, got.Name, got.Scale, name, scale)
+		}
+	}
+}
+
 // wantType asserts the first column's kind and, when name is not empty, its SQL type name: the type a BI client reads for a computed column.
 func wantType(kind types.Kind, name string) checkFn {
 	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {

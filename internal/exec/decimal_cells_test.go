@@ -102,3 +102,23 @@ func TestSumDecimalsRunsConcurrently(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestTimeScaleOfEachTimeType(t *testing.T) {
+	for _, c := range []struct {
+		typ  types.Type
+		want int
+	}{
+		{types.Type{Kind: types.Time, Name: "datetime"}, 3},
+		{types.Type{Kind: types.Time, Name: "date", Scale: 5}, 0},
+		{types.Type{Kind: types.Time, Name: "smalldatetime", Scale: 5}, 0},
+		{types.Type{Kind: types.Time, Name: "time", Scale: 2}, 2},
+		{types.Type{Kind: types.Time, Name: "datetime2", Scale: 0}, 0},
+		{types.Type{Kind: types.Time, Name: "datetimeoffset", Scale: 5}, 5},
+		{types.Type{Kind: types.Time, Scale: 4}, 4},
+		{types.Type{Kind: types.Time}, 7},
+	} {
+		if got := timeScale(c.typ); got != c.want {
+			t.Errorf("timeScale(%+v) = %d, want %d", c.typ, got, c.want)
+		}
+	}
+}
