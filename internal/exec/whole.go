@@ -58,17 +58,13 @@ func kindOfClass(c wholeClass) types.Kind {
 	return types.Int64
 }
 
-// literalValue is the number an integer literal, or the minus of one, stands for; false for any other expression.
+// literalValue is the number an integer literal stands for; false for any other expression.
 func literalValue(ve *tds.ValueExpr) (int64, bool) {
-	switch {
-	case ve.Kind == tds.ValLit:
-		n, ok := ve.Lit.(int64)
-		return n, ok && ve.Dec == nil
-	case negatedLiteral(ve):
-		n, _ := ve.Right.Lit.(int64)
-		return -n, true
+	if ve.Kind != tds.ValLit {
+		return 0, false
 	}
-	return 0, false
+	n, ok := ve.Lit.(int64)
+	return n, ok && ve.Dec == nil
 }
 
 // classOf is the class SQL Server gives a whole-number operand: a literal by its value (an int where it fits one, else a bigint here), anything else by its static type, and a bigint where the engine cannot tell.
@@ -114,6 +110,18 @@ func wholeArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, e
 		return nil, true, overflowOf(class)
 	}
 	return n, true, nil
+}
+
+// absOverflow is Msg 8115 for the ABS of the minimum of an int or a bigint, whose absolute value does not fit the type; a smallint and a tinyint widen to an int.
+func absOverflow(ve *tds.ValueExpr, args []any, env *Env) error {
+	if len(ve.Args) != 1 {
+		return nil
+	}
+	n, _ := args[0].(int64)
+	if class := env.classOf(ve.Args[0]); class >= wcInt && n == wholeBounds[class][0] {
+		return overflowOf(class)
+	}
+	return nil
 }
 
 var errBigOverflow = &sqlError{8115, "Arithmetic overflow error converting expression to data type bigint."}

@@ -886,6 +886,9 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if n, whole := f.Lit.(int64); whole && f.Dec == nil {
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // the minus of an int is the constant it names; a written 0 - n stays a subtraction
+		}
 		if f.Kind == tds.ValLit && f.Dec != nil {
 			neg := f.Dec.Neg()
 			if n, whole := f.Lit.(int64); whole {
@@ -2094,6 +2097,14 @@ func (p *parser) literal() (any, error) {
 		p.next()
 		return nil, nil
 	}
+	if p.peek().kind == tOp && p.peek().text == "-" && p.peekN(1).kind == tNumber {
+		p.next()
+		v, err := p.literal()
+		if err != nil {
+			return nil, err
+		}
+		return negated(v), nil
+	}
 	t := p.peek()
 	switch t.kind {
 	case tString:
@@ -2130,6 +2141,19 @@ func (p *parser) literal() (any, error) {
 	default:
 		return nil, fmt.Errorf("tsql: expected literal, got %q", t.text)
 	}
+}
+
+// negated is the minus of a number literal.
+func negated(v any) any {
+	switch x := v.(type) {
+	case int64:
+		return -x
+	case float64:
+		return -x
+	case sqlvalue.Decimal:
+		return x.Neg()
+	}
+	return v
 }
 
 // isExponent is a number token with an exponent (1e3, 1.5E-2), which is a float; a hex literal is not.

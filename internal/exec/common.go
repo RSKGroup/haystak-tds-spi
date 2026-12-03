@@ -70,7 +70,7 @@ func (e *Env) replacementName(ve *tds.ValueExpr) string {
 	r := ve.Args[1]
 	t := exprType(r, e.srcCols, e.srcIdx)
 	switch {
-	case t.Kind == types.Int64 && (r.Kind == tds.ValLit || negatedLiteral(r)):
+	case t.Kind == types.Int64 && r.Kind == tds.ValLit:
 		if n, ok := r.Lit.(int64); ok && (n > math.MaxInt32 || n < math.MinInt32) {
 			return "numeric"
 		}
@@ -194,7 +194,7 @@ func numberOf(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (kind types.
 		}
 		return types.Decimal, ty.Precision, ty.Scale, true
 	case types.Bool, types.Int8, types.Int16, types.Int32, types.Int64:
-		if ve.Kind == tds.ValLit || negatedLiteral(ve) {
+		if ve.Kind == tds.ValLit {
 			if p, _, _, isLit := decimalDigits(ve, t); isLit {
 				return ty.Kind, p, 0, true
 			}

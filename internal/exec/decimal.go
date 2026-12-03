@@ -26,9 +26,9 @@ func litOf(ve *tds.ValueExpr) any {
 
 func isDecimal(v any) bool { _, ok := v.(sqlvalue.Decimal); return ok }
 
-// wholePrecision is the precision SQL Server reads a whole number operand with beside a decimal: the digits of a literal, the width of the column's type, an int for any other expression and a bigint where it does not fit one.
+// wholePrecision is the precision SQL Server reads a whole number operand with beside a decimal: the digits of a literal, the width of the type of any other expression, an int where the engine cannot tell and the value fits one, else a bigint.
 func wholePrecision(ve *tds.ValueExpr, n int64, env *Env) int {
-	if ve != nil && (ve.Kind == tds.ValLit || negatedLiteral(ve)) {
+	if ve != nil && ve.Kind == tds.ValLit {
 		return max(len(strconv.FormatInt(absInt(n), 10)), 1)
 	}
 	if ve != nil && ve.Kind == tds.ValCol && env != nil && env.colType != nil {
@@ -44,6 +44,17 @@ func wholePrecision(ve *tds.ValueExpr, n int64, env *Env) int {
 				return 19
 			}
 		}
+	}
+	if ve != nil && env != nil && env.plans != nil {
+		switch env.classOf(ve) {
+		case wcTiny:
+			return 3
+		case wcSmall:
+			return 5
+		case wcInt:
+			return 10
+		}
+		return 19
 	}
 	if n >= math.MinInt32 && n <= math.MaxInt32 {
 		return 10
@@ -184,15 +195,18 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		}
 		return typeDigits(t(ve))
 	case tds.ValBinary:
-		if negatedLiteral(ve) {
-			return decimalDigits(ve.Right, t)
-		}
 		lp, ls, ld, lok := decimalDigits(ve.Left, t)
 		rp, rs, rd, rok := decimalDigits(ve.Right, t)
 		if !lok && rok && rd && t(ve.Left).Kind == types.String {
 			lp, ls, ld, lok = rp, rs, true, true // a text beside a decimal is read as the decimal's own type
 		} else if !rok && lok && ld && t(ve.Right).Kind == types.String {
 			rp, rs, rd, rok = lp, ls, true, true
+		}
+		if !lok {
+			lp, ls, ld, lok = typeDigits(t(ve.Left)) // an expression of a number type is read as its type
+		}
+		if !rok {
+			rp, rs, rd, rok = typeDigits(t(ve.Right))
 		}
 		if !lok || !rok {
 			return 0, 0, false, false
@@ -265,16 +279,6 @@ func cmpDecimalWith(d sqlvalue.Decimal, other any, sign int) (int, bool) {
 		return sign * cmpFloat(d.Float64(), o), true
 	}
 	return 0, false
-}
-
-// negatedLiteral is the minus of a whole-number literal, which the parser writes as 0 - n and SQL Server reads as the constant it is.
-func negatedLiteral(ve *tds.ValueExpr) bool {
-	if ve.Kind != tds.ValBinary || ve.Op != "-" || ve.Left == nil || ve.Right == nil {
-		return false
-	}
-	zero, zok := ve.Left.Lit.(int64)
-	_, rok := ve.Right.Lit.(int64)
-	return ve.Left.Kind == tds.ValLit && ve.Right.Kind == tds.ValLit && zok && zero == 0 && rok
 }
 
 // tzoffsetOfAColumn refuses DATEPART and DATENAME of tzoffset over anything that reads a column: a stored datetimeoffset holds UTC and not its source's offset, so an answer of 0 would be wrong against a source that stores one.

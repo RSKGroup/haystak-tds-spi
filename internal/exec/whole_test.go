@@ -140,16 +140,16 @@ func TestTheClassOfAnOperandIsItsLiteralValueOrItsStaticType(t *testing.T) {
 		ve   *tds.ValueExpr
 		want wholeClass
 	}{
-		"a literal in an int":    {lit(2147483647), wcInt},
-		"a literal below an int": {lit(-2147483648), wcInt},
-		"a literal past an int":  {lit(2147483648), wcBig},
-		"minus a literal":        {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(2147483648)}, wcInt},
-		"minus a big literal":    {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(2147483649)}, wcBig},
-		"a tinyint column":       {colOf("t"), wcTiny},
-		"a smallint column":      {colOf("s"), wcSmall},
-		"an int column":          {colOf("i"), wcInt},
-		"a bigint column":        {colOf("b"), wcBig},
-		"a float column":         {colOf("f"), wcBig},
+		"a literal in an int":        {lit(2147483647), wcInt},
+		"a literal below an int":     {lit(-2147483648), wcInt},
+		"a literal past an int":      {lit(2147483648), wcBig},
+		"a literal minus a literal":  {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(5)}, wcInt},
+		"a big literal below an int": {lit(-2147483649), wcBig},
+		"a tinyint column":           {colOf("t"), wcTiny},
+		"a smallint column":          {colOf("s"), wcSmall},
+		"an int column":              {colOf("i"), wcInt},
+		"a bigint column":            {colOf("b"), wcBig},
+		"a float column":             {colOf("f"), wcBig},
 	} {
 		if got := env.classOf(c.ve); got != c.want {
 			t.Errorf("%s: class %d, want %d", name, got, c.want)
@@ -157,6 +157,73 @@ func TestTheClassOfAnOperandIsItsLiteralValueOrItsStaticType(t *testing.T) {
 	}
 	if got := (*Env)(nil).classOf(colOf("i")); got != wcBig {
 		t.Errorf("a nil env: class %d, want a bigint", got)
+	}
+}
+
+func TestTheAbsOfAMinimumOverflowsOnlyForAnIntAndABigint(t *testing.T) {
+	env := wholeEnv()
+	abs := func(col string) *tds.ValueExpr {
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "ABS", Args: []*tds.ValueExpr{colOf(col)}}
+	}
+	for name, c := range map[string]struct {
+		col  string
+		n    int64
+		want string
+	}{
+		"an int minimum":        {"i", math.MinInt32, "int"},
+		"a bigint minimum":      {"b", math.MinInt64, "bigint"},
+		"a smallint minimum":    {"s", math.MinInt16, ""},
+		"a tinyint minimum":     {"t", 0, ""},
+		"an int below minimum":  {"i", math.MinInt32 + 1, ""},
+		"a bigint below it":     {"b", math.MinInt64 + 1, ""},
+		"an int minimum in big": {"b", math.MinInt32, ""},
+	} {
+		err := absOverflow(abs(c.col), []any{c.n}, env)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: error %v, want none", name, err)
+		case c.want != "" && (err == nil || err.Error() != "Arithmetic overflow error converting expression to data type "+c.want+"." || numberOfErr(t, err) != 8115):
+			t.Errorf("%s: error %v, want 8115 for %s", name, err, c.want)
+		}
+	}
+	if err := absOverflow(abs("i"), []any{nil}, env); err != nil {
+		t.Errorf("a NULL: error %v, want none", err)
+	}
+	if err := absOverflow(abs("i"), []any{"x"}, env); err != nil {
+		t.Errorf("a text: error %v, want none", err)
+	}
+	if err := absOverflow(&tds.ValueExpr{Kind: tds.ValFunc, Func: "ABS"}, nil, env); err != nil {
+		t.Errorf("no argument: error %v, want none", err)
+	}
+}
+
+func TestAWholeNumberExpressionIsReadBesideADecimalWithTheWidthOfItsType(t *testing.T) {
+	env := wholeEnv()
+	plus := func(col string) *tds.ValueExpr {
+		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "+", Left: colOf(col), Right: colOf(col)}
+	}
+	for name, c := range map[string]struct {
+		ve   *tds.ValueExpr
+		n    int64
+		want int
+	}{
+		"a tinyint expression":  {plus("t"), 5, 3},
+		"a smallint expression": {plus("s"), 5, 5},
+		"an int expression":     {plus("i"), 5, 10},
+		"a bigint expression":   {plus("b"), 5, 19},
+		"a literal":             {lit(123), 123, 3},
+		"a zero":                {lit(0), 0, 1},
+		"an int column":         {colOf("i"), 5, 10},
+	} {
+		if got := wholePrecision(c.ve, c.n, env); got != c.want {
+			t.Errorf("%s: precision %d, want %d", name, got, c.want)
+		}
+	}
+	if got := wholePrecision(plus("b"), 5, nil); got != 10 {
+		t.Errorf("with no env a small value is read as an int: %d", got)
+	}
+	if got := wholePrecision(plus("b"), 5000000000, nil); got != 19 {
+		t.Errorf("with no env a big value is read as a bigint: %d", got)
 	}
 }
 

@@ -259,6 +259,11 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err := tzoffsetOfAColumn(ve); err != nil {
 			return nil, err
 		}
+		if ve.Func == "ABS" {
+			if err := absOverflow(ve, args, env); err != nil {
+				return nil, err
+			}
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			textArgs(ve.Args, args, pos, env)
 		}
