@@ -389,6 +389,9 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	if ve.Op != "+" && ve.Op != "-" {
 		return nil, false, nil
 	}
+	if out, ok, err := timeDifference(ve, l, r, env); ok {
+		return out, true, err
+	}
 	t, tok := l.(time.Time)
 	timeSide, numSide, n := ve.Left, ve.Right, r
 	if !tok {
@@ -923,6 +926,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
 			return t
 		}
+		if t, ok := timeDifferenceType(ve.Op, lt, rt); ok {
+			return t
+		}
 		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
 			return decimalType(p, s)
 		}
@@ -952,6 +958,12 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 			if serverPropertyArg(ve.Args) == "RESOURCELASTUPDATEDATETIME" {
 				return types.Type{Kind: types.Time}
+			}
+		case "MAX", "MIN":
+			if len(ve.Args) == 1 && ve.Args[0].Kind != tds.ValLit {
+				if t := exprType(ve.Args[0], cols, idx); t.Kind == types.Time {
+					return t
+				}
 			}
 		case "GETDATE", "GETUTCDATE":
 			return types.Type{Kind: types.Time, Name: "datetime"}

@@ -4,11 +4,13 @@
 package exec
 
 import (
+	"strings"
+
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-// A date, time, datetime2 or datetimeoffset beside a number or a NULL under + or - is an error SQL Server finds from the operand types, before any row is read.
+// A date, time, datetime2 or datetimeoffset beside a number, a NULL, a bit, a text, another date or a datetime under + or - is an error SQL Server finds from the operand types, before any row is read.
 
 func clashingTime(name string) bool {
 	switch name {
@@ -46,6 +48,8 @@ func dateClash(ve *tds.ValueExpr, env *Env) error {
 	}
 	ln, rn := timeName(ve.Left, env), timeName(ve.Right, env)
 	switch {
+	case ln != "" && rn != "":
+		return timePairClash(ve, ln, rn)
 	case clashingTime(ln) && rn == "":
 		return clashWith(ve, ln, ve.Right, env, true)
 	case clashingTime(rn) && ln == "":
@@ -54,21 +58,98 @@ func dateClash(ve *tds.ValueExpr, env *Env) error {
 	return nil
 }
 
+func operatorVerb(op string) string {
+	if op == "-" {
+		return "subtract"
+	}
+	return "add"
+}
+
+// timePairClash is two dates or times under + or -: Msg 8117 naming the left operand when both are a date, time, datetime2 or datetimeoffset, Msg 402 naming both when one is and the other a datetime or smalldatetime; two datetimes are a sum or a difference.
+func timePairClash(ve *tds.ValueExpr, ln, rn string) error {
+	switch lc, rc := clashingTime(ln), clashingTime(rn); {
+	case lc && rc:
+		return &sqlError{8117, "Operand data type " + ln + " is invalid for " + operatorVerb(ve.Op) + " operator."}
+	case lc || rc:
+		return &sqlError{402, "The data types " + ln + " and " + rn + " are incompatible in the " + operatorVerb(ve.Op) + " operator."}
+	}
+	return nil
+}
+
+// plainOperandName is the SQL type of a bit, a text, a binary or a uniqueidentifier operand that the expression itself declares (a cast, a typed column, a text literal or function); false for anything the engine cannot say is one, so such an operand is read as it was before.
+func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
+	switch ve.Kind {
+	case tds.ValLit:
+		if _, text := ve.Lit.(string); text {
+			return "varchar", true
+		}
+	case tds.ValCast:
+		switch c := strings.ToUpper(ve.Cast); c {
+		case "BIT", "VARCHAR", "NVARCHAR", "CHAR", "NCHAR", "TEXT", "NTEXT", "VARBINARY", "BINARY", "UNIQUEIDENTIFIER":
+			return strings.ToLower(c), true
+		}
+	case tds.ValCol:
+		t := exprType(ve, env.srcCols, env.srcIdx)
+		switch t.Kind {
+		case types.Bool:
+			return "bit", true
+		case types.UUID:
+			return "uniqueidentifier", true
+		case types.Bytes:
+			return fallbackName(t.Name, "varbinary"), true
+		case types.String:
+			return fallbackName(t.Name, "nvarchar"), true
+		}
+	case tds.ValFunc:
+		switch ve.Func {
+		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
+			if len(ve.Args) > 0 {
+				if name, ok := plainOperandName(ve.Args[0], env); ok && name != "bit" && name != "uniqueidentifier" && !strings.Contains(name, "binary") {
+					return name, true
+				}
+			}
+		case "CONCAT", "CONCAT_WS", "STR", "CHAR", "SPACE":
+			return "varchar", true
+		case "FORMAT", "NCHAR":
+			return "nvarchar", true
+		}
+	}
+	return "", false
+}
+
+func fallbackName(name, def string) string {
+	if name == "" {
+		return def
+	}
+	return strings.ToLower(name)
+}
+
 func clashWith(ve *tds.ValueExpr, name string, other *tds.ValueExpr, env *Env, timeFirst bool) error {
 	if isNullLiteral(other) {
-		verb, l, r := "add", name, "NULL"
-		if ve.Op == "-" {
-			verb = "subtract"
-		}
-		if !timeFirst {
-			l, r = r, l
-		}
-		return &sqlError{402, "The data types " + l + " and " + r + " are incompatible in the " + verb + " operator."}
+		return incompatible(ve, name, "NULL", timeFirst)
 	}
 	if isNumberType(exprType(other, env.srcCols, env.srcIdx).Kind) {
 		return &sqlError{206, "Operand type clash: " + name + " is incompatible with " + numberTypeName(other, nil, env)}
 	}
+	if o, ok := plainOperandName(other, env); ok {
+		if o == "uniqueidentifier" {
+			left := name
+			if !timeFirst {
+				left = o
+			}
+			return &sqlError{8117, "Operand data type " + left + " is invalid for " + operatorVerb(ve.Op) + " operator."}
+		}
+		return incompatible(ve, name, o, timeFirst)
+	}
 	return nil
+}
+
+func incompatible(ve *tds.ValueExpr, timeName, other string, timeFirst bool) error {
+	l, r := timeName, other
+	if !timeFirst {
+		l, r = r, l
+	}
+	return &sqlError{402, "The data types " + l + " and " + r + " are incompatible in the " + operatorVerb(ve.Op) + " operator."}
 }
 
 // staticChecks raises what SQL Server raises at compile for the expressions of q, whether or not a row reaches them.
@@ -81,9 +162,6 @@ func staticChecks(q *tds.Query, env *Env) error {
 	walk = func(ve *tds.ValueExpr) error {
 		if ve == nil || ve.Kind == tds.ValSubquery {
 			return nil
-		}
-		if err := dateClash(ve, env); err != nil {
-			return err
 		}
 		for _, c := range []*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else} {
 			if err := walk(c); err != nil {
@@ -106,7 +184,7 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 		}
-		return nil
+		return dateClash(ve, env)
 	}
 	walkExpr = func(e *tds.Expr) error {
 		if e == nil {
