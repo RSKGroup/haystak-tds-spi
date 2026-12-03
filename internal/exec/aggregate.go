@@ -911,33 +911,54 @@ func sumType(fn tds.AggFunc, arg types.Type) types.Type {
 
 // sumDecimals is SUM or AVG over cells that are all decimals, exactly: the sum at the widest scale, kept to 38 digits (ErrDecimalOverflow past them), and for AVG that sum cut toward zero at scale max(6, s) after the division by the count; ok is false when a cell is no decimal or none is, which the float path answers.
 func sumDecimals(fn tds.AggFunc, rows [][]any, i int) (out any, ok bool, err error) {
-	var ds []sqlvalue.Decimal
-	scale := 0
+	var acc decSum
 	for _, r := range rows {
 		switch x := r[i].(type) {
 		case nil:
 		case sqlvalue.Decimal:
-			ds = append(ds, x)
-			scale = max(scale, x.Scale())
+			acc.add(x)
 		default:
 			return nil, false, nil
 		}
 	}
-	if len(ds) == 0 {
+	if acc.n == 0 {
 		return nil, false, nil
 	}
-	sum := new(big.Int)
-	for _, d := range ds {
-		sum.Add(sum, new(big.Int).Mul(d.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale-d.Scale())), nil)))
+	out, err = acc.result(fn)
+	return out, true, err
+}
+
+// decSum is a running exact sum of decimals at the widest scale added so far.
+type decSum struct {
+	sum      *big.Int
+	scale, n int
+}
+
+func bigPow10(n int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
+
+func (d *decSum) add(x sqlvalue.Decimal) {
+	if d.sum == nil {
+		d.sum = new(big.Int)
 	}
+	if x.Scale() > d.scale {
+		d.sum.Mul(d.sum, bigPow10(x.Scale()-d.scale))
+		d.scale = x.Scale()
+	}
+	d.sum.Add(d.sum, new(big.Int).Mul(x.Unscaled(), bigPow10(d.scale-x.Scale())))
+	d.n++
+}
+
+// result is SUM (numeric(38, s)) or AVG (numeric(38, max(6, s)), cut toward zero) of what was added; it leaves the running sum as it was.
+func (d *decSum) result(fn tds.AggFunc) (any, error) {
+	sum, scale := new(big.Int).Set(d.sum), d.scale
 	if fn == tds.AggAvg {
 		to := max(6, scale)
-		sum.Mul(sum, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(to-scale)), nil))
-		sum.Quo(sum, big.NewInt(int64(len(ds))))
+		sum.Mul(sum, bigPow10(to-scale))
+		sum.Quo(sum, big.NewInt(int64(d.n)))
 		scale = to
 	}
 	if len(new(big.Int).Abs(sum).String()) > sqlvalue.MaxPrecision {
-		return nil, true, sqlvalue.ErrDecimalOverflow
+		return nil, sqlvalue.ErrDecimalOverflow
 	}
-	return sqlvalue.NewDecimal(sum, sqlvalue.MaxPrecision, scale), true, nil
+	return sqlvalue.NewDecimal(sum, sqlvalue.MaxPrecision, scale), nil
 }

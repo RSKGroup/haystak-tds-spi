@@ -23,4 +23,8 @@ var windowCases = []Case{
 	{Element: "win:COUNT", SQL: "SELECT DISTINCT c FROM (SELECT COUNT(*) OVER () AS c FROM sys.types) t", Want: []any{20}},
 	{Element: "win:MIN", SQL: "SELECT DISTINCT mn FROM (SELECT MIN(schema_id) OVER () AS mn FROM sys.types) t", Want: []any{4}},
 	{Element: "win:MAX", SQL: "SELECT DISTINCT mx FROM (SELECT MAX(schema_id) OVER () AS mx FROM sys.types) t", Want: []any{4}},
+	{Element: "win:SUM", Name: "win:SUM/decimal-keeps-the-scale", SQL: "SELECT x, SUM(x) OVER () FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("3.35", 38, 2)},
+	{Element: "win:AVG", Name: "win:AVG/decimal-cuts-at-six", SQL: "SELECT x, AVG(x) OVER () FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("1.675000", 38, 6)},
+	{Element: "win:MIN", Name: "win:MIN/decimal-keeps-the-scale", SQL: "SELECT x, MIN(x) OVER () FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("1.10", 10, 2)},
+	{Element: "win:MAX", Name: "win:MAX/decimal-keeps-the-scale", SQL: "SELECT x, MAX(x) OVER (ORDER BY x) FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("2.25", 10, 2)},
 }

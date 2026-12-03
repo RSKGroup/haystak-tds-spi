@@ -11,6 +11,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -75,6 +76,13 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 	case "COUNT":
 		return types.Type{Kind: types.Int64}
 	case "SUM", "AVG":
+		if len(w.Args) > 0 {
+			fn := tds.AggSum
+			if w.Func == "AVG" {
+				fn = tds.AggAvg
+			}
+			return sumType(fn, exprType(w.Args[0], cols, idx))
+		}
 		return types.Type{Kind: types.Float64}
 	}
 	return types.Type{Kind: types.String, MaxLen: 4000}
@@ -356,10 +364,49 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 			vals[i] = v
 		}
 	}
+	if (w.Func == "SUM" || w.Func == "AVG") && decimalCells(vals) {
+		fn := tds.AggSum
+		if w.Func == "AVG" {
+			fn = tds.AggAvg
+		}
+		var acc decSum
+		next := 0
+		for p, m := range members {
+			for ; next <= ends[p]; next++ {
+				if d, ok := vals[next].(sqlvalue.Decimal); ok {
+					acc.add(d)
+				}
+			}
+			if acc.n == 0 {
+				continue
+			}
+			v, err := acc.result(fn)
+			if err != nil {
+				return err
+			}
+			out[m] = v
+		}
+		return nil
+	}
 	for p, m := range members {
 		out[m] = aggregateOver(w.Func, vals[:ends[p]+1], countStar)
 	}
 	return nil
+}
+
+// decimalCells says every value of a partition that is not NULL is a decimal and one is: the window then sums them exactly, as the plain aggregate does.
+func decimalCells(vals []any) bool {
+	found := false
+	for _, v := range vals {
+		switch v.(type) {
+		case nil:
+		case sqlvalue.Decimal:
+			found = true
+		default:
+			return false
+		}
+	}
+	return found
 }
 
 func aggregateOver(fn string, vals []any, countStar bool) any {

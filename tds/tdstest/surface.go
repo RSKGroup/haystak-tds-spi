@@ -252,6 +252,22 @@ func wantDecimal(prec, scale int) checkFn {
 	}
 }
 
+// wantDecimalWindow asserts the second column is a decimal of this precision and scale and its last row reads want.
+func wantDecimalWindow(want string, prec, scale int) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, data [][]any) {
+		tb.Helper()
+		if len(cols) < 2 || len(data) == 0 {
+			tb.Fatalf("got %d columns and %d rows, want a window column", len(cols), len(data))
+		}
+		if got := cols[1].Type; got.Kind != types.Decimal || got.Precision != prec || got.Scale != scale {
+			tb.Errorf("column type = kind %v (%d,%d), want decimal (%d,%d)", got.Kind, got.Precision, got.Scale, prec, scale)
+		}
+		if got := fmt.Sprint(data[len(data)-1][1]); got != want {
+			tb.Errorf("last row = %s, want %s", got, want)
+		}
+	}
+}
+
 // wantHostOffset asserts the first column is the host's UTC offset now, in the unit of divisor seconds, within slack of it: what a local time function minus a UTC one reads.
 func wantHostOffset(divisor, slack int) checkFn {
 	return func(tb testing.TB, _ []catalog.Column, data [][]any) {
