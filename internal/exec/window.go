@@ -165,8 +165,8 @@ func orderMembers(members []int, rows [][]any, idx map[string]int, order []tds.O
 	}
 	sort.SliceStable(pairs, func(a, b int) bool {
 		for j, o := range order {
-			c, ok := compareCS(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive)
-			if !ok || c == 0 {
+			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false)
+			if c == 0 {
 				continue
 			}
 			if o.Desc {
@@ -531,6 +531,12 @@ func keysEqual(a, b []any, order []tds.OrderItem) bool {
 		return false
 	}
 	for i := range a {
+		if a[i] == nil || b[i] == nil {
+			if a[i] != nil || b[i] != nil {
+				return false
+			}
+			continue
+		}
 		exact := i < len(order) && order[i].CaseSensitive
 		if c, ok := compareCS(a[i], b[i], exact); !ok || c != 0 {
 			return false
