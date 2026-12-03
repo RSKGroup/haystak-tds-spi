@@ -337,6 +337,21 @@ func firstCol(want ...string) checkFn {
 	}
 }
 
+// secondCol asserts the second column, row by row, renders exactly as want.
+func secondCol(want ...string) checkFn {
+	return func(tb testing.TB, _ []catalog.Column, data [][]any) {
+		got := make([]string, len(data))
+		for i, r := range data {
+			if len(r) > 1 {
+				got[i] = fmt.Sprintf("%v", r[1])
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			tb.Errorf("second column = %v, want %v", got, want)
+		}
+	}
+}
+
 func atLeastRows(n int) checkFn {
 	return func(tb testing.TB, _ []catalog.Column, data [][]any) {
 		if len(data) < n {

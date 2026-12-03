@@ -106,6 +106,7 @@ const (
 	ValCase
 	ValCast
 	ValSubquery
+	ValWindow // a window function call inside an expression: Window holds the call and its OVER clause
 )
 
 // ValueExpr is a scalar select-list expression: column, literal, arithmetic, function,
@@ -130,6 +131,7 @@ type ValueExpr struct {
 	Try       bool              // ValCast: TRY_CAST, TRY_CONVERT, PARSE or TRY_PARSE, a value that does not convert is NULL where CAST and CONVERT raise
 	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
 	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
+	Window    *WindowSpec       // ValWindow: the window function call, as in x * 100.0 / SUM(x) OVER ()
 }
 
 // CaseWhen is one WHEN arm of a CASE expression.

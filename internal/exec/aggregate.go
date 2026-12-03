@@ -55,7 +55,7 @@ func isAggregate(q *tds.Query) bool {
 		return true
 	}
 	for _, it := range q.Select {
-		if it.Agg != tds.AggNone || (it.Window == nil && hasAggCall(it.Expr)) {
+		if it.Agg != tds.AggNone || (it.Window == nil && hasAggCall(it.Expr)) || (it.Window != nil && specHasAgg(it.Window)) {
 			return true
 		}
 	}
@@ -70,6 +70,9 @@ func hasAggCall(ve *tds.ValueExpr) bool {
 	}
 	if ve.Kind == tds.ValFunc && aggFuncFromName(ve.Func) != tds.AggNone {
 		return true
+	}
+	if ve.Kind == tds.ValWindow {
+		return specHasAgg(ve.Window)
 	}
 	if hasAggCall(ve.Left) || hasAggCall(ve.Right) || hasAggCall(ve.Operand) || hasAggCall(ve.Else) {
 		return true

@@ -698,6 +698,9 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 	if err != nil {
 		return tds.SelectItem{}, err
 	}
+	if ve.Kind == tds.ValWindow {
+		return tds.SelectItem{Window: ve.Window, Alias: aliasOr(leadAlias, p.optAlias())}, nil
+	}
 	if ve.Kind == tds.ValFunc && p.peekIs("WITHIN") {
 		win, err := p.withinGroupWindow(ve)
 		if err != nil {
@@ -729,7 +732,25 @@ func (p *parser) aggIsOperand() bool {
 		case tRParen:
 			depth--
 			if depth == 0 {
-				n := p.toks[i+1]
+				j := i + 1
+				if j < len(p.toks)-1 && p.toks[j].kind == tIdent && strings.EqualFold(p.toks[j].text, "OVER") && p.toks[j+1].kind == tLParen {
+					d := 0
+					for j++; j < len(p.toks)-1; j++ {
+						if p.toks[j].kind == tLParen {
+							d++
+						} else if p.toks[j].kind == tRParen {
+							d--
+							if d == 0 {
+								break
+							}
+						}
+					}
+					j++
+					if j >= len(p.toks) {
+						return false
+					}
+				}
+				n := p.toks[j]
 				return n.kind == tStar || (n.kind == tOp && len(n.text) == 1 && strings.Contains("+-/%&|^", n.text))
 			}
 		}
@@ -1093,7 +1114,32 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 		return nil, fmt.Errorf("tsql: expected ')' after function args, got %q", p.peek().text)
 	}
 	p.next()
-	return &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}, nil
+	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
+	if p.peekIs("OVER") || p.peekIs("WITHIN") {
+		return p.windowValue(fn)
+	}
+	return fn, nil
+}
+
+// windowValue reads the OVER clause (and the WITHIN GROUP of an ordered-set aggregate) after a function call, so a window function is a value that arithmetic, CAST and CASE can wrap.
+func (p *parser) windowValue(fn *tds.ValueExpr) (*tds.ValueExpr, error) {
+	if fn.AggDist {
+		return nil, fmt.Errorf("tsql: use of DISTINCT is not allowed with the OVER clause")
+	}
+	if len(fn.Args) == 1 && fn.Args[0].Kind == tds.ValCol && fn.Args[0].Col == "*" {
+		fn = &tds.ValueExpr{Kind: tds.ValFunc, Func: fn.Func}
+	}
+	var win *tds.WindowSpec
+	var err error
+	if p.peekIs("WITHIN") {
+		win, err = p.withinGroupWindow(fn)
+	} else {
+		win, err = p.overClause(fn)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tds.ValueExpr{Kind: tds.ValWindow, Window: win}, nil
 }
 
 func (p *parser) caseExpr() (*tds.ValueExpr, error) {

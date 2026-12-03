@@ -73,6 +73,9 @@ func clashWith(ve *tds.ValueExpr, name string, other *tds.ValueExpr, env *Env, t
 
 // staticChecks raises what SQL Server raises at compile for the expressions of q, whether or not a row reaches them.
 func staticChecks(q *tds.Query, env *Env) error {
+	if err := windowPlacement(q); err != nil {
+		return err
+	}
 	var walk func(*tds.ValueExpr) error
 	var walkExpr func(*tds.Expr) error
 	walk = func(ve *tds.ValueExpr) error {

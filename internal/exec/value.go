@@ -194,7 +194,7 @@ func isConst(ve *tds.ValueExpr) bool {
 		return true
 	}
 	switch ve.Kind {
-	case tds.ValCol, tds.ValSubquery:
+	case tds.ValCol, tds.ValSubquery, tds.ValWindow:
 		return false
 	case tds.ValFunc:
 		if aggFuncFromName(ve.Func) != tds.AggNone || slices.Contains(envScalars, ve.Func) || strings.HasPrefix(ve.Func, "@@") {
@@ -322,6 +322,8 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			return rows[0][0], nil
 		}
 		return nil, nil
+	case tds.ValWindow:
+		return nil, errWindowPlacement
 	}
 	return nil, nil
 }
@@ -933,6 +935,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 		}
 		return types.Type{Kind: types.Int64}
+	case tds.ValWindow:
+		return windowColType(ve.Window, cols, idx)
 	case tds.ValFunc:
 		switch ve.Func {
 		case "LEN", "DATALEN", "YEAR", "MONTH", "DAY":

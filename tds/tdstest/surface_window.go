@@ -27,4 +27,8 @@ var windowCases = []Case{
 	{Element: "win:AVG", Name: "win:AVG/decimal-cuts-at-six", SQL: "SELECT x, AVG(x) OVER () FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("1.675000", 38, 6)},
 	{Element: "win:MIN", Name: "win:MIN/decimal-keeps-the-scale", SQL: "SELECT x, MIN(x) OVER () FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("1.10", 10, 2)},
 	{Element: "win:MAX", Name: "win:MAX/decimal-keeps-the-scale", SQL: "SELECT x, MAX(x) OVER (ORDER BY x) FROM (VALUES (CAST(1.10 AS decimal(10,2))), (CAST(2.25 AS decimal(10,2)))) v(x)", Check: wantDecimalWindow("2.25", 10, 2)},
+	{Element: "win:SUM", Name: "win:SUM/percent-of-total", SQL: "SELECT x * 100.0 / SUM(x) OVER () AS p FROM (VALUES (CAST(25.00 AS decimal(10,2))), (CAST(75.00 AS decimal(10,2)))) v(x) ORDER BY x", Check: firstCol("25.000000000000000000000000", "75.000000000000000000000000")},
+	{Element: "win:SUM", Name: "win:SUM/total-minus-the-row", SQL: "SELECT SUM(x) OVER () - x AS r FROM (VALUES (CAST(25.00 AS decimal(10,2))), (CAST(75.00 AS decimal(10,2)))) v(x) ORDER BY x", Check: firstCol("75.00", "25.00")},
+	{Element: "win:MAX", Name: "win:MAX/cast-of-a-window", SQL: "SELECT CAST(MAX(x) OVER () AS varchar(10)) AS r FROM (VALUES (CAST(25.00 AS decimal(10,2))), (CAST(75.00 AS decimal(10,2)))) v(x) ORDER BY x", Check: firstCol("75.00", "75.00")},
+	{Element: "win:SUM", Name: "win:SUM/percent-of-total-over-a-group-by", SQL: "SELECT g, SUM(x) * 100.0 / SUM(SUM(x)) OVER () AS p FROM (VALUES ('a', CAST(25.00 AS decimal(10,2))), ('b', CAST(75.00 AS decimal(10,2)))) v(g, x) GROUP BY g ORDER BY g", Check: checks(wantCols("p"), exactRows(2), secondCol("25.000000", "75.000000"))},
 }

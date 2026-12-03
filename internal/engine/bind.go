@@ -191,6 +191,11 @@ func (b binder) val(ve *tds.ValueExpr, local map[string]bool) *tds.ValueExpr {
 	out.Operand = b.val(ve.Operand, local)
 	out.Else = b.val(ve.Else, local)
 	out.Args = b.vals(ve.Args, local)
+	if ve.Window != nil {
+		w := *ve.Window
+		w.Args = b.vals(w.Args, local)
+		out.Window = &w
+	}
 	if ve.Whens != nil {
 		out.Whens = make([]tds.CaseWhen, len(ve.Whens))
 		for i, w := range ve.Whens {

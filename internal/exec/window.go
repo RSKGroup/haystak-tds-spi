@@ -25,42 +25,52 @@ func WindowFuncNames() []string {
 	return out
 }
 
-// materializeWindows computes each window function (ROW_NUMBER/RANK/DENSE_RANK/LAG/LEAD) into a synthetic
-// appended column and rewrites the item to reference it, so projection picks it up like any other column.
-func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any, sel []tds.SelectItem, env *Env) ([]catalog.Column, [][]any, []tds.SelectItem, error) {
-	has := false
-	for _, it := range sel {
-		if it.Window != nil {
-			has = true
-			break
+// materializeWindows computes each window function of the select list and the ORDER BY, however deep in an expression, into a synthetic appended column and rewrites its place to read that column, so projection and the expressions around it pick it up like any other column.
+func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any, sel []tds.SelectItem, order []tds.OrderItem, env *Env) ([]catalog.Column, [][]any, []tds.SelectItem, []tds.OrderItem, error) {
+	var lift windowLift
+	newSel := make([]tds.SelectItem, len(sel))
+	for k, it := range sel {
+		switch {
+		case it.Window != nil:
+			newSel[k] = tds.SelectItem{Column: lift.add(it.Window), Alias: it.Alias}
+		case it.Expr != nil:
+			it.Expr = lift.value(it.Expr)
+			newSel[k] = it
+		default:
+			newSel[k] = it
 		}
 	}
-	if !has {
-		return cols, rows, sel, nil
+	newOrder := order
+	for i, o := range order {
+		if o.Expr == nil {
+			continue
+		}
+		if e := lift.value(o.Expr); e != o.Expr {
+			if &newOrder[0] == &order[0] {
+				newOrder = append([]tds.OrderItem{}, order...)
+			}
+			newOrder[i].Expr = e
+		}
+	}
+	if len(lift.defs) == 0 {
+		return cols, rows, sel, order, nil
 	}
 	newCols := append([]catalog.Column{}, cols...)
-	newSel := make([]tds.SelectItem, len(sel))
 	out := make([][]any, len(rows))
 	for r := range rows {
 		out[r] = append([]any{}, rows[r]...)
 	}
-	for k, it := range sel {
-		if it.Window == nil {
-			newSel[k] = it
-			continue
-		}
-		vals, err := computeWindow(it.Window, idx, rows, env)
+	for _, d := range lift.defs {
+		vals, err := computeWindow(d.spec, idx, rows, env)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		name := fmt.Sprintf("__win%d", k)
-		newCols = append(newCols, catalog.Column{Name: name, Type: windowColType(it.Window, cols, idx)})
+		newCols = append(newCols, catalog.Column{Name: d.name, Type: windowColType(d.spec, cols, idx)})
 		for r := range out {
 			out[r] = append(out[r], vals[r])
 		}
-		newSel[k] = tds.SelectItem{Column: name, Alias: it.Alias}
 	}
-	return newCols, out, newSel, nil
+	return newCols, out, newSel, newOrder, nil
 }
 
 func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int) types.Type {
