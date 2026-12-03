@@ -912,6 +912,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 	case t.kind == tKeyword && p.peekN(1).kind == tLParen:
 		// a reserved keyword that doubles as a function (LEFT/RIGHT/...), disambiguated by the '('
 		return p.funcCall(strings.ToUpper(t.text))
+	case p.isKeyword("CURRENT_TIMESTAMP"):
+		p.next()
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "GETDATE"}, nil
 	case t.kind == tLParen:
 		p.next()
 		if p.isKeyword("SELECT") {

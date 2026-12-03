@@ -42,7 +42,7 @@ var keywords = map[string]bool{
 	"UNION": true, "ALL": true, "INTERSECT": true, "EXCEPT": true,
 	"INSERT": true, "INTO": true, "VALUES": true, "UPDATE": true, "SET": true,
 	"DELETE": true, "CREATE": true, "DROP": true, "TABLE": true, "DATABASE": true,
-	"ALTER": true, "ADD": true, "COLUMN": true,
+	"ALTER": true, "ADD": true, "COLUMN": true, "CURRENT_TIMESTAMP": true,
 }
 
 // nonReserved keywords also parse as identifiers (e.g. a column named first).
