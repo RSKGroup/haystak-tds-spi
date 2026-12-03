@@ -58,6 +58,11 @@ func TestUnionDecimalsGivesTheArmsOneTypeAndCopiesNothingElse(t *testing.T) {
 	if got := cols[0].Type; got.Kind != types.Decimal || got.Precision != 4 || got.Scale != 2 {
 		t.Errorf("the type is %v(%d,%d), want decimal(4,2)", got.Kind, got.Precision, got.Scale)
 	}
+	sharedRow := []any{int64(2)}
+	UnionDecimals([][]catalog.Column{dec(4, 2), whole}, [][]tds.SelectItem{nil, lit(2)}, [][][]any{{{one("2.50")}}, {sharedRow}})
+	if sharedRow[0] != int64(2) {
+		t.Errorf("a row of an arm was written: it holds %#v, want the whole number it had", sharedRow[0])
+	}
 	if d, ok := rows[1][0][0].(sqlvalue.Decimal); !ok || d.String() != "1.00" {
 		t.Errorf("the whole number is %#v, want 1.00", rows[1][0][0])
 	}

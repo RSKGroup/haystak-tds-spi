@@ -338,7 +338,7 @@ func DecimalCells(cols []catalog.Column, data [][]any) {
 	}
 }
 
-// UnionDecimals gives the decimal columns of the arms of a set operation the one type SQL Server gives the column of the result: the widest scale and room for the most digits before the point, a whole number counting with the digits of its literal or the width of its type, so SELECT 2.5 UNION ALL SELECT 10.25 is 2.50 and 10.25. Each arm is the columns its rows have, its select items and its rows, which are converted in place; the result is the type of each column (the first arm's where nothing changes). A column with a cell of another kind is left as it is.
+// UnionDecimals gives the decimal columns of the arms of a set operation the one type SQL Server gives the column of the result: the widest scale and room for the most digits before the point, a whole number counting with the digits of its literal or the width of its type, so SELECT 2.5 UNION ALL SELECT 10.25 is 2.50 and 10.25. Each arm is the columns its rows have, its select items and its rows, a row that changes being replaced by a copy; the result is the type of each column (the first arm's where nothing changes). A column with a cell of another kind is left as it is.
 func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRows [][][]any) []catalog.Column {
 	out := append([]catalog.Column(nil), armCols[0]...)
 	for j := range out {
@@ -385,7 +385,7 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		}
 		prec := min(whole+scale, sqlvalue.MaxPrecision)
 		for a, rows := range armRows {
-			for _, row := range rows {
+			for ri, row := range rows {
 				if j >= len(row) || row[j] == nil {
 					continue
 				}
@@ -399,7 +399,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 					continue
 				}
 				if c, err := d.Cast(prec, scale); err == nil {
-					row[j] = c
+					cp := append([]any(nil), row...)
+					cp[j] = c
+					rows[ri] = cp
 				}
 			}
 		}
