@@ -39,5 +39,11 @@ var datetimeCases = []Case{
 	{Element: "func:DATEPART", Name: "DATEPART/type", SQL: "SELECT DATEPART(month,DATEFROMPARTS(2024,3,15))", Check: wantType(types.Int32, "")},
 	{Element: "func:DATEDIFF", Name: "DATEDIFF/type", SQL: "SELECT DATEDIFF(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
 	{Element: "func:DATEDIFF_BIG", Name: "DATEDIFF_BIG/type", SQL: "SELECT DATEDIFF_BIG(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
+	{Element: "func:DATETIMEFROMPARTS", Name: "DATETIMEFROMPARTS/type", SQL: "SELECT DATETIMEFROMPARTS(2024,1,1,1,1,1,0)", Check: wantType(types.Time, "datetime")},
+	{Element: "func:TODATETIMEOFFSET", Name: "TODATETIMEOFFSET/type", SQL: "SELECT TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,9,0,0,0), '+05:00')", Check: wantType(types.Time, "datetimeoffset")},
+	{Element: "func:TODATETIMEOFFSET", Name: "TODATETIMEOFFSET/text", SQL: "SELECT CAST(TODATETIMEOFFSET('2024-01-02 03:04:05', '+05:00') AS varchar(40))", Want: []any{"2024-01-02 03:04:05.0000000 +05:00"}},
+	{Element: "func:SWITCHOFFSET", Name: "SWITCHOFFSET/type", SQL: "SELECT SWITCHOFFSET(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,12,0,0,0), '+00:00'), '+05:00')", Check: wantType(types.Time, "datetimeoffset")},
+	{Element: "func:SWITCHOFFSET", Name: "SWITCHOFFSET/text", SQL: "SELECT CAST(SWITCHOFFSET('2024-01-02 03:04:05 +00:00', '+05:00') AS varchar(40))", Want: []any{"2024-01-02 08:04:05.0000000 +05:00"}},
+	{Element: "func:SYSDATETIMEOFFSET", Name: "SYSDATETIMEOFFSET/type", SQL: "SELECT SYSDATETIMEOFFSET()", Check: wantType(types.Time, "datetimeoffset")},
 	{Element: "func:SWITCHOFFSET", SQL: "SELECT FORMAT(SWITCHOFFSET(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,12,0,0,0), '+00:00'), '+05:00'), 'HH')", Want: []any{"17"}},
 }

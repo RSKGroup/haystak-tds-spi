@@ -869,6 +869,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: "datetime"}
 		case "EOMONTH", "DATEFROMPARTS":
 			return types.Type{Kind: types.Time, Name: "date"}
+		case "DATETIMEFROMPARTS":
+			return types.Type{Kind: types.Time, Name: "datetime"}
+		case "TODATETIMEOFFSET", "SWITCHOFFSET", "SYSDATETIMEOFFSET":
+			return types.Type{Kind: types.Time, Name: "datetimeoffset"}
 		case "DATEPART":
 			return types.Type{Kind: types.Int32}
 		case "DATEDIFF", "DATEDIFF_BIG":

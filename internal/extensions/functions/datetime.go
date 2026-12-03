@@ -52,7 +52,7 @@ func init() {
 		return time.Date(int(y), time.Month(m), int(d), int(h), int(mi), int(s), int(ms)*1e6, time.UTC)
 	})
 	register("SWITCHOFFSET", func(a []any) any { // same instant, new displayed offset
-		t, ok := a[0].(time.Time)
+		t, ok := offsetArg(a)
 		off, ok2 := parseTZOffset(argStr(a, 1))
 		if !ok || !ok2 {
 			return nil
@@ -60,13 +60,23 @@ func init() {
 		return t.In(time.FixedZone("", off))
 	})
 	register("TODATETIMEOFFSET", func(a []any) any { // attach an offset to a wall-clock datetime
-		t, ok := a[0].(time.Time)
+		t, ok := argTime(a, 0)
 		off, ok2 := parseTZOffset(argStr(a, 1))
 		if !ok || !ok2 {
 			return nil
 		}
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.FixedZone("", off))
 	})
+}
+
+// offsetArg is the first argument of SWITCHOFFSET: a time, or a text that may end in an offset (no offset reads as UTC, as SQL Server's conversion does).
+func offsetArg(a []any) (time.Time, bool) {
+	if str, ok := a[0].(string); ok {
+		if t, ok := sqlvalue.ParseDateWithOffset(str); ok {
+			return t, true
+		}
+	}
+	return argTime(a, 0)
 }
 
 // parseTZOffset reads a timezone offset as signed minutes or "+HH:MM"/"-HH:MM", returning seconds.
