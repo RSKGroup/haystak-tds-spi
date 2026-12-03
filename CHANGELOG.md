@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.17.0 - 2026-12-02
 
 **A text function over a NULL answers NULL.** `UPPER`, `LOWER`, `SUBSTRING`, `LEFT`, `RIGHT`, `REPLICATE`, `STUFF`, `QUOTENAME`, `PATINDEX`, `CHARINDEX` with a NULL start, `TRANSLATE`, `STR` with a NULL length, `SOUNDEX` and `DIFFERENCE` answered the empty text (or a number computed from it) for a NULL, so `GROUP BY LOWER(s)` put the NULL rows and the empty-text rows in one group and a client read `''` where SQL Server answers NULL. `CONCAT` and `CONCAT_WS` still skip a NULL, as SQL Server does. The same functions read a number as its text (`UPPER(12)` is `12`, `CONCAT(1, 'x', 2.50)` is `1x2.50`, `LEFT(12345, 2)` is `12`) where they read it as the empty text, `QUOTENAME` takes the quote characters SQL Server takes (`(`, `<`, `{`, a backtick, and NULL for any other or for a text over 128 characters), `REPLICATE` and `SPACE` of a negative count answer NULL, `TRANSLATE` reads letters in either case and takes the first of a repeated character, and `SOUNDEX` answers `0000` for a text that does not start with a letter and treats H and W as vowels (`Ashcraft` is `A226`).
 
