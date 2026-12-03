@@ -83,11 +83,11 @@ func TestADatetimeOrSmalldatetimePlusANumberIsAnswered(t *testing.T) {
 	}
 }
 
-// SQL Server stops at compile time for a date plus a number; the gateway stops for each row that reaches the operator, so a table with no row answers none.
-func TestATypeClashOfADateAndANumberIsRaisedForARow(t *testing.T) {
+// SQL Server stops at compile time for a date plus a number, so a statement over no row stops too (1257).
+func TestATypeClashOfADateAndANumberStopsOverNoRow(t *testing.T) {
 	rows, err := runToError("SELECT d + 1 FROM (VALUES (CAST('2026-03-06' AS date))) v(d) WHERE 1 = 0")
-	if err != nil || len(rows) != 0 {
-		t.Errorf("no row reaches the operator: got %v, %v, want no rows and no error", rows, err)
+	if err == nil || err.Error() != "Operand type clash: date is incompatible with int" || len(rows) != 0 {
+		t.Errorf("no row reaches the operator: got %v, %v, want Msg 206", rows, err)
 	}
 }
 

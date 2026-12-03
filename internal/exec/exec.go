@@ -40,6 +40,9 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.srcTypes(cols, idx)
 		env = &e
 	}
+	if err := staticChecks(q, env); err != nil {
+		return nil, err
+	}
 
 	var filtered [][]any
 	for _, row := range data {

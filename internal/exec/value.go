@@ -446,6 +446,20 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 			}
 		}
 	}
+	if v == nil && env != nil && env.plans != nil {
+		switch t := exprType(ve, env.srcCols, env.srcIdx); t.Kind {
+		case types.Int8:
+			return "tinyint"
+		case types.Int16:
+			return "smallint"
+		case types.Int32:
+			return "int"
+		case types.Int64:
+			return "bigint"
+		case types.Decimal:
+			return "numeric"
+		}
+	}
 	switch x := v.(type) {
 	case int64:
 		if ve.Kind == tds.ValLit && (x < -2147483648 || x > 2147483647) {
