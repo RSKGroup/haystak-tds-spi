@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -100,17 +101,44 @@ func TestADecimalBesideAFloatOrATextStaysAFloat(t *testing.T) {
 	}
 }
 
-func TestADecimalThatSQLServerCannotHoldIsNull(t *testing.T) {
+// Each error is SQL Server 2022's for the same statement: 8115 where a decimal result does not fit its type, 8134 for a zero divisor.
+func TestADecimalThatSQLServerCannotHoldRaisesItsError(t *testing.T) {
+	cases := []struct {
+		sql    string
+		number int
+		text   string
+	}{
+		{"SELECT ROUND(9.99, 1)", 8115, "Arithmetic overflow error converting expression to data type numeric."},
+		{"SELECT ROUND(0.5, 0)", 8115, "Arithmetic overflow error converting expression to data type numeric."},
+		{"SELECT 5.5 / 0.0", 8134, "Divide by zero error encountered."},
+		{"SELECT 5.5 % 0.0", 8134, "Divide by zero error encountered."},
+		{"SELECT 5.5 / (1 - 1)", 8134, "Divide by zero error encountered."},
+		{"SELECT 5 / 0.0", 8134, "Divide by zero error encountered."},
+		{"SELECT x % y FROM (VALUES (CAST(5.5 AS decimal(5,1)), CAST(0 AS decimal(5,1)))) v(x, y)", 8134, "Divide by zero error encountered."},
+		{"SELECT x / 0.0 FROM (VALUES (CAST(5.5 AS decimal(5,1)))) v(x)", 8134, "Divide by zero error encountered."},
+		{"SELECT 9999999999999999999999999999999999999.0 * 2.5", 8115, "Arithmetic overflow error converting expression to data type numeric."},
+		{"SELECT POWER(99999999.9, 9)", 8115, "Arithmetic overflow error converting float to data type numeric."},
+		{"SELECT SUM(x) FROM (VALUES (CAST('99999999999999999999999999999999999999' AS decimal(38,0))), (CAST(1 AS decimal(38,0)))) v(x)", 8115, "Arithmetic overflow error converting expression to data type numeric."},
+	}
+	for _, c := range cases {
+		_, err := runToError(c.sql)
+		var num interface{ SQLNumber() int }
+		if err == nil || !errors.As(err, &num) || num.SQLNumber() != c.number || err.Error() != c.text {
+			t.Errorf("%s: error %v, want Msg %d %s", c.sql, err, c.number, c.text)
+		}
+	}
+}
+
+// A NULL operand answers NULL before any error, as SQL Server does; a CAST that does not fit answers NULL in this engine (SQL Server raises 8115).
+func TestADecimalErrorIsNotRaisedForANullAndACastThatDoesNotFitIsNull(t *testing.T) {
 	for _, sql := range []string{
-		"SELECT ROUND(9.99, 1)",
-		"SELECT ROUND(0.5, 0)",
+		"SELECT x / y FROM (VALUES (CAST(5.5 AS decimal(5,1)), CAST(NULL AS decimal(5,1)))) v(x, y)",
+		"SELECT x / 0.0 FROM (VALUES (CAST(NULL AS decimal(5,1)))) v(x)",
 		"SELECT CAST(12.345 AS decimal(3,2))",
-		"SELECT 5.5 / 0.0",
-		"SELECT 9999999999999999999999999999999999999.0 * 2.5",
-		"SELECT POWER(99999999.9, 9)",
+		"SELECT AVG(x) FROM (VALUES (CAST(1 AS decimal(5,1)))) v(x) WHERE x > 5",
 	} {
 		if rows := qry(t, sql); rows[0][0] != nil {
-			t.Errorf("%s = %#v, want NULL (SQL Server raises error 8115 or 8134)", sql, rows[0][0])
+			t.Errorf("%s = %#v, want NULL", sql, rows[0][0])
 		}
 	}
 }

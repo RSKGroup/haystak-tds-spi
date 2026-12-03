@@ -239,6 +239,19 @@ func wantCols(names ...string) checkFn {
 	}
 }
 
+// wantDecimal asserts the first column is a decimal of this precision and scale: the type a BI client reads for a decimal expression or aggregate.
+func wantDecimal(prec, scale int) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		tb.Helper()
+		if len(cols) == 0 {
+			tb.Fatalf("no columns")
+		}
+		if got := cols[0].Type; got.Kind != types.Decimal || got.Precision != prec || got.Scale != scale {
+			tb.Errorf("column type = kind %v (%d,%d), want decimal (%d,%d)", got.Kind, got.Precision, got.Scale, prec, scale)
+		}
+	}
+}
+
 // wantType asserts the first column's kind and, when name is not empty, its SQL type name: the type a BI client reads for a computed column.
 func wantType(kind types.Kind, name string) checkFn {
 	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {

@@ -20,4 +20,11 @@ var aggregateCases = []Case{
 	{Element: "agg:STRING_AGG", SQL: "SELECT STRING_AGG(name, ',') FROM sys.types", Want: []any{"bit,tinyint,smallint,int,bigint,decimal,numeric,float,real,date,time,datetime,datetime2,char,varchar,nchar,nvarchar,binary,varbinary,uniqueidentifier"}},
 	{Element: "agg:CHECKSUM_AGG", SQL: "SELECT CHECKSUM_AGG(schema_id) FROM sys.types", Want: []any{0}}, // 20 XORs of 4 = 0
 	{Element: "agg:APPROX_COUNT_DISTINCT", SQL: "SELECT APPROX_COUNT_DISTINCT(schema_id) FROM sys.types", Want: []any{1}},
+	{Name: "agg/sum-keeps-the-scale", SQL: "SELECT SUM(x) FROM (VALUES (CAST(19.99 AS decimal(10,2))), (CAST(5.01 AS decimal(10,2))), (CAST(0.5 AS decimal(10,2)))) v(x)", Want: []any{"25.50"}},
+	{Name: "agg/sum-type", SQL: "SELECT SUM(x) FROM (VALUES (CAST(19.99 AS decimal(10,2))), (CAST(5.01 AS decimal(10,2)))) v(x)", Check: wantDecimal(38, 2)},
+	{Name: "agg/avg-cuts-at-six", SQL: "SELECT AVG(x) FROM (VALUES (CAST(0.01 AS decimal(10,2))), (CAST(0.01 AS decimal(10,2))), (CAST(0.00 AS decimal(10,2)))) v(x)", Want: []any{"0.006666"}},
+	{Name: "agg/avg-type", SQL: "SELECT AVG(x) FROM (VALUES (CAST(19.99 AS decimal(10,2))), (CAST(5.01 AS decimal(10,2)))) v(x)", Check: wantDecimal(38, 6)},
+	{Name: "agg/min-keeps-the-scale", SQL: "SELECT MIN(x) FROM (VALUES (CAST(2.5 AS decimal(10,3))), (CAST(7.125 AS decimal(10,3)))) v(x)", Want: []any{"2.500"}},
+	{Name: "agg/sum-of-nothing-is-null", SQL: "SELECT SUM(x) FROM (VALUES (CAST(NULL AS decimal(10,2)))) v(x)", Want: []any{P(isNull)}},
+	{Name: "agg/sum-overflow", SQL: "SELECT SUM(x) FROM (VALUES (CAST('99999999999999999999999999999999999999' AS decimal(38,0))), (CAST(1 AS decimal(38,0)))) v(x)", WantError: "Arithmetic overflow error converting expression to data type numeric."},
 }

@@ -89,3 +89,12 @@ func textFn(a []any, f func(string) string) any {
 	}
 	return nil
 }
+
+// raised is a function's answer that stops the statement with a SQL Server error of this number; the evaluator returns it as the error.
+type raised struct {
+	number int
+	text   string
+}
+
+func (e *raised) Error() string  { return e.text }
+func (e *raised) SQLNumber() int { return e.number }

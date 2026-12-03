@@ -6,12 +6,14 @@ package exec
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -239,6 +241,16 @@ func aggExprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) t
 				c.Args[i] = stand(a)
 			}
 			return &c
+		case tds.AggSum, tds.AggAvg:
+			if len(v.Args) == 1 && v.Args[0].Kind == tds.ValCol {
+				if i, ok := resolveCol(idx, v.Args[0].Col); ok {
+					if t := sumType(aggFuncFromName(v.Func), cols[i].Type); t.Kind == types.Decimal {
+						zero := sqlvalue.NewDecimal(new(big.Int), t.Precision, t.Scale)
+						return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0), Dec: &zero}
+					}
+				}
+			}
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0)}
 		case tds.AggCount, tds.AggCountBig, tds.AggChecksumAgg, tds.AggApproxCountDistinct:
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}
 		case tds.AggMin, tds.AggMax:
@@ -543,6 +555,9 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			}
 		case tds.AggSum, tds.AggAvg, tds.AggStdev, tds.AggStdevp, tds.AggVar, tds.AggVarp:
 			typ = types.Type{Kind: types.Float64}
+			if i, ok := resolveCol(idx, it.Arg); ok && (it.Agg == tds.AggSum || it.Agg == tds.AggAvg) {
+				typ = sumType(it.Agg, cols[i].Type)
+			}
 			if name == "" {
 				name = "agg"
 			}
@@ -805,6 +820,9 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		if !ok {
 			return nil, fmt.Errorf("exec: unknown column %q in aggregate", arg)
 		}
+		if out, ok, err := sumDecimals(fn, rows, i); ok {
+			return out, err
+		}
 		var sum float64
 		var cnt int
 		for _, r := range rows {
@@ -813,13 +831,13 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				cnt++
 			}
 		}
+		if cnt == 0 {
+			return nil, nil
+		}
 		if fn == tds.AggSum {
 			return sum, nil
 		}
-		if cnt > 0 {
-			return sum / float64(cnt), nil
-		}
-		return nil, nil
+		return sum / float64(cnt), nil
 	case tds.AggMin, tds.AggMax:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
@@ -878,4 +896,48 @@ func groupExprValue(idx map[string]int, group [][]any, ve *tds.ValueExpr, setCol
 		}
 	}
 	return evalValue(idx, row, bound, env)
+}
+
+// sumType is the type of SUM and AVG over a column: SQL Server keeps a decimal's scale (SUM is numeric(38, s), AVG numeric(38, max(6, s))), and any other column sums as a float.
+func sumType(fn tds.AggFunc, arg types.Type) types.Type {
+	if arg.Kind == types.Decimal && arg.Precision > 0 {
+		if fn == tds.AggAvg {
+			return decimalType(sqlvalue.MaxPrecision, max(6, arg.Scale))
+		}
+		return decimalType(sqlvalue.MaxPrecision, arg.Scale)
+	}
+	return types.Type{Kind: types.Float64}
+}
+
+// sumDecimals is SUM or AVG over cells that are all decimals, exactly: the sum at the widest scale, kept to 38 digits (ErrDecimalOverflow past them), and for AVG that sum cut toward zero at scale max(6, s) after the division by the count; ok is false when a cell is no decimal or none is, which the float path answers.
+func sumDecimals(fn tds.AggFunc, rows [][]any, i int) (out any, ok bool, err error) {
+	var ds []sqlvalue.Decimal
+	scale := 0
+	for _, r := range rows {
+		switch x := r[i].(type) {
+		case nil:
+		case sqlvalue.Decimal:
+			ds = append(ds, x)
+			scale = max(scale, x.Scale())
+		default:
+			return nil, false, nil
+		}
+	}
+	if len(ds) == 0 {
+		return nil, false, nil
+	}
+	sum := new(big.Int)
+	for _, d := range ds {
+		sum.Add(sum, new(big.Int).Mul(d.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale-d.Scale())), nil)))
+	}
+	if fn == tds.AggAvg {
+		to := max(6, scale)
+		sum.Mul(sum, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(to-scale)), nil))
+		sum.Quo(sum, big.NewInt(int64(len(ds))))
+		scale = to
+	}
+	if len(new(big.Int).Abs(sum).String()) > sqlvalue.MaxPrecision {
+		return nil, true, sqlvalue.ErrDecimalOverflow
+	}
+	return sqlvalue.NewDecimal(sum, sqlvalue.MaxPrecision, scale), true, nil
 }

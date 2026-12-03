@@ -237,8 +237,8 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err != nil {
 			return nil, err
 		}
-		if out, ok := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
-			return out, nil
+		if out, ok, err := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
+			return out, err
 		}
 		if out, ok, err := dateArithmetic(ve, l, r, env); ok {
 			return out, err
@@ -259,7 +259,11 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			textArgs(ve.Args, args, pos, env)
 		}
-		return evalFunc(ve.Func, args, env), nil
+		out := evalFunc(ve.Func, args, env)
+		if err, raised := out.(error); raised {
+			return nil, err
+		}
+		return out, nil
 	case tds.ValCase:
 		for _, w := range ve.Whens {
 			matched := false
@@ -877,6 +881,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValBinary:
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
+		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec && (lt.Kind == types.String || rt.Kind == types.String) {
+			return decimalType(p, s)
+		}
 		if ve.Op == "+" && lt.Kind == types.String {
 			return types.Type{Kind: types.String, MaxLen: 255}
 		}

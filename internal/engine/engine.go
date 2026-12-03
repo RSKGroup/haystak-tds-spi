@@ -174,7 +174,8 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		limit, percent = last.Limit, last.LimitPercent
 	}
 
-	var outCols []catalog.Column
+	armCols := make([][]catalog.Column, len(arms))
+	armSel := make([][]tds.SelectItem, len(arms))
 	armRows := make([][][]any, len(arms))
 	for i, a := range arms {
 		arm := *a
@@ -196,11 +197,9 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		if err != nil {
 			return nil, err
 		}
-		if i == 0 {
-			outCols = cols
-		}
-		armRows[i] = data
+		armCols[i], armSel[i], armRows[i] = cols, arm.Select, data
 	}
+	outCols := exec.UnionDecimals(armCols, armSel, armRows)
 	result := combineSetOps(armRows, ops)
 	return exec.Apply(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
 }
@@ -779,6 +778,7 @@ func materialize(rows tds.Rows) ([]catalog.Column, [][]any, error) {
 		}
 		data = append(data, v)
 	}
+	exec.DecimalCells(cols, data)
 	return cols, data, rows.Err()
 }
 

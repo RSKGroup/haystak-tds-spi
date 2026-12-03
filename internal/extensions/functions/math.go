@@ -4,6 +4,7 @@
 package functions
 
 import (
+	"errors"
 	"math"
 	"math/rand"
 
@@ -52,8 +53,11 @@ func init() {
 		if d, ok := arg0(a).(sqlvalue.Decimal); ok {
 			if y, ok := toFloatOk(arg1(a)); ok {
 				out, err := d.Pow(y)
+				if errors.Is(err, sqlvalue.ErrDecimalOverflow) {
+					return &raised{8115, "Arithmetic overflow error converting float to data type numeric."}
+				}
 				if err != nil {
-					return nil
+					return err
 				}
 				return out
 			}
@@ -84,7 +88,7 @@ func init() {
 			}
 			out, err := d.Round(int(n), trunc)
 			if err != nil {
-				return nil
+				return err
 			}
 			return out
 		}

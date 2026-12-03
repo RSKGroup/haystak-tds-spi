@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
@@ -68,24 +69,51 @@ func decimalOperand(v any, ve *tds.ValueExpr, env *Env) (sqlvalue.Decimal, bool)
 	return sqlvalue.Decimal{}, false
 }
 
-// decimalBinary is a op b where one side is a decimal and the other a decimal or a whole number; ok is false for any other pair, and a result SQL Server stops with an error for (8115, 8134) is NULL, as the gateway answers a division of whole numbers by zero.
-func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (any, bool) {
+// decimalBinary is a op b where one side is a decimal and the other a decimal or a whole number; ok is false for any other pair, and a result SQL Server stops with an error for is that error: 8115 where it does not fit its type, 8134 for a zero divisor.
+func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (any, bool, error) {
 	if !isDecimal(l) && !isDecimal(r) {
-		return nil, false
+		return nil, false, nil
 	}
 	a, aok := decimalOperand(l, left, env)
 	b, bok := decimalOperand(r, right, env)
+	if text, isText := l.(string); isText && bok {
+		var err error
+		if a, err = textDecimal(text, b); err != nil {
+			return nil, true, err
+		}
+		aok = true
+	} else if text, isText := r.(string); isText && aok {
+		var err error
+		if b, err = textDecimal(text, a); err != nil {
+			return nil, true, err
+		}
+		bok = true
+	}
 	if !aok || !bok {
-		return nil, false
+		return nil, false, nil
 	}
 	out, ok, err := sqlvalue.Arith(op, a, b)
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, true
+		return nil, true, err
 	}
-	return out, true
+	return out, true, nil
+}
+
+// textDecimal reads a text beside a decimal as SQL Server does: as a number of the decimal's own type, rounded half away from zero to its scale; error 8114 for a text that is no number, 8115 for one that does not fit.
+func textDecimal(text string, like sqlvalue.Decimal) (sqlvalue.Decimal, error) {
+	unscaled, scale, ok := sqlvalue.ParseExact(strings.TrimSpace(text))
+	if !ok {
+		return sqlvalue.Decimal{}, &sqlError{8114, "Error converting data type varchar to numeric."}
+	}
+	r := new(big.Rat).SetFrac(unscaled, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil))
+	d, err := sqlvalue.CastRat(r, like.Precision(), like.Scale())
+	if err != nil {
+		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting varchar to data type numeric."}
+	}
+	return d, nil
 }
 
 // convertDecimal is CAST(v AS decimal(prec, scale)): the value rounded half away from zero to the scale; nil for a value that is no number and for one that does not fit.
@@ -161,6 +189,11 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		}
 		lp, ls, ld, lok := decimalDigits(ve.Left, t)
 		rp, rs, rd, rok := decimalDigits(ve.Right, t)
+		if !lok && rok && rd && t(ve.Left).Kind == types.String {
+			lp, ls, ld, lok = rp, rs, true, true // a text beside a decimal is read as the decimal's own type
+		} else if !rok && lok && ld && t(ve.Right).Kind == types.String {
+			rp, rs, rd, rok = lp, ls, true, true
+		}
 		if !lok || !rok {
 			return 0, 0, false, false
 		}
@@ -277,4 +310,100 @@ func readsColumn(ve *tds.ValueExpr) bool {
 		}
 	}
 	return false
+}
+
+// DecimalCells holds each cell of a decimal column that declares its digits as the decimal it is: a float64, a whole number or a text becomes a Decimal at the column's precision and scale; a cell that does not fit stays as it was. A row that changes is copied first, so a backend's own rows are never written.
+func DecimalCells(cols []catalog.Column, data [][]any) {
+	for ci, c := range cols {
+		if c.Type.Kind != types.Decimal || c.Type.Precision <= 0 {
+			continue
+		}
+		for ri, row := range data {
+			if ci >= len(row) {
+				continue
+			}
+			switch row[ci].(type) {
+			case float64, int64, int, string:
+			default:
+				continue
+			}
+			d, ok := convertDecimal(row[ci], c.Type.Precision, c.Type.Scale).(sqlvalue.Decimal)
+			if !ok {
+				continue
+			}
+			cp := append([]any(nil), row...)
+			cp[ci] = d
+			data[ri] = cp
+		}
+	}
+}
+
+// UnionDecimals gives the decimal columns of the arms of a set operation the one type SQL Server gives the column of the result: the widest scale and room for the most digits before the point, a whole number counting with the digits of its literal or the width of its type, so SELECT 2.5 UNION ALL SELECT 10.25 is 2.50 and 10.25. Each arm is the columns its rows have, its select items and its rows, which are converted in place; the result is the type of each column (the first arm's where nothing changes). A column with a cell of another kind is left as it is.
+func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRows [][][]any) []catalog.Column {
+	out := append([]catalog.Column(nil), armCols[0]...)
+	for j := range out {
+		type digits struct{ prec, scale int }
+		per := make([]digits, len(armCols))
+		decimals, ok := 0, true
+		for a, cols := range armCols {
+			if j >= len(cols) {
+				ok = false
+				break
+			}
+			t := cols[j].Type
+			switch {
+			case t.Kind == types.Decimal && t.Precision > 0:
+				decimals++
+				per[a] = digits{t.Precision, t.Scale}
+			case t.Kind == types.Int8:
+				per[a] = digits{3, 0}
+			case t.Kind == types.Int16:
+				per[a] = digits{5, 0}
+			case t.Kind == types.Int32, t.Kind == types.Int64:
+				p := 10
+				if t.Kind == types.Int64 {
+					p = 19
+				}
+				if a < len(armSel) && j < len(armSel[a]) && armSel[a][j].Expr != nil && armSel[a][j].Expr.Kind == tds.ValLit {
+					if n, isInt := armSel[a][j].Expr.Lit.(int64); isInt {
+						p = wholePrecision(armSel[a][j].Expr, n, nil)
+					}
+				}
+				per[a] = digits{p, 0}
+			case t.Kind == types.Unknown:
+			default:
+				ok = false
+			}
+		}
+		if !ok || decimals == 0 {
+			continue
+		}
+		scale, whole := 0, 0
+		for _, d := range per {
+			scale = max(scale, d.scale)
+			whole = max(whole, d.prec-d.scale)
+		}
+		prec := min(whole+scale, sqlvalue.MaxPrecision)
+		for a, rows := range armRows {
+			for _, row := range rows {
+				if j >= len(row) || row[j] == nil {
+					continue
+				}
+				var d sqlvalue.Decimal
+				switch x := row[j].(type) {
+				case sqlvalue.Decimal:
+					d = x
+				case int64:
+					d = sqlvalue.WholeDecimal(x, per[a].prec)
+				default:
+					continue
+				}
+				if c, err := d.Cast(prec, scale); err == nil {
+					row[j] = c
+				}
+			}
+		}
+		out[j].Type = decimalType(prec, scale)
+	}
+	return out
 }

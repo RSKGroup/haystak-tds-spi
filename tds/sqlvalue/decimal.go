@@ -13,11 +13,20 @@ import (
 // MaxPrecision is the most digits a decimal holds.
 const MaxPrecision = 38
 
+// numberedError is a SQL Server error that carries its number, which a gateway sends to its client.
+type numberedError struct {
+	number int
+	text   string
+}
+
+func (e *numberedError) Error() string  { return e.text }
+func (e *numberedError) SQLNumber() int { return e.number }
+
 // ErrDecimalOverflow is SQL Server's error 8115: a decimal result does not fit the precision of its type.
-var ErrDecimalOverflow error = sqlServerError("Arithmetic overflow error converting expression to data type numeric.")
+var ErrDecimalOverflow error = &numberedError{8115, "Arithmetic overflow error converting expression to data type numeric."}
 
 // ErrDivideByZero is SQL Server's error 8134.
-var ErrDivideByZero error = sqlServerError("Divide by zero error encountered.")
+var ErrDivideByZero error = &numberedError{8134, "Divide by zero error encountered."}
 
 // Decimal is an exact decimal number with the precision and scale of its SQL Server type, such as numeric(4,3); the zero value is 0 as numeric(1,0).
 // A Decimal never changes: every operation answers a new one.
