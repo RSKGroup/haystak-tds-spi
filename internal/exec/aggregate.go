@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -130,8 +131,15 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 				return nil, err
 			}
 			lit := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
-			if _, whole := v.(int64); whole && env != nil && env.srcCols != nil && aggExprType(ve, env.srcCols, env.srcIdx).Kind == types.Int64 {
+			if env == nil || env.srcCols == nil {
+				return lit, nil
+			}
+			st := aggExprType(ve, env.srcCols, env.srcIdx)
+			if _, whole := v.(int64); whole && st.Kind == types.Int64 {
 				return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: lit}, nil // a bigint stays one when its value is small
+			}
+			if _, when := v.(time.Time); when && st.Kind == types.Time && st.Name != "" {
+				return &tds.ValueExpr{Kind: tds.ValCast, Cast: strings.ToUpper(st.Name), CastLen: st.Scale, Left: lit}, nil // a date stays a date to a CAST or CONVERT
 			}
 			return lit, nil
 		}

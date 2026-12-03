@@ -27,4 +27,7 @@ var aggregateCases = []Case{
 	{Name: "agg/min-keeps-the-scale", SQL: "SELECT MIN(x) FROM (VALUES (CAST(2.5 AS decimal(10,3))), (CAST(7.125 AS decimal(10,3)))) v(x)", Want: []any{"2.500"}},
 	{Name: "agg/sum-of-nothing-is-null", SQL: "SELECT SUM(x) FROM (VALUES (CAST(NULL AS decimal(10,2)))) v(x)", Want: []any{P(isNull)}},
 	{Name: "agg/sum-overflow", SQL: "SELECT SUM(x) FROM (VALUES (CAST('99999999999999999999999999999999999999' AS decimal(38,0))), (CAST(1 AS decimal(38,0)))) v(x)", WantError: "Arithmetic overflow error converting expression to data type numeric."},
+	{Name: "agg/max-of-a-date-keeps-its-type", SQL: "SELECT CAST(MAX(d) AS varchar(30)) FROM (VALUES (CAST('2026-03-06' AS date)), (CAST('2025-01-02' AS date))) v(d)", Want: []any{"2026-03-06"}},
+	{Name: "agg/min-of-a-datetimeoffset-keeps-its-type", SQL: "SELECT CAST(MIN(d) AS varchar(40)) FROM (VALUES (CAST('2026-03-06 16:25:13.5 +05:00' AS datetimeoffset(2))), (CAST('2025-01-02 03:04:05 -03:30' AS datetimeoffset(2)))) v(d)", Want: []any{"2025-01-02 03:04:05.00 -03:30"}},
+	{Name: "agg/max-of-a-time-keeps-its-scale", SQL: "SELECT CAST(MAX(d) AS varchar(30)) FROM (VALUES (CAST('16:25:13.123' AS time(2))), (CAST('03:04:05' AS time(2)))) v(d)", Want: []any{"16:25:13.12"}},
 }
