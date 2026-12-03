@@ -263,6 +263,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err, raised := out.(error); raised {
 			return nil, err
 		}
+		if ve.Func == "ISNULL" || ve.Func == "COALESCE" {
+			return env.chosen(ve, out)
+		}
 		return out, nil
 	case tds.ValCase:
 		for _, w := range ve.Whens {
@@ -287,11 +290,19 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				}
 			}
 			if matched {
-				return evalValue(idx, row, w.Result, env)
+				v, err := evalValue(idx, row, w.Result, env)
+				if err != nil {
+					return nil, err
+				}
+				return env.chosen(ve, v)
 			}
 		}
 		if ve.Else != nil {
-			return evalValue(idx, row, ve.Else, env)
+			v, err := evalValue(idx, row, ve.Else, env)
+			if err != nil {
+				return nil, err
+			}
+			return env.chosen(ve, v)
 		}
 		return nil, nil
 	case tds.ValCast:
@@ -956,7 +967,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
 				return decimalType(p, s)
 			}
-		case "ISNULL", "COALESCE", "NULLIF":
+		case "ISNULL", "COALESCE":
+			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+				return t
+			}
 			if len(ve.Args) > 0 {
 				t := exprType(ve.Args[0], cols, idx)
 				for _, a := range ve.Args[1:] {
@@ -964,9 +978,16 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				}
 				return t
 			}
+		case "NULLIF":
+			if len(ve.Args) > 0 {
+				return exprType(ve.Args[0], cols, idx)
+			}
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCase:
+		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			return t
+		}
 		if len(ve.Whens) > 0 {
 			return exprType(ve.Whens[0].Result, cols, idx)
 		}

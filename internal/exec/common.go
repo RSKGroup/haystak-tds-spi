@@ -1,0 +1,311 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package exec
+
+import (
+	"cmp"
+	"math"
+	"math/big"
+	"strconv"
+	"sync"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
+
+// A CASE, an IIF and a COALESCE answer one type, the highest of their branches by data type precedence (float, then decimal, then the whole numbers, then bit), and an ISNULL the type of its first argument; the branch that is chosen is converted to it, so a decimal(10,2) beside a 0 answers 0.00.
+
+// typePlans remembers the type a CASE, COALESCE or ISNULL answers, so a row does not work it out again.
+type typePlans struct{ m sync.Map }
+
+type plannedType struct {
+	typ types.Type
+	ok  bool
+}
+
+// srcTypes tells the evaluator the columns an expression reads, which it needs to type the branches that are not chosen.
+func (e *Env) srcTypes(cols []catalog.Column, idx map[string]int) {
+	e.srcCols, e.srcIdx, e.plans = cols, idx, &typePlans{}
+}
+
+// resultType is the type a CASE, a COALESCE or an ISNULL answers; false where a branch is not a number, which keeps the answer as it was.
+func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool) {
+	if e == nil || e.plans == nil {
+		return types.Type{}, false
+	}
+	if p, ok := e.plans.m.Load(ve); ok {
+		return p.(plannedType).typ, p.(plannedType).ok
+	}
+	typ, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, e.srcCols, e.srcIdx) })
+	e.plans.m.Store(ve, plannedType{typ, ok})
+	return typ, ok
+}
+
+// chosen converts the value a CASE, COALESCE or ISNULL answers to its type.
+func (e *Env) chosen(ve *tds.ValueExpr, v any) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	typ, ok := e.resultType(ve)
+	if !ok {
+		return v, nil
+	}
+	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
+		return convertNumber(v, typ, true, e.replacementName(ve))
+	}
+	return convertNumber(v, typ, false, "")
+}
+
+// replacementName is the name SQL Server gives the type of an ISNULL's replacement in a conversion error: a literal past the range of an int is a numeric.
+func (e *Env) replacementName(ve *tds.ValueExpr) string {
+	if len(ve.Args) != 2 || e.plans == nil {
+		return ""
+	}
+	r := ve.Args[1]
+	t := exprType(r, e.srcCols, e.srcIdx)
+	switch {
+	case t.Kind == types.Int64 && (r.Kind == tds.ValLit || negatedLiteral(r)):
+		if n, ok := r.Lit.(int64); ok && (n > math.MaxInt32 || n < math.MinInt32) {
+			return "numeric"
+		}
+		return "bigint"
+	case t.Kind == types.Int64:
+		return "bigint"
+	case t.Kind == types.Int8, t.Kind == types.Int16, t.Kind == types.Int32:
+		return "int"
+	case t.Kind == types.Float64:
+		return "float"
+	case t.Kind == types.Decimal:
+		return "numeric"
+	}
+	return ""
+}
+
+// branchesOf are the expressions a CASE, COALESCE or ISNULL answers one of.
+func branchesOf(ve *tds.ValueExpr) []*tds.ValueExpr {
+	switch ve.Kind {
+	case tds.ValCase:
+		out := make([]*tds.ValueExpr, 0, len(ve.Whens)+1)
+		for _, w := range ve.Whens {
+			out = append(out, w.Result)
+		}
+		if ve.Else != nil {
+			out = append(out, ve.Else)
+		}
+		return out
+	case tds.ValFunc:
+		return ve.Args
+	}
+	return nil
+}
+
+func isNullLit(ve *tds.ValueExpr) bool {
+	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil
+}
+
+// numericResult is the type of a CASE, a COALESCE (every branch) or an ISNULL (its first argument, or the replacement where the first is the NULL itself) when every branch is a number the engine can type.
+func numericResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Type, bool) {
+	branches := branchesOf(ve)
+	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
+		if len(branches) != 2 {
+			return types.Type{}, false
+		}
+		switch {
+		case !isNullLit(branches[0]):
+			branches = branches[:1]
+		default:
+			branches = branches[1:]
+		}
+	}
+	var (
+		float, decimal, bit bool
+		whole               types.Kind
+		maxScale            int
+		maxWhole            int
+		counted             int
+	)
+	for _, b := range branches {
+		if isNullLit(b) {
+			continue
+		}
+		kind, prec, scale, ok := numberOf(b, t)
+		if !ok {
+			return types.Type{}, false
+		}
+		counted++
+		switch kind {
+		case types.Float64:
+			float = true
+		case types.Decimal:
+			decimal = true
+			maxScale = max(maxScale, scale)
+			maxWhole = max(maxWhole, prec-scale)
+		default:
+			maxWhole = max(maxWhole, prec)
+			bit = bit || kind == types.Bool
+			if wholeRank(kind) > wholeRank(whole) {
+				whole = kind
+			}
+		}
+	}
+	switch {
+	case counted == 0, bit && (decimal || float): // SQL Server counts a bit beside a decimal by rules of its own, which this does not model
+		return types.Type{}, false
+	case float:
+		return types.Type{Kind: types.Float64}, true
+	case decimal:
+		prec := min(maxWhole+maxScale, sqlvalue.MaxPrecision)
+		return decimalType(prec, min(maxScale, sqlvalue.MaxPrecision-maxWhole)), true
+	}
+	return types.Type{Kind: whole}, true
+}
+
+func wholeRank(k types.Kind) int {
+	switch k {
+	case types.Bool:
+		return 1
+	case types.Int8:
+		return 2
+	case types.Int16:
+		return 3
+	case types.Int32:
+		return 4
+	case types.Int64:
+		return 5
+	}
+	return 0
+}
+
+// numberOf is the kind, precision and scale of a branch that is a number; a whole number counts with the digits of its literal or the width of its type.
+func numberOf(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (kind types.Kind, prec, scale int, ok bool) {
+	ty := t(ve)
+	switch ty.Kind {
+	case types.Float64:
+		return types.Float64, 0, 0, true
+	case types.Decimal:
+		if ty.Precision <= 0 {
+			return 0, 0, 0, false
+		}
+		return types.Decimal, ty.Precision, ty.Scale, true
+	case types.Bool, types.Int8, types.Int16, types.Int32, types.Int64:
+		if ve.Kind == tds.ValLit || negatedLiteral(ve) {
+			if p, _, _, isLit := decimalDigits(ve, t); isLit {
+				return ty.Kind, p, 0, true
+			}
+		}
+		p, _, _, _ := typeDigits(ty)
+		return ty.Kind, p, 0, true
+	}
+	return 0, 0, 0, false
+}
+
+// convertNumber is v converted to the number type typ the way SQL Server converts it, a decimal rounded half away from zero and a whole number cut toward zero; a value that does not fit is error 8115. ISNULL is the one place a wider value is cut to a narrower type, so it alone raises for a whole number.
+func convertNumber(v any, typ types.Type, narrowing bool, src string) (any, error) {
+	switch typ.Kind {
+	case types.Decimal:
+		return toDecimalType(v, typ, src)
+	case types.Float64:
+		switch x := v.(type) {
+		case sqlvalue.Decimal:
+			return x.Float64(), nil
+		case int64:
+			return float64(x), nil
+		case bool:
+			return float64(boolToInt(x)), nil
+		}
+	case types.Int8, types.Int16, types.Int32, types.Int64:
+		return toWholeType(v, typ, narrowing)
+	case types.Bool:
+		switch x := v.(type) {
+		case int64:
+			return x != 0, nil
+		case sqlvalue.Decimal:
+			return x.Sign() != 0, nil
+		case float64:
+			return x != 0, nil
+		}
+	}
+	return v, nil
+}
+
+func overflow(from string) error {
+	return &sqlError{8115, "Arithmetic overflow error converting " + from + " to data type numeric."}
+}
+
+func toDecimalType(v any, typ types.Type, src string) (any, error) {
+	switch x := v.(type) {
+	case sqlvalue.Decimal:
+		if x.Precision() == typ.Precision && x.Scale() == typ.Scale {
+			return x, nil
+		}
+		d, err := x.Cast(typ.Precision, typ.Scale)
+		if err != nil {
+			return nil, overflow("numeric")
+		}
+		return d, nil
+	case int64:
+		d, err := sqlvalue.WholeDecimal(x, sqlvalue.MaxPrecision).Cast(typ.Precision, typ.Scale)
+		if err != nil {
+			return nil, overflow(cmp.Or(src, wholeName(x)))
+		}
+		return d, nil
+	case bool:
+		d, err := sqlvalue.WholeDecimal(boolToInt(x), 1).Cast(typ.Precision, typ.Scale)
+		if err != nil {
+			return nil, overflow("bit")
+		}
+		return d, nil
+	case float64:
+		d, ok := convertDecimal(x, typ.Precision, typ.Scale).(sqlvalue.Decimal)
+		if !ok {
+			return nil, overflow("float")
+		}
+		return d, nil
+	case string:
+		return textDecimal(x, sqlvalue.NewDecimal(new(big.Int), typ.Precision, typ.Scale))
+	}
+	return v, nil
+}
+
+// wholeName is the name SQL Server gives the type of a whole number in a conversion error: an int where it fits one.
+func wholeName(n int64) string {
+	if n >= math.MinInt32 && n <= math.MaxInt32 {
+		return "int"
+	}
+	return "bigint"
+}
+
+func toWholeType(v any, typ types.Type, narrowing bool) (any, error) {
+	name := map[types.Kind]string{types.Int8: "tinyint", types.Int16: "smallint", types.Int32: "int", types.Int64: "bigint"}[typ.Kind]
+	var n int64
+	switch x := v.(type) {
+	case bool:
+		return boolToInt(x), nil
+	case int64:
+		n = x
+	case sqlvalue.Decimal:
+		r := new(big.Rat).SetFrac(x.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(x.Scale())), nil))
+		q := sqlvalue.ScaleRat(r, 0, true)
+		if !q.IsInt64() {
+			return nil, &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
+		}
+		n = q.Int64()
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) || x >= 1<<63 || x < -(1<<63) {
+			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
+		}
+		n = int64(x)
+		if typ.Kind == types.Int32 && (n > math.MaxInt32 || n < math.MinInt32) {
+			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
+		}
+	default:
+		return v, nil
+	}
+	if narrowing && typ.Kind == types.Int32 && (n > math.MaxInt32 || n < math.MinInt32) {
+		return nil, &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
+	}
+	return n, nil
+}

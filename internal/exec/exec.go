@@ -37,6 +37,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 			}
 			return types.Type{}, false
 		}
+		e.srcTypes(cols, idx)
 		env = &e
 	}
 
@@ -295,6 +296,10 @@ type Env struct {
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
 	colType func(string) (types.Type, bool) // the declared type of a source column, for CAST's default text
+
+	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
+	srcIdx  map[string]int
+	plans   *typePlans
 }
 
 func (e *Env) subFn() SubFn {
