@@ -431,7 +431,7 @@ func windowSumClass(w *tds.WindowSpec, vals []any, env *Env) wholeClass {
 		return 0
 	}
 	for _, v := range vals {
-		if _, whole := v.(int64); v != nil && !whole {
+		if _, whole := asWhole(v); v != nil && !whole {
 			return 0
 		}
 	}

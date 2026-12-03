@@ -6,6 +6,7 @@ package exec
 import (
 	"errors"
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -486,5 +487,27 @@ func TestACountBoundIntoAnExpressionKeepsItsTypeOnlyWhereTheEngineHasTypes(t *te
 		if got.Kind != tds.ValCast || got.Cast != c.cast || got.Left == nil || got.Left.Lit != int64(2) {
 			t.Errorf("%s: bound to %+v, want a CAST AS %s of 2", c.name, got, c.cast)
 		}
+	}
+}
+
+func TestAnIntegerColumnIsSummedWhicheverIntegerTypeABackendWritesItIn(t *testing.T) {
+	cells := []any{int64(5), int(5), int32(5), int16(5), int8(5), uint32(5), uint16(5), uint8(5)}
+	acc := wholeAcc{class: wcBig}
+	for _, v := range cells {
+		if handled, err := acc.add(v); !handled || err != nil {
+			t.Fatalf("add(%T) = %v, %v", v, handled, err)
+		}
+	}
+	if acc.sum != 40 || acc.n != 8 {
+		t.Errorf("sum %d over %d cells, want 40 over 8", acc.sum, acc.n)
+	}
+	for _, v := range []any{uint64(5), float32(5), "5", sqlvalue.NewDecimal(big.NewInt(5), 3, 0)} {
+		if handled, _ := acc.add(v); handled {
+			t.Errorf("add(%T) was handled", v)
+		}
+	}
+	w := &tds.WindowSpec{Func: "SUM", Args: []*tds.ValueExpr{colOf("i")}}
+	if got := windowSumClass(w, []any{int32(1), uint8(2), nil, int(3)}, wholeEnv()); got != wcInt {
+		t.Errorf("a window over integer cells of three Go types: class %d, want %d", got, wcInt)
 	}
 }

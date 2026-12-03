@@ -153,12 +153,35 @@ type wholeAcc struct {
 	n     int64
 }
 
+// asWhole reads a cell of an integer column as the int64 the engine computes in, whichever integer type a backend wrote it in.
+func asWhole(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	}
+	return 0, false
+}
+
 // add takes one cell; handled is false for a cell that is no whole number, which sends the aggregate to the float path.
 func (w *wholeAcc) add(v any) (handled bool, err error) {
-	switch x := v.(type) {
-	case nil:
+	if v == nil {
 		return true, nil
-	case int64:
+	}
+	if x, whole := asWhole(v); whole {
 		s := w.sum + x
 		if b := wholeBounds[w.class]; (x > 0 && s < w.sum) || (x < 0 && s > w.sum) || s < b[0] || s > b[1] {
 			return true, overflowOf(w.class)
