@@ -45,5 +45,12 @@ var datetimeCases = []Case{
 	{Element: "func:SWITCHOFFSET", Name: "SWITCHOFFSET/type", SQL: "SELECT SWITCHOFFSET(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,12,0,0,0), '+00:00'), '+05:00')", Check: wantType(types.Time, "datetimeoffset")},
 	{Element: "func:SWITCHOFFSET", Name: "SWITCHOFFSET/text", SQL: "SELECT CAST(SWITCHOFFSET('2024-01-02 03:04:05 +00:00', '+05:00') AS varchar(40))", Want: []any{"2024-01-02 08:04:05.0000000 +05:00"}},
 	{Element: "func:SYSDATETIMEOFFSET", Name: "SYSDATETIMEOFFSET/type", SQL: "SELECT SYSDATETIMEOFFSET()", Check: wantType(types.Time, "datetimeoffset")},
+	{Name: "arith/datetime-plus-number-type", SQL: "SELECT CAST('2024-01-15 10:00' AS datetime) + 0.5", Check: wantType(types.Time, "datetime")},
+	{Name: "arith/datetime-plus-number-ticks", SQL: "SELECT CONVERT(varchar(23), CAST('2024-01-15 00:00:00' AS datetime) + 0.3333, 121)", Want: []any{"2024-01-15 07:59:57.120"}},
+	{Name: "arith/smalldatetime-plus-number-type", SQL: "SELECT CAST('2024-01-15 10:00' AS smalldatetime) + 1", Check: wantType(types.Time, "smalldatetime")},
+	{Name: "arith/date-plus-number-is-a-type-clash", SQL: "SELECT CAST('2024-01-15' AS date) + 1", WantError: "Operand type clash: date is incompatible with int"},
+	{Name: "arith/datetime2-plus-number-is-a-type-clash", SQL: "SELECT CAST('2024-01-15 10:00' AS datetime2) - 1", WantError: "Operand type clash: datetime2 is incompatible with int"},
+	{Name: "arith/datetimeoffset-plus-number-is-a-type-clash", SQL: "SELECT 1 + CAST('2024-01-15 10:00 +01:00' AS datetimeoffset)", WantError: "Operand type clash: datetimeoffset is incompatible with int"},
+	{Name: "arith/time-plus-number-is-a-type-clash", SQL: "SELECT CAST('10:00' AS time) + 1.5", WantError: "Operand type clash: time is incompatible with numeric"},
 	{Element: "func:SWITCHOFFSET", SQL: "SELECT FORMAT(SWITCHOFFSET(TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,12,0,0,0), '+00:00'), '+05:00'), 'HH')", Want: []any{"17"}},
 }

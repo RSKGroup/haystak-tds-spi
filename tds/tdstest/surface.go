@@ -29,11 +29,12 @@ type checkFn func(tb testing.TB, cols []catalog.Column, data [][]any)
 // Case is one surface entry: a statement, plus either an exact single-row Want or a Check. Element is
 // the namespaced wired element it proves (e.g. "func:UPPER"); the completeness gate keys off it.
 type Case struct {
-	Element string
-	Name    string
-	SQL     string
-	Want    []any
-	Check   checkFn
+	Element   string
+	Name      string
+	SQL       string
+	Want      []any
+	Check     checkFn
+	WantError string // when set, the statement must fail with an error that contains it
 }
 
 // RunSurface runs the cross-backend surface suite against b, one subtest per Case.
@@ -64,6 +65,12 @@ func allCases() []Case {
 
 func (c Case) run(t *testing.T, b tds.Backend) {
 	t.Helper()
+	if c.WantError != "" {
+		if err := queryError(b, c.SQL); err == nil || !strings.Contains(err.Error(), c.WantError) {
+			t.Fatalf("%s: error %v, want one that contains %q", c.SQL, err, c.WantError)
+		}
+		return
+	}
 	rs, err := engine.Query(context.Background(), b, c.SQL)
 	if err != nil {
 		t.Fatalf("%s: query error: %v", c.SQL, err)
@@ -85,6 +92,24 @@ func (c Case) run(t *testing.T, b tds.Backend) {
 			t.Errorf("%s: col %d = %#v, want %s", c.SQL, i, row[i], wantDesc(w))
 		}
 	}
+}
+
+// queryError runs sql to its last row and returns the first error, from the statement or from a row.
+func queryError(b tds.Backend, sql string) error {
+	rs, err := engine.Query(context.Background(), b, sql)
+	if err != nil {
+		return err
+	}
+	if rs == nil {
+		return nil
+	}
+	defer rs.Close()
+	for rs.Next() {
+		if _, err := rs.Values(); err != nil {
+			return err
+		}
+	}
+	return rs.Err()
 }
 
 func drainRows(t *testing.T, sql string, rs tds.Rows) ([]catalog.Column, [][]any) {

@@ -240,6 +240,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
 			return out, nil
 		}
+		if out, ok, err := dateArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		return evalBinary(ve.Op, l, r), nil
 	case tds.ValFunc:
 		args := make([]any, len(ve.Args))
@@ -313,9 +316,6 @@ func evalBinary(op string, l, r any) any {
 			}
 		}
 	}
-	if out, ok := plusDays(op, l, r); ok {
-		return out
-	}
 	if li, ok := l.(int64); ok {
 		if ri, ok := r.(int64); ok {
 			switch op {
@@ -364,29 +364,83 @@ func evalBinary(op string, l, r any) any {
 	return nil
 }
 
-// plusDays is datetime + n, n + datetime and datetime - n as SQL Server answers them; ok is false when neither operand is a time beside a number.
-func plusDays(op string, l, r any) (any, bool) {
+// dateArithmetic is a time beside a number under + or - (n + time and time - n too, not n - time), typed as SQL Server types the time: a datetime moves by the days, a fraction counted in ticks, a smalldatetime stays on its minute, and a date, time, datetime2 or datetimeoffset is the type clash of error 206; a result outside years 1 to 9999 is NULL. ok is false when the operands are not a time and a number.
+func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, err error) {
+	if ve.Op != "+" && ve.Op != "-" {
+		return nil, false, nil
+	}
 	t, tok := l.(time.Time)
-	n, nok := toFloatOk(r)
+	timeSide, numSide, n := ve.Left, ve.Right, r
 	if !tok {
+		if ve.Op != "+" {
+			return nil, false, nil
+		}
 		t, tok = r.(time.Time)
-		n, nok = toFloatOk(l)
-		if op != "+" {
-			return nil, false
+		timeSide, numSide, n = ve.Right, ve.Left, l
+	}
+	f, nok := toFloatOk(n)
+	if !tok || !nok {
+		return nil, false, nil
+	}
+	name, _ := temporalType(timeSide, env)
+	switch name {
+	case "date", "time", "datetime2", "datetimeoffset":
+		return nil, true, &sqlError{206, "Operand type clash: " + name + " is incompatible with " + numberTypeName(numSide, n, env)}
+	}
+	if ve.Op == "-" {
+		f = -f
+	}
+	res, derr := sqlvalue.AddDays(t, f)
+	if derr != nil {
+		return nil, true, nil
+	}
+	if name == "smalldatetime" {
+		res = sqlvalue.RoundTime(res, "smalldatetime", 0)
+	}
+	return res, true, nil
+}
+
+// numberTypeName is the SQL type of a number operand as error 206 names it: the type a cast or a column declares, else the one SQL Server gives the literal or the value (int, bigint, numeric or float).
+func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
+	switch ve.Kind {
+	case tds.ValCast:
+		switch c := strings.ToLower(ve.Cast); c {
+		case "tinyint", "smallint", "int", "bigint", "real", "float", "money", "smallmoney", "decimal", "numeric":
+			return c
+		}
+	case tds.ValCol:
+		if env != nil && env.colType != nil {
+			if t, ok := env.colType(ve.Col); ok {
+				switch {
+				case t.Name != "":
+					return strings.ToLower(t.Name)
+				case t.Kind == types.Int8:
+					return "tinyint"
+				case t.Kind == types.Int16:
+					return "smallint"
+				case t.Kind == types.Int32:
+					return "int"
+				case t.Kind == types.Int64:
+					return "bigint"
+				case t.Kind == types.Decimal:
+					return "decimal"
+				}
+			}
 		}
 	}
-	if !tok || !nok || (op != "+" && op != "-") {
-		return nil, false
+	switch x := v.(type) {
+	case int64:
+		if ve.Kind == tds.ValLit && (x < -2147483648 || x > 2147483647) {
+			return "numeric"
+		}
+		if x < -2147483648 || x > 2147483647 {
+			return "bigint"
+		}
+		return "int"
+	case sqlvalue.Decimal:
+		return "numeric"
 	}
-	if op == "-" {
-		n = -n
-	}
-	part, count := sqlvalue.PlusDays(n)
-	out, err := sqlvalue.DateAdd(part, count, t)
-	if err != nil {
-		return nil, true
-	}
-	return out, true
+	return "float"
 }
 
 // envScalars are the catalog scalars resolved against *Env below, not via the registry; keep in lockstep with evalFunc.

@@ -153,7 +153,48 @@ func DateAdd(part string, n int64, t time.Time) (time.Time, error) {
 	return out, nil
 }
 
-// PlusDays is the DATEADD that datetime + n is: a whole n adds that many days, any other n adds the fraction of a day as seconds, rounded to the second; an n past the range of dates is a count DateAdd refuses.
+// ticksPerDay is the 1/300 s ticks a datetime counts in a day.
+const ticksPerDay = 86400 * 300
+
+// dayTicks is the ticks since midnight of t's own day, to the nearest tick; it is ticksPerDay for a time within half a tick of the next midnight.
+func dayTicks(t time.Time) int64 {
+	secs := int64(t.Hour()*3600 + t.Minute()*60 + t.Second())
+	return secs*300 + (int64(t.Nanosecond())*300+5e8)/1e9
+}
+
+// atTicks is the instant that many ticks after midnight of the day of day, a datetime's own millisecond (1, 2, 3 ticks are .003, .007, .010); ticks may run past either end of the day.
+func atTicks(day time.Time, ticks int64) time.Time {
+	shift := floorDiv(ticks, ticksPerDay)
+	rem := ticks - shift*ticksPerDay
+	sec, frac := rem/300, rem%300
+	ms := int((frac*10 + 1) / 3)
+	return time.Date(day.Year(), day.Month(), day.Day()+int(shift), int(sec/3600), int(sec%3600/60), int(sec%60), ms*1e6, day.Location())
+}
+
+// AddDays is datetime + n: the whole days of n move the date, and a fraction of a day counts in the 1/300 s ticks a datetime holds (round(n * 86400 * 300), 3.333 ms each), so 0.3333 is 07:59:57.120; a result outside years 1 to 9999, or an n past them, is ErrDateRange.
+func AddDays(t time.Time, n float64) (time.Time, error) {
+	if math.IsNaN(n) {
+		n = 0
+	}
+	if n > maxDays || n < -maxDays {
+		return time.Time{}, ErrDateRange
+	}
+	ticks := int64(math.Round(n * ticksPerDay))
+	var out time.Time
+	if ticks%ticksPerDay == 0 {
+		out = time.Date(t.Year(), t.Month(), t.Day()+int(ticks/ticksPerDay), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	} else {
+		out = atTicks(t, dayTicks(t)+ticks)
+	}
+	if out.Year() < 1 || out.Year() > 9999 {
+		return time.Time{}, ErrDateRange
+	}
+	return out, nil
+}
+
+// PlusDays is the DATEADD that datetime + n is with the fraction of a day counted in whole seconds; AddDays is SQL Server's rule, which counts it in ticks.
+//
+// Deprecated: use AddDays.
 func PlusDays(n float64) (part string, count int64) {
 	switch {
 	case math.IsNaN(n):
