@@ -183,3 +183,15 @@ func TestWholeOfADecimalIsExactPastFiftyThreeBits(t *testing.T) {
 		t.Error("20 digits fit an int64?")
 	}
 }
+
+func TestTheSourceOfADecimalCastIsNamedForItsType(t *testing.T) {
+	env := wholeEnv()
+	for name, want := range map[string]string{"t": "tinyint", "s": "smallint", "i": "int", "b": "bigint", "f": "int", "nowhere": "int"} {
+		if got := sourceTypeName(colOf(name), env, "int"); got != want {
+			t.Errorf("column %s is named %s, want %s", name, got, want)
+		}
+	}
+	if got := sourceTypeName(colOf("b"), nil, "int"); got != "int" {
+		t.Errorf("with no env a bigint column is named %s, want the fallback", got)
+	}
+}

@@ -34,4 +34,11 @@ var conversionCases = []Case{
 	{Name: "lang/converted-date-compares-as-date", SQL: "SELECT CASE WHEN TRY_CONVERT(date, '05/01/1980', 101) > TRY_CONVERT(date, '1979-12-31', 23) THEN 1 ELSE 0 END", Want: []any{1}},
 	{Element: "parser:IIF", Name: "IIF/true", SQL: "SELECT IIF(5 > 3,'yes','no')", Want: []any{"yes"}},
 	{Element: "parser:IIF", Name: "IIF/false", SQL: "SELECT IIF(1 > 2,'yes','no')", Want: []any{"no"}},
+	{Name: "conv/cast-to-decimal-that-does-not-fit", SQL: "SELECT CAST(12.345 AS decimal(3,2))", WantError: "Arithmetic overflow error converting numeric to data type numeric."},
+	{Name: "conv/cast-an-int-to-a-decimal-that-does-not-fit", SQL: "SELECT CAST(1000 AS decimal(3,2))", WantError: "Arithmetic overflow error converting int to data type numeric."},
+	{Name: "conv/convert-to-decimal-that-does-not-fit", SQL: "SELECT CONVERT(decimal(3,2), 12.345)", WantError: "Arithmetic overflow error converting numeric to data type numeric."},
+	{Name: "conv/cast-a-text-to-decimal-is-no-number", SQL: "SELECT CAST('abc' AS decimal(3,2))", WantError: "Error converting data type varchar to numeric."},
+	{Name: "conv/try-cast-to-decimal-that-does-not-fit-is-null", SQL: "SELECT TRY_CAST(12.345 AS decimal(3,2))", Want: []any{P(isNull)}},
+	{Name: "conv/try-convert-to-decimal-that-does-not-fit-is-null", SQL: "SELECT TRY_CONVERT(decimal(3,2), 1000)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-to-decimal-rounds-half-away", SQL: "SELECT CAST(12.345 AS decimal(5,2))", Check: checks(wantDecimal(5, 2), firstCol("12.35"))},
 }

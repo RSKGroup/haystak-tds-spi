@@ -119,6 +119,11 @@ func TestADecimalThatSQLServerCannotHoldRaisesItsError(t *testing.T) {
 		{"SELECT 9999999999999999999999999999999999999.0 * 2.5", 8115, "Arithmetic overflow error converting expression to data type numeric."},
 		{"SELECT POWER(99999999.9, 9)", 8115, "Arithmetic overflow error converting float to data type numeric."},
 		{"SELECT SUM(x) FROM (VALUES (CAST('99999999999999999999999999999999999999' AS decimal(38,0))), (CAST(1 AS decimal(38,0)))) v(x)", 8115, "Arithmetic overflow error converting expression to data type numeric."},
+		{"SELECT CAST(12.345 AS decimal(3,2))", 8115, "Arithmetic overflow error converting numeric to data type numeric."},
+		{"SELECT CAST(1000 AS decimal(3,2))", 8115, "Arithmetic overflow error converting int to data type numeric."},
+		{"SELECT CAST('abc' AS decimal(3,2))", 8114, "Error converting data type varchar to numeric."},
+		{"SELECT CAST(CAST(1 AS bit) AS decimal(1,1))", 8115, "Arithmetic overflow error converting tinyint to data type numeric."},
+		{"SELECT CAST('1000' AS decimal(3,2))", 8115, "Arithmetic overflow error converting varchar to data type numeric."},
 	}
 	for _, c := range cases {
 		_, err := runToError(c.sql)
@@ -129,12 +134,12 @@ func TestADecimalThatSQLServerCannotHoldRaisesItsError(t *testing.T) {
 	}
 }
 
-// A NULL operand answers NULL before any error, as SQL Server does; a CAST that does not fit answers NULL in this engine (SQL Server raises 8115).
-func TestADecimalErrorIsNotRaisedForANullAndACastThatDoesNotFitIsNull(t *testing.T) {
+// A NULL operand answers NULL before any error, as SQL Server does.
+func TestADecimalErrorIsNotRaisedForANull(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT x / y FROM (VALUES (CAST(5.5 AS decimal(5,1)), CAST(NULL AS decimal(5,1)))) v(x, y)",
 		"SELECT x / 0.0 FROM (VALUES (CAST(NULL AS decimal(5,1)))) v(x)",
-		"SELECT CAST(12.345 AS decimal(3,2))",
+		"SELECT CAST(CAST(NULL AS decimal(5,1)) AS decimal(3,2))",
 		"SELECT AVG(x) FROM (VALUES (CAST(1 AS decimal(5,1)))) v(x) WHERE x > 5",
 	} {
 		if rows := qry(t, sql); rows[0][0] != nil {

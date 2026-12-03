@@ -941,13 +941,24 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			return p.convertExpr()
 		}
 		if (strings.EqualFold(t.text, "TRY_CAST") || strings.EqualFold(t.text, "TRY_CONVERT")) && p.peekN(1).kind == tLParen {
+			var ve *tds.ValueExpr
+			var err error
 			if strings.EqualFold(t.text, "TRY_CAST") {
-				return p.castExpr() // CAST already yields NULL on failure
+				ve, err = p.castExpr()
+			} else {
+				ve, err = p.convertExpr()
 			}
-			return p.convertExpr()
+			if ve != nil {
+				ve.Try = true
+			}
+			return ve, err
 		}
 		if (strings.EqualFold(t.text, "PARSE") || strings.EqualFold(t.text, "TRY_PARSE")) && p.peekN(1).kind == tLParen {
-			return p.castExpr() // PARSE(expr AS type) shares CAST's shape
+			ve, err := p.castExpr() // PARSE(expr AS type) shares CAST's shape
+			if ve != nil {
+				ve.Try = true
+			}
+			return ve, err
 		}
 		if strings.EqualFold(t.text, "IIF") && p.peekN(1).kind == tLParen {
 			return p.iifExpr()

@@ -127,6 +127,7 @@ type ValueExpr struct {
 	CastLen   int               // ValCast: string length (30 if not given, 0 for MAX), or time/datetime2/datetimeoffset scale; style is Args[0]
 	CastPrec  int               // ValCast to DECIMAL or NUMERIC: the precision (18 if not given)
 	CastScale int               // ValCast to DECIMAL or NUMERIC: the scale (0 if not given)
+	Try       bool              // ValCast: TRY_CAST, TRY_CONVERT, PARSE or TRY_PARSE, a value that does not convert is NULL where CAST and CONVERT raise
 	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
 	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
 }

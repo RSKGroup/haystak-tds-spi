@@ -5,7 +5,7 @@
 // A difference shows as a failing case in the suite of the evaluator that drifted.
 package sqlvaluetest
 
-// Case is one expression that reads no table, the name that tells it apart, and the text SQL Server prints for it ("NULL" for a NULL).
+// Case is one expression that reads no table, the name that tells it apart, and the text SQL Server prints for it ("NULL" for a NULL; "ERROR " and the error's text where SQL Server stops).
 type Case struct {
 	Name string
 	Expr string
@@ -774,4 +774,30 @@ var Cases = []Case{
 	{"whole 2147483647 / 2147483647", "2147483647 / 2147483647", "1"},
 	{"whole -2147483647 / -1", "-2147483647 / -1", "2147483647"},
 	{"whole 10 / 3 + 10 % 3", "10 / 3 + 10 % 3", "4"},
+	{"cast to decimal numeric does not fit", "CAST(12.345 AS decimal(3,2))", "ERROR Arithmetic overflow error converting numeric to data type numeric."},
+	{"cast to decimal int does not fit", "CAST(1000 AS decimal(3,2))", "ERROR Arithmetic overflow error converting int to data type numeric."},
+	{"cast to decimal bigint does not fit", "CAST(CAST(1000 AS bigint) AS decimal(3,2))", "ERROR Arithmetic overflow error converting bigint to data type numeric."},
+	{"cast to decimal float does not fit", "CAST(CAST(1000.5 AS float) AS decimal(3,2))", "ERROR Arithmetic overflow error converting float to data type numeric."},
+	{"cast to decimal a text number does not fit", "CAST('1000' AS decimal(3,2))", "ERROR Arithmetic overflow error converting varchar to data type numeric."},
+	{"cast to decimal a text is no number", "CAST('abc' AS decimal(3,2))", "ERROR Error converting data type varchar to numeric."},
+	{"cast to decimal an empty text is no number", "CAST('' AS decimal(5,2))", "ERROR Error converting data type varchar to numeric."},
+	{"cast to decimal a float past the scale is rounded then does not fit", "CAST(CAST(9.5 AS float) AS decimal(1,0))", "ERROR Arithmetic overflow error converting float to data type numeric."},
+	{"convert to decimal numeric does not fit", "CONVERT(decimal(3,2), 12.345)", "ERROR Arithmetic overflow error converting numeric to data type numeric."},
+	{"convert to decimal int does not fit", "CONVERT(decimal(3,2), 1000)", "ERROR Arithmetic overflow error converting int to data type numeric."},
+	{"cast to decimal keeps NULL", "CAST(NULL AS decimal(3,2))", "NULL"},
+	{"cast to decimal of a NULL expression keeps NULL", "CAST(CAST(NULL AS int) + 1 AS decimal(3,2))", "NULL"},
+	{"try_cast to decimal numeric does not fit is NULL", "TRY_CAST(12.345 AS decimal(3,2))", "NULL"},
+	{"try_cast to decimal int does not fit is NULL", "TRY_CAST(1000 AS decimal(3,2))", "NULL"},
+	{"try_cast to decimal a text is no number is NULL", "TRY_CAST('abc' AS decimal(3,2))", "NULL"},
+	{"try_cast to decimal a text number does not fit is NULL", "TRY_CAST('1000' AS decimal(3,2))", "NULL"},
+	{"try_convert to decimal numeric does not fit is NULL", "TRY_CONVERT(decimal(3,2), 12.345)", "NULL"},
+	{"try_parse to decimal does not fit is NULL", "TRY_PARSE('1000' AS decimal(3,2))", "NULL"},
+	{"try_cast to decimal that fits", "TRY_CAST(12.345 AS decimal(5,2))", "12.35"},
+	{"cast to decimal rounds half away", "CAST(12.345 AS decimal(5,2))", "12.35"},
+	{"cast to decimal rounds a negative half away", "CAST(-12.345 AS decimal(5,2))", "-12.35"},
+	{"cast to decimal of a text rounds", "CAST('12.345' AS decimal(5,2))", "12.35"},
+	{"cast to decimal of a padded text", "CAST(' 12.5 ' AS decimal(5,2))", "12.50"},
+	{"cast to decimal exactly fills the precision", "CAST(999.99 AS decimal(5,2))", "999.99"},
+	{"cast to decimal that rounds up past the precision", "CAST(999.999 AS decimal(5,2))", "ERROR Arithmetic overflow error converting numeric to data type numeric."},
+	{"cast to decimal(38,0) of the largest int", "CAST(2147483647 AS decimal(38,0))", "2147483647"},
 }

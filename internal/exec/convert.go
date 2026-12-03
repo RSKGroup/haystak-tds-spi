@@ -5,6 +5,7 @@ package exec
 
 import (
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -44,7 +45,11 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 	}
 	if decimalKind(ve.Cast) && v != nil {
-		return convertDecimal(v, ve.CastPrec, ve.CastScale), nil
+		out := convertDecimal(v, ve.CastPrec, ve.CastScale)
+		if out == nil && !ve.Try {
+			return nil, decimalCastError(v, ve.Left, env)
+		}
+		return out, nil
 	}
 	return convertValue(v, ve.Cast, ve.CastLen, style), nil
 }
@@ -250,4 +255,40 @@ func fitLength(s string, src any, length int) string {
 		return "*"
 	}
 	return string([]rune(s)[:length])
+}
+
+// decimalCastError is the error SQL Server raises for a CAST to a decimal that does not fit (8115, named for the type of the source) or whose text is no number (8114); nil for a value that is no number, which answers NULL as it did.
+func decimalCastError(v any, src *tds.ValueExpr, env *Env) error {
+	switch x := v.(type) {
+	case string:
+		if _, ok := new(big.Rat).SetString(strings.TrimSpace(x)); !ok || strings.ContainsAny(x, "/") {
+			return &sqlError{8114, "Error converting data type varchar to numeric."}
+		}
+		return overflow("varchar")
+	case sqlvalue.Decimal:
+		return overflow("numeric")
+	case int64:
+		return overflow(sourceTypeName(src, env, "int"))
+	case float64:
+		return overflow("float")
+	case bool:
+		return overflow("tinyint")
+	}
+	return nil
+}
+
+// sourceTypeName is the name SQL Server gives the type of a whole-number operand in a conversion error.
+func sourceTypeName(src *tds.ValueExpr, env *Env, fallback string) string {
+	if env == nil || env.plans == nil || src == nil {
+		return fallback
+	}
+	switch exprType(src, env.srcCols, env.srcIdx).Kind {
+	case types.Int8:
+		return "tinyint"
+	case types.Int16:
+		return "smallint"
+	case types.Int64:
+		return "bigint"
+	}
+	return fallback
 }
