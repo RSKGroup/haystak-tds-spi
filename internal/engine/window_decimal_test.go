@@ -61,8 +61,8 @@ func TestAWindowAggregateOverADecimalHasTheTypeSQLServerGivesIt(t *testing.T) {
 		{"MAX(y) OVER (PARTITION BY g)", types.Decimal, 10, 3},
 		{"SUM(x * 2) OVER ()", types.Decimal, 38, 2},
 		{"AVG(x + 1) OVER ()", types.Decimal, 38, 6},
-		{"COUNT(x) OVER ()", types.Int64, 0, 0},
-		{"SUM(n) OVER ()", types.Float64, 0, 0},
+		{"COUNT(x) OVER ()", types.Int32, 0, 0},
+		{"SUM(n) OVER ()", types.Int32, 0, 0},
 	}
 	for _, c := range cases {
 		rs, err := queryText("SELECT " + c.expr + " AS w FROM " + windowDecimalRows)

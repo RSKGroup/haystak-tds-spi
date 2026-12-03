@@ -3,6 +3,8 @@
 
 package tdstest
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+
 // Window functions over sys.types (static 20 rows, schema_id=4 everywhere): all rows tie under
 // ORDER BY schema_id, so RANK/DENSE_RANK collapse to 1 under DISTINCT; the others assert shape.
 var windowCases = []Case{
@@ -34,4 +36,12 @@ var windowCases = []Case{
 	{Element: "win:ROW_NUMBER", Name: "win:ROW_NUMBER/a-null-key-sorts-first", SQL: "SELECT ROW_NUMBER() OVER (ORDER BY x, id) AS r FROM (VALUES (1, CAST(2.25 AS decimal(10,2))), (2, CAST(NULL AS decimal(10,2))), (3, CAST(0.05 AS decimal(10,2)))) v(id, x) ORDER BY id", Check: firstCol("3", "1", "2")},
 	{Element: "win:ROW_NUMBER", Name: "win:ROW_NUMBER/a-null-key-sorts-last-when-descending", SQL: "SELECT ROW_NUMBER() OVER (ORDER BY x DESC, id) AS r FROM (VALUES (1, CAST(2.25 AS decimal(10,2))), (2, CAST(NULL AS decimal(10,2))), (3, CAST(0.05 AS decimal(10,2)))) v(id, x) ORDER BY id", Check: firstCol("1", "3", "2")},
 	{Element: "win:RANK", Name: "win:RANK/null-keys-are-peers", SQL: "SELECT RANK() OVER (ORDER BY x) AS r FROM (VALUES (1, CAST(NULL AS decimal(10,2))), (2, CAST(NULL AS decimal(10,2))), (3, CAST(0.05 AS decimal(10,2)))) v(id, x) ORDER BY id", Check: firstCol("1", "1", "3")},
+	{Element: "win:COUNT_BIG", SQL: "SELECT DISTINCT c FROM (SELECT COUNT_BIG(*) OVER () AS c FROM sys.types) t", Want: []any{20}},
+	{Element: "win:COUNT_BIG", Name: "win:COUNT_BIG/is-a-bigint", SQL: "SELECT COUNT_BIG(*) OVER () AS c FROM sys.types", Check: checks(wantType(types.Int64, ""), exactRows(20))},
+	{Element: "win:COUNT", Name: "win:COUNT/is-an-int", SQL: "SELECT COUNT(*) OVER () AS c FROM sys.types", Check: checks(wantType(types.Int32, ""), exactRows(20))},
+	{Element: "win:SUM", Name: "win:SUM/an-int-is-an-int", SQL: "SELECT SUM(x) OVER () FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int)), (CAST(NULL AS int))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("13", "13", "13"))},
+	{Element: "win:AVG", Name: "win:AVG/an-int-is-cut-to-an-int", SQL: "SELECT AVG(x) OVER () FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int)), (CAST(NULL AS int))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("6", "6", "6"))},
+	{Element: "win:SUM", Name: "win:SUM/a-bigint-is-a-bigint", SQL: "SELECT SUM(x) OVER () FROM (VALUES (CAST(5000000000 AS bigint)), (CAST(1 AS bigint))) v(x)", Check: checks(wantType(types.Int64, ""), firstCol("5000000001", "5000000001"))},
+	{Element: "win:SUM", Name: "win:SUM/a-running-int-sum-past-an-int-overflows", SQL: "SELECT SUM(x) OVER (ORDER BY id) FROM (VALUES (1, CAST(2147483647 AS int)), (2, CAST(1 AS int))) v(id, x)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Element: "win:SUM", Name: "win:SUM/an-int-total-past-an-int-overflows", SQL: "SELECT SUM(x) OVER () FROM (VALUES (CAST(2147483647 AS int)), (CAST(1 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
 }

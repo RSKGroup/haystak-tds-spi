@@ -146,7 +146,7 @@ func TestSumMaxMin(t *testing.T) {
 	defer rs.Close()
 	rs.Next()
 	v, _ := rs.Values()
-	if v[0] != float64(6) || v[1] != int64(3) || v[2] != int64(1) {
+	if v[0] != int64(6) || v[1] != int64(3) || v[2] != int64(1) {
 		t.Fatalf("sum/max/min = %v, want [6 3 1]", v)
 	}
 }

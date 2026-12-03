@@ -65,6 +65,8 @@ var windowValueCases = []struct{ sql, want string }{
 	{"SELECT DISTINCT SUM(SUM(x)) OVER () AS t FROM E GROUP BY g", "80.00"},
 	{"SELECT SUM(SUM(x)) OVER () - 1 AS r FROM E", "79.00"},
 	{"SELECT 2 * SUM(COUNT(*)) OVER () AS r FROM E", "10"},
+	{"SELECT g, COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS share FROM E GROUP BY g ORDER BY g", "a|0.400000000000 ; b|0.600000000000"},
+	{"SELECT id, x / COUNT(*) OVER () AS r FROM E ORDER BY id", "1|2.1000000000000 ; 2|4.0500000000000 ; 3|NULL ; 4|8.0000000000000 ; 5|1.8500000000000"},
 }
 
 var windowValueErrors = []struct {
@@ -131,6 +133,8 @@ func TestAnExpressionAroundAWindowHasTheTypeSQLServerGivesIt(t *testing.T) {
 		{"SELECT MAX(d) OVER () AS w FROM E", types.Time, 0, 0},
 		{"SELECT 100 * MAX(MAX(x)) OVER () AS w FROM E GROUP BY g", types.Decimal, 14, 2},
 		{"SELECT SUM(x) * 100.0 / SUM(SUM(x)) OVER () AS w FROM E GROUP BY g", types.Decimal, 38, 6},
+		{"SELECT COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS w FROM E GROUP BY g", types.Decimal, 24, 12},
+		{"SELECT x / COUNT(*) OVER () AS w FROM E", types.Decimal, 21, 13},
 	}
 	for _, c := range cases {
 		rs, err := queryText(strings.ReplaceAll(c.sql, "FROM E", "FROM "+windowValueRows))

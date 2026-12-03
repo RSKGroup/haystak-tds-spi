@@ -16,7 +16,7 @@ import (
 )
 
 // windowFuncs are the wired window functions; keep in lockstep with the applyWindow switch.
-var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "MIN", "MAX"}
+var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX"}
 
 // WindowFuncNames returns the wired window-function names, sorted.
 func WindowFuncNames() []string {
@@ -84,6 +84,8 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 			return exprType(w.Args[0], cols, idx)
 		}
 	case "COUNT":
+		return types.Type{Kind: types.Int32}
+	case "COUNT_BIG":
 		return types.Type{Kind: types.Int64}
 	case "SUM", "AVG":
 		if len(w.Args) > 0 {
@@ -325,7 +327,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 		}
 	case "PERCENTILE_CONT", "PERCENTILE_DISC":
 		return percentileWindow(w, members, rows, idx, out)
-	case "SUM", "AVG", "COUNT", "MIN", "MAX":
+	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX":
 		return aggWindow(w, members, rows, idx, env, out)
 	default:
 		return fmt.Errorf("exec: unsupported window function %q", w.Func)
@@ -398,10 +400,42 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 		}
 		return nil
 	}
+	if class := windowSumClass(w, vals, env); class != 0 {
+		fn := tds.AggSum
+		if w.Func == "AVG" {
+			fn = tds.AggAvg
+		}
+		acc := wholeAcc{class: class}
+		next := 0
+		for p, m := range members {
+			for ; next <= ends[p]; next++ {
+				if _, err := acc.add(vals[next]); err != nil {
+					return err
+				}
+			}
+			if acc.n > 0 {
+				out[m] = acc.result(fn)
+			}
+		}
+		return nil
+	}
 	for p, m := range members {
 		out[m] = aggregateOver(w.Func, vals[:ends[p]+1], countStar)
 	}
 	return nil
+}
+
+// windowSumClass is the class a SUM or AVG window sums its whole-number argument in, by the argument's static type; 0 for any other call, a count, or a cell that is no whole number.
+func windowSumClass(w *tds.WindowSpec, vals []any, env *Env) wholeClass {
+	if (w.Func != "SUM" && w.Func != "AVG") || len(w.Args) != 1 || env == nil || env.plans == nil {
+		return 0
+	}
+	for _, v := range vals {
+		if _, whole := v.(int64); v != nil && !whole {
+			return 0
+		}
+	}
+	return sumClass(exprType(w.Args[0], env.srcCols, env.srcIdx))
 }
 
 // decimalCells says every value of a partition that is not NULL is a decimal and one is: the window then sums them exactly, as the plain aggregate does.
@@ -421,7 +455,7 @@ func decimalCells(vals []any) bool {
 
 func aggregateOver(fn string, vals []any, countStar bool) any {
 	switch fn {
-	case "COUNT":
+	case "COUNT", "COUNT_BIG":
 		n := int64(0)
 		for _, v := range vals {
 			if countStar || v != nil {

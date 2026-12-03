@@ -40,6 +40,10 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 	}
 	fn := aggFuncFromName(spec.Agg)
 	pcType := pivotColType(fn, cols, valIdx)
+	var pivotClass wholeClass
+	if valIdx >= 0 {
+		pivotClass = sumClass(cols[valIdx].Type)
+	}
 	for _, v := range spec.Values {
 		outCols = append(outCols, catalog.Column{Name: v, Type: pcType})
 	}
@@ -72,7 +76,7 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 					matched = append(matched, r)
 				}
 			}
-			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false)
+			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false, pivotClass)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -137,8 +141,16 @@ func Unpivot(cols []catalog.Column, data [][]any, spec *tds.UnpivotSpec) ([]cata
 
 func pivotColType(fn tds.AggFunc, cols []catalog.Column, valIdx int) types.Type {
 	switch fn {
-	case tds.AggCount, tds.AggCountBig:
+	case tds.AggCount:
+		return types.Type{Kind: types.Int32, Nullable: true}
+	case tds.AggCountBig:
 		return types.Type{Kind: types.Int64, Nullable: true}
+	case tds.AggSum, tds.AggAvg:
+		if valIdx >= 0 {
+			t := sumType(fn, cols[valIdx].Type)
+			t.Nullable = true
+			return t
+		}
 	case tds.AggMin, tds.AggMax:
 		if valIdx >= 0 {
 			t := cols[valIdx].Type
