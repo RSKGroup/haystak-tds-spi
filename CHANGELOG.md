@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.18.0 - 2026-12-03
 
 **A time column the source gave a scale of 0 is a datetime2(0).** A time with no name and a scale of 0 was written as a datetime2(7), because the type had no way to say the 0 was declared: a PostgreSQL `timestamp(0)` reached a client with seven digits of fraction it does not hold. `types.Type` gains `ScaleDeclared`: where a backend sets it, the wire writes the column as a datetime2 of its `Scale`, 0 included, `CAST(x AS varchar)` of it writes a datetime2 with that many digits (none for 0) where an unnamed column writes the datetime text, and a column that says nothing stays the datetime2(7) a store's nanosecond needs. A named `datetime2`, `time` or `datetimeoffset` of scale 0 was already written at 0; `ScaleDeclared` changes nothing for it, a `date`, a `smalldatetime` or a `datetime`. A backend that does not set it is as before.
 
