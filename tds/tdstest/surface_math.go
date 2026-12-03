@@ -45,4 +45,8 @@ var mathCases = []Case{
 	{Name: "arith/int-divides-to-an-int", SQL: "SELECT -7 / 2", Check: checks(wantType(types.Int32, ""), firstCol("-3"))},
 	{Name: "arith/a-literal-past-an-int-is-a-numeric", SQL: "SELECT 2147483648 + 1", Check: checks(wantDecimal(11, 0), firstCol("2147483649"))},
 	{Name: "arith/a-numeric-literal-divides-as-a-numeric", SQL: "SELECT 5000000000 / 3", Check: checks(wantDecimal(16, 6), firstCol("1666666666.666666"))},
+	{Name: "lit/int-past-an-int64-is-a-numeric", SQL: "SELECT 12345678901234567890", Check: checks(wantDecimal(20, 0), firstCol("12345678901234567890"))},
+	{Name: "lit/int-of-38-digits-is-a-numeric", SQL: "SELECT 99999999999999999999999999999999999999", Check: checks(wantDecimal(38, 0), firstCol("99999999999999999999999999999999999999"))},
+	{Name: "lit/int-of-39-digits-is-out-of-range", SQL: "SELECT 999999999999999999999999999999999999999", WantError: "The number '999999999999999999999999999999999999999' is out of the range for numeric representation (maximum precision 38)."},
+	{Name: "lit/int-of-38-nines-plus-one-overflows", SQL: "SELECT 99999999999999999999999999999999999999 + 1", WantError: "Arithmetic overflow error converting expression to data type numeric."},
 }

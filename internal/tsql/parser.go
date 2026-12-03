@@ -918,6 +918,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if d, whole := v.(sqlvalue.Decimal); whole {
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: d.Float64(), Dec: &d}, nil // an integer past an int64, the nearest float64 beside its digits
+		}
 		ve := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
 		if t.kind == tNumber && strings.Contains(t.text, ".") {
 			if d, ok := sqlvalue.ParseDecimal(t.text); ok {
@@ -2065,12 +2068,35 @@ func (p *parser) literal() (any, error) {
 		}
 		n, err := strconv.ParseInt(t.text, 10, 64)
 		if err != nil {
-			return nil, err
+			return bigWhole(t.text, err)
 		}
 		return n, nil
 	default:
 		return nil, fmt.Errorf("tsql: expected literal, got %q", t.text)
 	}
+}
+
+// outOfRange is SQL Server's error 1007 for a number of more than 38 digits.
+type outOfRange struct{ text string }
+
+func (e *outOfRange) Error() string {
+	return "The number '" + e.text + "' is out of the range for numeric representation (maximum precision 38)."
+}
+func (e *outOfRange) SQLNumber() int { return 1007 }
+
+// bigWhole reads an integer literal that does not fit an int64 as the numeric(p, 0) of its digits, as SQL Server does; past 38 digits it is error 1007.
+func bigWhole(text string, parseErr error) (any, error) {
+	if strings.Trim(text, "0123456789") != "" {
+		return nil, parseErr
+	}
+	if len(strings.TrimLeft(text, "0")) > sqlvalue.MaxPrecision {
+		return nil, &outOfRange{strings.TrimLeft(text, "0")}
+	}
+	d, ok := sqlvalue.ParseDecimal(text)
+	if !ok {
+		return nil, parseErr
+	}
+	return d, nil
 }
 
 func (p *parser) intLit() (int, error) {

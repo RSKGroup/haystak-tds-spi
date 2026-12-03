@@ -1175,10 +1175,7 @@ func toStr(v any) string {
 func toInt(v any) (int64, bool) {
 	switch x := v.(type) {
 	case sqlvalue.Decimal:
-		if n, exact := wholeOfDecimal(x); exact {
-			return n, true
-		}
-		return int64(x.Float64()), true
+		return wholeOfDecimal(x)
 	case int64:
 		return x, true
 	case int:

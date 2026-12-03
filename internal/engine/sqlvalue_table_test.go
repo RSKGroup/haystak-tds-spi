@@ -15,7 +15,11 @@ import (
 )
 
 // gatewayDrift names each case this engine answers differently from SQL Server and why; a case that starts to agree must leave the list.
-var gatewayDrift = map[string]string{}
+var gatewayDrift = map[string]string{
+	"int literal past int64 as bigint": "a CAST to a whole type answers NULL for a value past its range where SQL Server raises 8115 (the CAST family of 1262's findings)",
+	"int literal past int64 as int":    "a CAST to a whole type answers NULL for a value past its range where SQL Server raises 8115 (the CAST family of 1262's findings)",
+	"int literal of 20 digits FORMAT":  "FORMAT reads a number through a float64, so digits past 2^53 are lost",
+}
 
 func printed(v any) string {
 	switch x := v.(type) {
