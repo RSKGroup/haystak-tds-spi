@@ -269,9 +269,9 @@ func aggExprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) t
 				}
 			}
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0)}
-		case tds.AggCountBig:
+		case tds.AggCountBig, tds.AggApproxCountDistinct:
 			return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
-		case tds.AggCount, tds.AggChecksumAgg, tds.AggApproxCountDistinct:
+		case tds.AggCount, tds.AggChecksumAgg:
 			return &tds.ValueExpr{Kind: tds.ValCast, Cast: "INT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
 		case tds.AggMin, tds.AggMax:
 			if len(v.Args) > 0 && v.Args[0].Kind != tds.ValCol || len(v.Args) > 0 && v.Args[0].Col != "*" {
@@ -601,6 +601,9 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			}
 		case tds.AggChecksumAgg, tds.AggApproxCountDistinct:
 			typ = types.Type{Kind: types.Int64}
+			if it.Agg == tds.AggChecksumAgg {
+				typ.Kind = types.Int32
+			}
 			if name == "" {
 				name = "agg"
 			}

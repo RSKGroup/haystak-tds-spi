@@ -143,6 +143,10 @@ var aggWholeValues = []struct{ sql, want, types string }{
 	{"SELECT SUM(x) AS s FROM (VALUES (CAST(-9223372036854775807 AS bigint) - 1), (CAST(0 AS bigint))) v(x)", "-9223372036854775808", "bigint"},
 	{"SELECT SUM(x) AS s FROM (VALUES (CAST(-2147483648 AS int)), (CAST(0 AS int))) v(x)", "-2147483648", "int"},
 	{"SELECT AVG(x) AS s FROM (VALUES (CAST(2147483647 AS int)), (CAST(-2147483648 AS int))) v(x)", "0", "int"},
+	{"SELECT CHECKSUM_AGG(i) AS c, APPROX_COUNT_DISTINCT(i) AS a FROM R", "-112|4", "int bigint"},
+	{"SELECT APPROX_COUNT_DISTINCT(i) + 2147483647 AS a FROM R", "2147483651", "bigint"},
+	{"SELECT CHECKSUM_AGG(i) * 1.0 AS c, APPROX_COUNT_DISTINCT(i) * 1.0 AS a FROM R", "-112.0|4.0", "decimal(13,1) decimal(22,1)"},
+	{"SELECT g, CHECKSUM_AGG(i) AS c FROM R GROUP BY g ORDER BY g", "a|13 ; b|-99", "* int"},
 }
 
 func TestASumAnAvgAndACountOfWholeNumbersAreTypedAndAnsweredAsSQLServerDoes(t *testing.T) {
