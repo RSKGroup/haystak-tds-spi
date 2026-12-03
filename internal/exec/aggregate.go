@@ -129,7 +129,11 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 			if err != nil {
 				return nil, err
 			}
-			return &tds.ValueExpr{Kind: tds.ValLit, Lit: v}, nil
+			lit := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
+			if _, whole := v.(int64); whole && env != nil && env.srcCols != nil && aggExprType(ve, env.srcCols, env.srcIdx).Kind == types.Int64 {
+				return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: lit}, nil // a bigint stays one when its value is small
+			}
+			return lit, nil
 		}
 	}
 	out := *ve

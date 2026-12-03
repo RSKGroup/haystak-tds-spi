@@ -19,7 +19,10 @@ import (
 // A CASE, an IIF and a COALESCE answer one type, the highest of their branches by data type precedence (float, then decimal, then the whole numbers, then bit), and an ISNULL the type of its first argument; the branch that is chosen is converted to it, so a decimal(10,2) beside a 0 answers 0.00.
 
 // typePlans remembers the type a CASE, COALESCE or ISNULL answers, so a row does not work it out again.
-type typePlans struct{ m sync.Map }
+type typePlans struct {
+	m   sync.Map // a CASE, COALESCE or ISNULL by expression: its type
+	ops sync.Map // an operand of whole-number arithmetic by expression: its class
+}
 
 type plannedType struct {
 	typ types.Type

@@ -5,6 +5,7 @@ package tsql
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -866,6 +867,12 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		}
 		if f.Kind == tds.ValLit && f.Dec != nil {
 			neg := f.Dec.Neg()
+			if n, whole := f.Lit.(int64); whole {
+				if -n >= math.MinInt32 && -n <= math.MaxInt32 {
+					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int
+				}
+				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg}, nil
+			}
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg}, nil
 		}
 		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
@@ -916,6 +923,10 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			if d, ok := sqlvalue.ParseDecimal(t.text); ok {
 				ve.Dec = &d
 			}
+		}
+		if n, whole := v.(int64); whole && t.kind == tNumber && !strings.ContainsAny(t.text, "xX.") && (n > math.MaxInt32 || n < math.MinInt32) {
+			d := sqlvalue.WholeDecimal(n, len(strings.TrimLeft(t.text, "0")))
+			ve.Dec = &d // an integer past an int is a numeric of its digits, as in SQL Server; Lit stays the int for a backend that filters on it
 		}
 		return ve, nil
 	case p.identLike():

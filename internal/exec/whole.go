@@ -1,0 +1,174 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package exec
+
+import (
+	"math"
+	"math/big"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
+
+// Two whole numbers operate in the wider of their types; a result outside it is 8115 and a zero divisor 8134.
+
+type wholeClass int
+
+const (
+	wcTiny wholeClass = iota + 1
+	wcSmall
+	wcInt
+	wcBig
+)
+
+var wholeBounds = map[wholeClass][2]int64{
+	wcTiny:  {0, 255},
+	wcSmall: {math.MinInt16, math.MaxInt16},
+	wcInt:   {math.MinInt32, math.MaxInt32},
+	wcBig:   {math.MinInt64, math.MaxInt64},
+}
+
+var wholeNames = map[wholeClass]string{wcTiny: "tinyint", wcSmall: "smallint", wcInt: "int", wcBig: "bigint"}
+
+func classOfKind(k types.Kind) (wholeClass, bool) {
+	switch k {
+	case types.Int8:
+		return wcTiny, true
+	case types.Int16:
+		return wcSmall, true
+	case types.Int32:
+		return wcInt, true
+	case types.Int64:
+		return wcBig, true
+	}
+	return 0, false
+}
+
+func kindOfClass(c wholeClass) types.Kind {
+	switch c {
+	case wcTiny:
+		return types.Int8
+	case wcSmall:
+		return types.Int16
+	case wcInt:
+		return types.Int32
+	}
+	return types.Int64
+}
+
+// literalValue is the number an integer literal, or the minus of one, stands for; false for any other expression.
+func literalValue(ve *tds.ValueExpr) (int64, bool) {
+	switch {
+	case ve.Kind == tds.ValLit:
+		n, ok := ve.Lit.(int64)
+		return n, ok && ve.Dec == nil
+	case negatedLiteral(ve):
+		n, _ := ve.Right.Lit.(int64)
+		return -n, true
+	}
+	return 0, false
+}
+
+// classOf is the class SQL Server gives a whole-number operand: a literal by its value (an int where it fits one, else a bigint here), anything else by its static type, and a bigint where the engine cannot tell.
+func (e *Env) classOf(ve *tds.ValueExpr) wholeClass {
+	if n, ok := literalValue(ve); ok {
+		if n >= math.MinInt32 && n <= math.MaxInt32 {
+			return wcInt
+		}
+		return wcBig
+	}
+	if e == nil || e.plans == nil {
+		return wcBig
+	}
+	if c, ok := e.plans.ops.Load(ve); ok {
+		return c.(wholeClass)
+	}
+	class := wcBig
+	if c, ok := classOfKind(exprType(ve, e.srcCols, e.srcIdx).Kind); ok {
+		class = c
+	}
+	e.plans.ops.Store(ve, class)
+	return class
+}
+
+// wholeArithmetic is a op b for two whole numbers; ok is false for any other pair or operator, which evalBinary answers as before.
+func wholeArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, err error) {
+	switch ve.Op {
+	case "+", "-", "*", "/", "%":
+	default:
+		return nil, false, nil
+	}
+	a, aok := l.(int64)
+	b, bok := r.(int64)
+	if !aok || !bok {
+		return nil, false, nil
+	}
+	class := max(env.classOf(ve.Left), env.classOf(ve.Right))
+	n, err := wholeOp(ve.Op, a, b)
+	if err != nil {
+		return nil, true, err
+	}
+	if bounds := wholeBounds[class]; n < bounds[0] || n > bounds[1] || (ve.Op == "%" && b == -1 && a == bounds[0]) {
+		return nil, true, overflowOf(class)
+	}
+	return n, true, nil
+}
+
+var errBigOverflow = &sqlError{8115, "Arithmetic overflow error converting expression to data type bigint."}
+
+func overflowOf(c wholeClass) error {
+	if c == wcBig {
+		return errBigOverflow
+	}
+	return &sqlError{8115, "Arithmetic overflow error converting expression to data type " + wholeNames[c] + "."}
+}
+
+// wholeOfDecimal is the whole number a decimal holds exactly, its fraction cut toward zero; false where it does not fit an int64.
+func wholeOfDecimal(d sqlvalue.Decimal) (int64, bool) {
+	q := sqlvalue.ScaleRat(new(big.Rat).SetFrac(d.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d.Scale())), nil)), 0, true)
+	return q.Int64(), q.IsInt64()
+}
+
+// wholeOp is a op b in 64 bits: errBigOverflow where it does not fit and 8134 for a zero divisor.
+func wholeOp(op string, a, b int64) (int64, error) {
+	switch op {
+	case "+":
+		s := a + b
+		if (a > 0 && b > 0 && s < 0) || (a < 0 && b < 0 && s >= 0) {
+			return 0, errBigOverflow
+		}
+		return s, nil
+	case "-":
+		s := a - b
+		if (a >= 0 && b < 0 && s < 0) || (a < 0 && b > 0 && s >= 0) {
+			return 0, errBigOverflow
+		}
+		return s, nil
+	case "*":
+		if a == 0 || b == 0 {
+			return 0, nil
+		}
+		p := a * b
+		if p/b != a || (b == -1 && a == math.MinInt64) {
+			return 0, errBigOverflow
+		}
+		return p, nil
+	case "/":
+		if b == 0 {
+			return 0, sqlvalue.ErrDivideByZero
+		}
+		if a == math.MinInt64 && b == -1 {
+			return 0, errBigOverflow
+		}
+		return a / b, nil
+	}
+	if b == 0 {
+		return 0, sqlvalue.ErrDivideByZero
+	}
+	if b == -1 {
+		return 0, nil
+	}
+	return a % b, nil
+}

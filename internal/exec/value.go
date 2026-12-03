@@ -243,6 +243,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := dateArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
+		if out, ok, err := wholeArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		return evalBinary(ve.Op, l, r), nil
 	case tds.ValFunc:
 		args := make([]any, len(ve.Args))
@@ -873,6 +876,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case nil:
 			return types.Type{Kind: types.Unknown, Nullable: true} // untyped NULL — ISNULL/COALESCE takes the other arg's type
 		case int64:
+			if ve.Dec != nil {
+				return decimalType(ve.Dec.Precision(), ve.Dec.Scale())
+			}
 			if n >= -2147483648 && n <= 2147483647 {
 				return types.Type{Kind: types.Int32}
 			}
@@ -907,8 +913,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
 			return types.Type{Kind: types.Float64}
 		}
-		if lt.Kind == types.Int32 && rt.Kind == types.Int32 {
-			return types.Type{Kind: types.Int32}
+		if lc, ok := classOfKind(lt.Kind); ok {
+			if rc, ok := classOfKind(rt.Kind); ok {
+				return types.Type{Kind: kindOfClass(max(lc, rc))}
+			}
 		}
 		return types.Type{Kind: types.Int64}
 	case tds.ValFunc:
@@ -1167,6 +1175,9 @@ func toStr(v any) string {
 func toInt(v any) (int64, bool) {
 	switch x := v.(type) {
 	case sqlvalue.Decimal:
+		if n, exact := wholeOfDecimal(x); exact {
+			return n, true
+		}
 		return int64(x.Float64()), true
 	case int64:
 		return x, true
