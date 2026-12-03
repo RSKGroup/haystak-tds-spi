@@ -15,12 +15,12 @@ func init() {
 	register("YEAR", func(a []any) any { return datePart(a, func(t time.Time) int64 { return int64(t.Year()) }) })
 	register("MONTH", func(a []any) any { return datePart(a, func(t time.Time) int64 { return int64(t.Month()) }) })
 	register("DAY", func(a []any) any { return datePart(a, func(t time.Time) int64 { return int64(t.Day()) }) })
-	register("GETDATE", utcNow)
+	register("GETDATE", localNow)
 	register("GETUTCDATE", utcNow)
-	register("SYSDATETIME", utcNow)
+	register("SYSDATETIME", localNow)
 	register("SYSUTCDATETIME", utcNow)
-	register("SYSDATETIMEOFFSET", utcNow)
-	register("CURRENT_TIMESTAMP", utcNow)
+	register("SYSDATETIMEOFFSET", offsetNow)
+	register("CURRENT_TIMESTAMP", localNow)
 	register("DATEADD", dateAdd)
 	register("DATEDIFF", dateDiff)
 	register("DATEPART", func(a []any) any { return datePartNum(a) })
@@ -137,7 +137,22 @@ func dateTrunc(a []any) any {
 	return nil
 }
 
-func utcNow([]any) any { return time.Now().UTC() }
+// Clock is the process clock the current-time functions read; a test replaces it.
+var Clock = time.Now
+
+func utcNow([]any) any { return Clock().UTC() }
+
+// A datetime has no zone, so the local wall clock is held as a time in UTC with the local fields.
+func localNow([]any) any {
+	t := Clock()
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+}
+
+func offsetNow([]any) any {
+	t := Clock()
+	_, off := t.Zone()
+	return t.In(time.FixedZone("", off))
+}
 
 func datePart(a []any, f func(time.Time) int64) any {
 	if t, ok := argTime(a, 0); ok {

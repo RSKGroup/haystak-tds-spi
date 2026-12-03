@@ -252,6 +252,24 @@ func wantDecimal(prec, scale int) checkFn {
 	}
 }
 
+// wantHostOffset asserts the first column is the host's UTC offset now, in the unit of divisor seconds, within slack of it: what a local time function minus a UTC one reads.
+func wantHostOffset(divisor, slack int) checkFn {
+	return func(tb testing.TB, _ []catalog.Column, data [][]any) {
+		tb.Helper()
+		if len(data) != 1 || len(data[0]) != 1 {
+			tb.Fatalf("got %v, want one number", data)
+		}
+		got, err := strconv.Atoi(fmt.Sprint(data[0][0]))
+		if err != nil {
+			tb.Fatalf("got %v, want a number", data[0][0])
+		}
+		_, off := time.Now().Zone()
+		if want := off / divisor; got < want-slack || got > want+slack {
+			tb.Errorf("got %d, want the host's offset %d (within %d)", got, want, slack)
+		}
+	}
+}
+
 // wantTime asserts the first column is a date or time type of this name and, for a time, datetime2 or datetimeoffset, of this scale: the type a BI client reads for a date column.
 func wantTime(name string, scale int) checkFn {
 	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
