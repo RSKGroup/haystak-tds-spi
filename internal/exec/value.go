@@ -1112,7 +1112,7 @@ func timeScale(t types.Type) int {
 	case "time", "datetime2", "datetimeoffset":
 		return t.Scale
 	}
-	if t.Scale > 0 {
+	if t.Scale > 0 || t.ScaleDeclared {
 		return t.Scale
 	}
 	return 7

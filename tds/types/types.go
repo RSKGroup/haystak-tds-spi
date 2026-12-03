@@ -30,4 +30,7 @@ type Type struct {
 	Precision int
 	Scale     int
 	Name      string // declared T-SQL type ("varchar", "money"); catalog reporters prefer it over the Kind default
+
+	// ScaleDeclared says a time's Scale is the one its source declared, 0 included; a time with no name, a Scale of 0 and no declared scale is a datetime2(7), which holds what a store gives.
+	ScaleDeclared bool
 }

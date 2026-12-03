@@ -175,6 +175,10 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 				switch n := strings.ToLower(t.Name); n {
 				case "date", "smalldatetime", "time", "datetime2", "datetimeoffset":
 					return n, timeScale(t)
+				case "":
+					if t.ScaleDeclared {
+						return "datetime2", t.Scale // a time the source gave a scale: a datetime2 with its digits
+					}
 				}
 			}
 		}

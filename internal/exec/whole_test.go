@@ -195,3 +195,53 @@ func TestTheSourceOfADecimalCastIsNamedForItsType(t *testing.T) {
 		t.Errorf("with no env a bigint column is named %s, want the fallback", got)
 	}
 }
+
+func TestATimeTheSourceGaveAScaleOfZeroIsADatetime2OfZeroDigits(t *testing.T) {
+	cols := []catalog.Column{
+		{Name: "declared", Type: types.Type{Kind: types.Time, ScaleDeclared: true}},
+		{Name: "undeclared", Type: types.Type{Kind: types.Time}},
+		{Name: "three", Type: types.Type{Kind: types.Time, Scale: 3, ScaleDeclared: true}},
+		{Name: "named", Type: types.Type{Kind: types.Time, Name: "datetime2", Scale: 0}},
+		{Name: "date", Type: types.Type{Kind: types.Time, Name: "date", ScaleDeclared: true}},
+	}
+	env := &Env{}
+	env.srcTypes(cols, indexCols(cols))
+	env.colType = func(name string) (types.Type, bool) {
+		for _, c := range cols {
+			if c.Name == name {
+				return c.Type, true
+			}
+		}
+		return types.Type{}, false
+	}
+	for name, want := range map[string]struct {
+		scale int
+		kind  string
+	}{
+		"declared":   {0, "datetime2"},
+		"undeclared": {7, "datetime"},
+		"three":      {3, "datetime2"},
+		"named":      {0, "datetime2"},
+		"date":       {0, "date"},
+	} {
+		var c catalog.Column
+		for _, x := range cols {
+			if x.Name == name {
+				c = x
+			}
+		}
+		if got := timeScale(c.Type); got != want.scale {
+			t.Errorf("%s: timeScale is %d, want %d", name, got, want.scale)
+		}
+		kind, scale := temporalType(colOf(name), env)
+		if want.kind == "datetime" {
+			if kind != "datetime" || scale != 3 {
+				t.Errorf("%s: temporalType is %s(%d), want the datetime default", name, kind, scale)
+			}
+			continue
+		}
+		if kind != want.kind || scale != want.scale {
+			t.Errorf("%s: temporalType is %s(%d), want %s(%d)", name, kind, scale, want.kind, want.scale)
+		}
+	}
+}

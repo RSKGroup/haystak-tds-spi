@@ -30,7 +30,7 @@ const (
 	shapeSmalldatetime
 )
 
-// timeShapeOf reads the type a time column is: its name, and for time, datetime2 and datetimeoffset the scale it declares; a time with no name is a datetime2 (a scale of 0 is the default 7), which holds a nanosecond a store gives.
+// timeShapeOf reads the type a time column is: its name, and for time, datetime2 and datetimeoffset the scale it declares; a time with no name is a datetime2 (a scale of 0 that the source did not declare is the default 7), which holds a nanosecond a store gives.
 func timeShapeOf(t types.Type) (timeShape, int) {
 	scale := min(max(t.Scale, 0), 7)
 	switch strings.ToLower(t.Name) {
@@ -47,7 +47,7 @@ func timeShapeOf(t types.Type) (timeShape, int) {
 	case "smalldatetime":
 		return shapeSmalldatetime, 0
 	}
-	if scale == 0 {
+	if scale == 0 && !t.ScaleDeclared {
 		scale = 7
 	}
 	return shapeDatetime2, scale
