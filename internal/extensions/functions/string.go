@@ -23,16 +23,16 @@ func init() {
 		return nil
 	})
 	register("DATALEN", func(a []any) any { return int64(len(argStr(a, 0))) })
-	register("UPPER", func(a []any) any { return strings.ToUpper(argStr(a, 0)) })
-	register("LOWER", func(a []any) any { return strings.ToLower(argStr(a, 0)) })
+	register("UPPER", func(a []any) any { return textFn(a, strings.ToUpper) })
+	register("LOWER", func(a []any) any { return textFn(a, strings.ToLower) })
 	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })
 	register("RTRIM", func(a []any) any { return textFn(a, sqlvalue.RTrim) })
 	register("TRIM", func(a []any) any { return textFn(a, sqlvalue.Trim) })
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
-		for _, v := range a {
-			if v != nil {
-				b.WriteString(toStr(v))
+		for i := range a {
+			if s, ok := textOrNull(a, i); ok {
+				b.WriteString(s)
 			}
 		}
 		return b.String()
@@ -49,29 +49,16 @@ func init() {
 		return nil
 	})
 	register("SUBSTRING", func(a []any) any {
-		if len(a) == 3 {
-			start, _ := argInt(a, 1)
-			length, _ := argInt(a, 2)
-			return substr(argStr(a, 0), int(start), int(length))
-		}
-		return nil
-	})
-	register("QUOTENAME", func(a []any) any {
-		if len(a) < 1 {
+		s, ok := textOrNull(a, 0)
+		start, ok1 := argInt(a, 1)
+		length, ok2 := argInt(a, 2)
+		if len(a) != 3 || !ok || !ok1 || !ok2 {
 			return nil
 		}
-		s := toStr(a[0])
-		q := "["
-		if len(a) >= 2 {
-			q = argStr(a, 1)
-		}
-		switch q {
-		case "'":
-			return "'" + strings.ReplaceAll(s, "'", "''") + "'"
-		case "\"":
-			return "\"" + strings.ReplaceAll(s, "\"", "\"\"") + "\""
-		}
-		return "[" + strings.ReplaceAll(s, "]", "]]") + "]"
+		return substr(s, int(start), int(length))
+	})
+	register("QUOTENAME", func(a []any) any {
+		return quoteName(a)
 	})
 	register("CHARINDEX", func(a []any) any {
 		if len(a) < 2 {
@@ -82,28 +69,31 @@ func init() {
 		if !ok0 || !ok1 {
 			return nil
 		}
-		start, _ := argInt(a, 2)
+		start, ok2 := argInt(a, 2)
+		if len(a) > 2 && !ok2 {
+			return nil
+		}
 		return sqlvalue.CharIndex(find, s, start)
 	})
 	register("LEFT", func(a []any) any { return leftRight(a, true) })
 	register("RIGHT", func(a []any) any { return leftRight(a, false) })
 	register("REPLICATE", func(a []any) any {
-		n, ok := argInt(a, 1)
-		if !ok || n <= 0 {
-			if !ok {
-				return nil
-			}
-			return ""
-		}
-		return strings.Repeat(argStr(a, 0), int(n))
-	})
-	register("STUFF", func(a []any) any {
-		if len(a) < 4 {
+		s, ok := textOrNull(a, 0)
+		n, ok1 := argInt(a, 1)
+		if !ok || !ok1 || n < 0 {
 			return nil
 		}
-		s := []rune(argStr(a, 0))
-		start, _ := argInt(a, 1)
-		length, _ := argInt(a, 2)
+		return strings.Repeat(s, int(n))
+	})
+	register("STUFF", func(a []any) any {
+		str, ok := textOrNull(a, 0)
+		start, ok1 := argInt(a, 1)
+		length, ok2 := argInt(a, 2)
+		if len(a) < 4 || !ok || !ok1 || !ok2 {
+			return nil
+		}
+		ins, _ := textOrNull(a, 3)
+		s := []rune(str)
 		if start < 1 || int(start) > len(s) || length < 0 {
 			return nil
 		}
@@ -111,21 +101,18 @@ func init() {
 		if end > len(s) {
 			end = len(s)
 		}
-		return string(s[:st]) + argStr(a, 3) + string(s[end:])
+		return string(s[:st]) + ins + string(s[end:])
 	})
 	register("REVERSE", func(a []any) any { return textFn(a, sqlvalue.Reverse) })
 	register("SPACE", func(a []any) any {
 		n, ok := argInt(a, 0)
-		if !ok || n <= 0 {
-			if !ok {
-				return nil
-			}
-			return ""
+		if !ok || n < 0 {
+			return nil
 		}
 		return strings.Repeat(" ", int(n))
 	})
 	register("ASCII", func(a []any) any {
-		s := argStr(a, 0)
+		s, _ := textOrNull(a, 0)
 		if s == "" {
 			return nil
 		}
@@ -142,7 +129,7 @@ func init() {
 		return nil
 	})
 	register("UNICODE", func(a []any) any {
-		s := argStr(a, 0)
+		s, _ := textOrNull(a, 0)
 		if s == "" {
 			return nil
 		}
@@ -156,39 +143,46 @@ func init() {
 		return string(rune(n))
 	})
 	register("PATINDEX", func(a []any) any {
-		if len(a) < 2 {
+		pattern, ok := textOrNull(a, 0)
+		s, ok1 := textOrNull(a, 1)
+		if len(a) < 2 || !ok || !ok1 {
 			return nil
 		}
-		return patIndex(fold.Key(argStr(a, 0)), fold.Key(argStr(a, 1)))
+		return patIndex(fold.Key(pattern), fold.Key(s))
 	})
 	register("CONCAT_WS", func(a []any) any {
 		if len(a) < 1 {
 			return nil
 		}
-		sep := argText(a[0])
+		sep, _ := textOrNull(a, 0)
 		var parts []string
-		for _, v := range a[1:] {
-			if v != nil {
-				parts = append(parts, argText(v))
+		for i := 1; i < len(a); i++ {
+			if s, ok := textOrNull(a, i); ok {
+				parts = append(parts, s)
 			}
 		}
 		return strings.Join(parts, sep)
 	})
 	register("TRANSLATE", func(a []any) any {
-		if len(a) < 3 {
+		str, ok := textOrNull(a, 0)
+		fromText, ok1 := textOrNull(a, 1)
+		toText, ok2 := textOrNull(a, 2)
+		if len(a) < 3 || !ok || !ok1 || !ok2 {
 			return nil
 		}
-		from, to := []rune(argStr(a, 1)), []rune(argStr(a, 2))
+		from, to := []rune(fromText), []rune(toText)
 		if len(from) != len(to) {
 			return nil
 		}
 		m := make(map[rune]rune, len(from))
 		for i, c := range from {
-			m[c] = to[i]
+			if _, seen := m[foldRune(c)]; !seen {
+				m[foldRune(c)] = to[i]
+			}
 		}
-		out := []rune(argStr(a, 0))
+		out := []rune(str)
 		for i, c := range out {
-			if r, ok := m[c]; ok {
+			if r, ok := m[foldRune(c)]; ok {
 				out[i] = r
 			}
 		}
@@ -200,7 +194,11 @@ func init() {
 			return nil
 		}
 		length, dec := 10, 0
-		if n, ok := argInt(a, 1); ok {
+		if len(a) > 1 {
+			n, ok := argInt(a, 1)
+			if !ok {
+				return nil
+			}
 			length = int(n)
 		}
 		if n, ok := argInt(a, 2); ok {
@@ -222,8 +220,15 @@ func init() {
 		}
 		return string(b[1 : len(b)-1]) // strip the quotes Marshal wraps around the escaped text
 	})
-	register("SOUNDEX", func(a []any) any { return soundex(argStr(a, 0)) })
-	register("DIFFERENCE", func(a []any) any { return difference(argStr(a, 0), argStr(a, 1)) })
+	register("SOUNDEX", func(a []any) any { return textFn(a, soundex) })
+	register("DIFFERENCE", func(a []any) any {
+		x, ok := textOrNull(a, 0)
+		y, ok1 := textOrNull(a, 1)
+		if !ok || !ok1 {
+			return nil
+		}
+		return difference(x, y)
+	})
 	register("FORMATMESSAGE", func(a []any) any {
 		if len(a) == 0 {
 			return nil
@@ -232,37 +237,66 @@ func init() {
 	})
 }
 
-// soundex is the standard four-character phonetic code: first letter plus three consonant digits.
-func soundex(s string) string {
-	s = strings.ToUpper(s)
-	var first byte
-	i := 0
-	for ; i < len(s); i++ {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			first = s[i]
-			i++
-			break
+// foldRune is a character as the default collation compares it: ASCII letters in either case are one.
+func foldRune(r rune) rune {
+	if r >= 'A' && r <= 'Z' {
+		return r + 'a' - 'A'
+	}
+	return r
+}
+
+// quoteName is QUOTENAME: the text in the delimiter of its first quote character, a closing character doubled; NULL for a NULL, a text over 128 characters or a quote character SQL Server does not take.
+func quoteName(a []any) any {
+	s, ok := textOrNull(a, 0)
+	if !ok || utf8.RuneCountInString(s) > 128 {
+		return nil
+	}
+	open := byte('[')
+	if len(a) > 1 {
+		q, ok := textOrNull(a, 1)
+		if !ok {
+			return nil
+		}
+		if q != "" {
+			open = q[0]
 		}
 	}
-	if first == 0 {
-		return ""
+	closing := open
+	switch open {
+	case '[', ']':
+		open, closing = '[', ']'
+	case '(', ')':
+		open, closing = '(', ')'
+	case '<', '>':
+		open, closing = '<', '>'
+	case '{', '}':
+		open, closing = '{', '}'
+	case '\'', '"', '`':
+	default:
+		return nil
 	}
-	out := []byte{first}
-	prev := soundexCode(first)
-	for ; i < len(s) && len(out) < 4; i++ {
+	c := string(closing)
+	return string(open) + strings.ReplaceAll(s, c, c+c) + c
+}
+
+// soundex is the phonetic code as SQL Server computes it: the first letter and up to three consonant digits, a vowel, H or W between two equal codes keeping both, 0000 for a text that does not start with a letter.
+func soundex(s string) string {
+	s = strings.ToUpper(s)
+	if s == "" || s[0] < 'A' || s[0] > 'Z' {
+		return "0000"
+	}
+	out := []byte{s[0]}
+	prev := soundexCode(s[0])
+	for i := 1; i < len(s) && len(out) < 4; i++ {
 		c := s[i]
 		if c < 'A' || c > 'Z' {
 			continue
 		}
 		d := soundexCode(c)
-		if d != '0' {
-			if d != prev {
-				out = append(out, d)
-			}
-			prev = d
-		} else if c != 'H' && c != 'W' {
-			prev = '0' // a vowel separates equal codes; H/W do not
+		if d != '0' && d != prev {
+			out = append(out, d)
 		}
+		prev = d
 	}
 	for len(out) < 4 {
 		out = append(out, '0')
@@ -367,7 +401,11 @@ func leftRight(a []any, left bool) any {
 	if !ok {
 		return nil
 	}
-	s := []rune(argStr(a, 0))
+	str, ok := textOrNull(a, 0)
+	if !ok {
+		return nil
+	}
+	s := []rune(str)
 	if n <= 0 {
 		return ""
 	}
