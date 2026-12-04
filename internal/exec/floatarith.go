@@ -69,7 +69,7 @@ func floatOperandName(ve *tds.ValueExpr, env *Env) string {
 		switch {
 		case isFloatFunc(ve.Func):
 			return "float"
-		case (ve.Func == "ROUND" || ve.Func == "FLOOR" || ve.Func == "CEILING" || ve.Func == "ABS" || ve.Func == "SIGN") && len(ve.Args) > 0:
+		case (ve.Func == "ROUND" || ve.Func == "FLOOR" || ve.Func == "CEILING" || ve.Func == "ABS" || ve.Func == "SIGN" || ve.Func == "POWER" || ve.Func == "DEGREES" || ve.Func == "RADIANS") && len(ve.Args) > 0:
 			return floatOperandName(ve.Args[0], env)
 		}
 	case tds.ValBinary:

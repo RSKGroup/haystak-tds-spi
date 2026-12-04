@@ -880,6 +880,10 @@ func (p *parser) term() (*tds.ValueExpr, error) {
 }
 
 func (p *parser) factor() (*tds.ValueExpr, error) {
+	if p.peek().kind == tOp && p.peek().text == "+" {
+		p.next()
+		return p.factor() // a unary plus changes nothing of any type
+	}
 	if p.peek().kind == tOp && p.peek().text == "-" {
 		p.next()
 		f, err := p.factor()

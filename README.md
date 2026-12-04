@@ -215,7 +215,7 @@ Write statements are parsed over the wire and dispatched to the backend's `Write
 - `UPDATE t SET col = val [, …] [WHERE col op val [AND …]]`
 - `DELETE FROM t [WHERE col op val [AND …]]`
 - `CREATE TABLE t (col type [, …])` — types map to the SPI kinds: int/bigint/smallint/tinyint,
-  bit, float/real, decimal/numeric/money, date/datetime/time, uniqueidentifier, varbinary,
+  bit, float/real, decimal/numeric, money/smallmoney, date/datetime/time, uniqueidentifier, varbinary,
   anything else → varchar
 - `ALTER TABLE t ADD col type [, …]` and `ALTER TABLE t DROP COLUMN col [, …]`
 - `DROP TABLE t`

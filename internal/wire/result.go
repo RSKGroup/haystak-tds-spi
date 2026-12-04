@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"unicode/utf16"
 
@@ -22,6 +23,7 @@ const (
 	typeINTN     = 0x26
 	typeBITN     = 0x68
 	typeFLTN     = 0x6D
+	typeMONEYN   = 0x6E
 	typeNVARCHAR = 0xE7
 	typeNTEXT    = 0x63 // SMO sends large sp_executesql SQL-text params as NTEXT
 	typeTEXT     = 0x23
@@ -130,6 +132,9 @@ func typeInfo(t types.Type) []byte {
 	case types.Float64:
 		return []byte{typeFLTN, 8}
 	case types.Decimal:
+		if w := moneyWidth(t); w != 0 {
+			return []byte{typeMONEYN, byte(w)}
+		}
 		prec := t.Precision
 		if prec == 0 {
 			prec = 18
@@ -193,6 +198,9 @@ func encodeValue(t types.Type, v any) []byte {
 		binary.LittleEndian.PutUint64(out[1:], math.Float64bits(toFloat(v)))
 		return out
 	case types.Decimal:
+		if w := moneyWidth(t); w != 0 {
+			return encodeMoney(w, v)
+		}
 		return encodeDecimal(t, v)
 	case types.UUID:
 		return encodeGUID(v)
@@ -216,6 +224,52 @@ func encodeVarbinary(v any) []byte {
 	out := make([]byte, 2, 2+len(b))
 	binary.LittleEndian.PutUint16(out[0:2], uint16(len(b)))
 	return append(out, b...)
+}
+
+// moneyWidth is the bytes of a MONEYN value: 8 for a money and 4 for a smallmoney, 0 for any other type.
+func moneyWidth(t types.Type) int {
+	switch strings.ToLower(t.Name) {
+	case "money":
+		return 8
+	case "smallmoney":
+		return 4
+	}
+	return 0
+}
+
+// encodeMoney writes a money as its high 32 bits then its low 32 bits, each little-endian, and a smallmoney as 32 bits, of the amount in units of 0.0001; an amount the type cannot hold is NULL.
+func encodeMoney(width int, v any) []byte {
+	var r *big.Rat
+	switch x := v.(type) {
+	case nil:
+		return []byte{0}
+	case sqlvalue.Decimal:
+		r = new(big.Rat).SetFrac(x.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(x.Scale())), nil))
+	default:
+		f := toFloat(v)
+		if r = new(big.Rat).SetFloat64(f); r == nil {
+			return []byte{0}
+		}
+	}
+	units := sqlvalue.RoundHalfAway(r, 4)
+	if !units.IsInt64() {
+		return []byte{0}
+	}
+	n := units.Int64()
+	if width == 4 {
+		if n < math.MinInt32 || n > math.MaxInt32 {
+			return []byte{0}
+		}
+		out := make([]byte, 5)
+		out[0] = 4
+		binary.LittleEndian.PutUint32(out[1:], uint32(int32(n)))
+		return out
+	}
+	out := make([]byte, 9)
+	out[0] = 8
+	binary.LittleEndian.PutUint32(out[1:], uint32(n>>32))
+	binary.LittleEndian.PutUint32(out[5:], uint32(n))
+	return out
 }
 
 func decStorage(prec int) byte {

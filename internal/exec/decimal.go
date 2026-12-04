@@ -198,6 +198,9 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		}
 		return typeDigits(t(ve))
 	case tds.ValBinary:
+		if m, isMoney := moneyBinaryType(ve.Op, moneySide(ve.Left, t(ve.Left)), moneySide(ve.Right, t(ve.Right))); isMoney {
+			return m.Precision, m.Scale, true, true
+		}
 		lp, ls, ld, lok := decimalDigits(ve.Left, t)
 		rp, rs, rd, rok := decimalDigits(ve.Right, t)
 		if !lok && rok && rd && t(ve.Left).Kind == types.String {
@@ -222,6 +225,9 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 	case tds.ValFunc:
 		if len(ve.Args) == 0 {
 			return 0, 0, false, false
+		}
+		if m, isMoney := moneyFunctionType(ve.Func, t(ve.Args[0])); isMoney {
+			return m.Precision, m.Scale, true, true
 		}
 		p, s, d, ok := decimalDigits(ve.Args[0], t)
 		if !ok || !d {
@@ -319,7 +325,7 @@ func readsColumn(ve *tds.ValueExpr) bool {
 	return false
 }
 
-// DecimalCells holds each cell of a decimal column that declares its digits as the decimal it is: a float64, a whole number or a text becomes a Decimal at the column's precision and scale; a cell that does not fit stays as it was. A row that changes is copied first, so a backend's own rows are never written.
+// DecimalCells holds each cell of a decimal column that declares its digits as the decimal it is: a float64, a whole number or a text becomes a Decimal at the column's precision and scale, and a decimal of another scale in a money column is held at 4 decimals; a cell that does not fit stays as it was. A row that changes is copied first, so a backend's own rows are never written.
 func DecimalCells(cols []catalog.Column, data [][]any) {
 	for ci, c := range cols {
 		if c.Type.Kind != types.Decimal || c.Type.Precision <= 0 {
@@ -329,8 +335,12 @@ func DecimalCells(cols []catalog.Column, data [][]any) {
 			if ci >= len(row) {
 				continue
 			}
-			switch row[ci].(type) {
+			switch x := row[ci].(type) {
 			case float64, int64, int, string:
+			case sqlvalue.Decimal:
+				if moneyName(c.Type) == "" || x.Scale() == c.Type.Scale && x.Precision() == c.Type.Precision {
+					continue
+				}
 			default:
 				continue
 			}
@@ -351,8 +361,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 	for j := range out {
 		type digits struct{ prec, scale int }
 		per := make([]digits, len(armCols))
-		var decimals, floats, bits, texts, nationals int
+		var decimals, floats, bits, texts, nationals, moneys int
 		widest := types.Unknown
+		moneyOf := ""
 		ok := true
 		for a, cols := range armCols {
 			if j >= len(cols) {
@@ -361,6 +372,12 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 			}
 			t := cols[j].Type
 			switch {
+			case moneyName(t) != "":
+				moneys++
+				per[a] = digits{t.Precision, t.Scale}
+				if moneyOf != "money" {
+					moneyOf = moneyName(t)
+				}
 			case t.Kind == types.Decimal && t.Precision > 0:
 				decimals++
 				per[a] = digits{t.Precision, t.Scale}
@@ -399,7 +416,7 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 				ok = false
 			}
 		}
-		numbers := decimals + floats + bits
+		numbers := decimals + moneys + floats + bits
 		if widest != types.Unknown {
 			numbers++
 		}
@@ -419,6 +436,13 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 			}
 			prec := min(whole+scale, sqlvalue.MaxPrecision)
 			typ = decimalType(prec, min(scale, sqlvalue.MaxPrecision-whole))
+		case moneys > 0:
+			if err := unionMoney(armCols, armRows, j, moneyOf); err != nil {
+				return nil, err
+			}
+			out[j].Type = moneyType(moneyOf)
+			out[j].Type.Nullable = armCols[0][j].Type.Nullable
+			continue
 		case widest != armCols[0][j].Type.Kind || bits > 0 || texts > 0:
 			typ = types.Type{Kind: widest, Nullable: out[j].Type.Nullable}
 		default:
@@ -432,6 +456,50 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		out[j].Type = typ
 	}
 	return out, nil
+}
+
+// unionMoney converts column j of every arm to the money type name, the type of a money beside a whole number, a bit, a text or a smallmoney: a text is read as an amount, and a number past a smallmoney is the error SQL Server raises for the type of its arm.
+func unionMoney(armCols [][]catalog.Column, armRows [][][]any, j int, name string) error {
+	for a, rows := range armRows {
+		kind := armCols[a][j].Type.Kind
+		for ri, row := range rows {
+			if j >= len(row) || row[j] == nil {
+				continue
+			}
+			var units *big.Int
+			var err error
+			switch x := row[j].(type) {
+			case sqlvalue.Decimal:
+				units = x.Unscaled()
+				if x.Precision() == moneyType(name).Precision && x.Scale() == moneyScale {
+					continue
+				}
+			case bool:
+				units = big.NewInt(int64(boolToInt(x)) * 10000)
+			case int64:
+				units, err = moneyIntUnits(x, name, kind != types.Int64)
+			case string:
+				u, ok := moneyText(x)
+				switch {
+				case !ok:
+					err = moneySyntax(name == "smallmoney")
+				case !moneyFits(u, name == "smallmoney"):
+					err = moneyTextOverflow(name == "smallmoney")
+				default:
+					units = u
+				}
+			default:
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			cp := append([]any(nil), row...)
+			cp[j] = moneyValue(units, name)
+			rows[ri] = cp
+		}
+	}
+	return nil
 }
 
 // unionCell is the cell v of a set operation's arm converted to the type typ of the result; false for a cell that is already of it or that has no conversion.

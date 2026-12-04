@@ -382,6 +382,9 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 			fn = tds.AggAvg
 		}
 		var acc decSum
+		if len(w.Args) == 1 && env != nil && env.plans != nil {
+			acc.money = moneyName(exprType(w.Args[0], env.srcCols, env.srcIdx))
+		}
 		next := 0
 		for p, m := range members {
 			for ; next <= ends[p]; next++ {
@@ -435,7 +438,11 @@ func windowSumClass(w *tds.WindowSpec, vals []any, env *Env) wholeClass {
 			return 0
 		}
 	}
-	return sumClass(exprType(w.Args[0], env.srcCols, env.srcIdx))
+	c := sumClass(exprType(w.Args[0], env.srcCols, env.srcIdx))
+	if c.moneyName() != "" {
+		return 0
+	}
+	return c
 }
 
 // decimalCells says every value of a partition that is not NULL is a decimal and one is: the window then sums them exactly, as the plain aggregate does.

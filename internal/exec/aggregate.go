@@ -141,6 +141,9 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 			if _, whole := v.(int64); whole && (st.Kind == types.Int64 || st.Kind == types.Int32) {
 				return &tds.ValueExpr{Kind: tds.ValCast, Cast: map[types.Kind]string{types.Int64: "BIGINT", types.Int32: "INT"}[st.Kind], Left: lit}, nil // a whole number keeps its type when its value is small
 			}
+			if _, dec := v.(sqlvalue.Decimal); dec && moneyName(st) != "" {
+				return &tds.ValueExpr{Kind: tds.ValCast, Cast: strings.ToUpper(moneyName(st)), Left: lit}, nil // a money stays a money to the arithmetic around it
+			}
 			if _, when := v.(time.Time); when && st.Kind == types.Time && st.Name != "" {
 				return &tds.ValueExpr{Kind: tds.ValCast, Cast: strings.ToUpper(st.Name), CastLen: st.Scale, Left: lit}, nil // a date stays a date to a CAST or CONVERT
 			}
@@ -260,6 +263,9 @@ func aggExprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) t
 			if len(v.Args) == 1 {
 				switch t := sumType(aggFuncFromName(v.Func), exprType(v.Args[0], cols, idx)); t.Kind {
 				case types.Decimal:
+					if moneyName(t) != "" {
+						return &tds.ValueExpr{Kind: tds.ValCast, Cast: "MONEY", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
+					}
 					zero := sqlvalue.NewDecimal(new(big.Int), t.Precision, t.Scale)
 					return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0), Dec: &zero}
 				case types.Int32:
@@ -848,10 +854,10 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		if !ok {
 			return nil, fmt.Errorf("exec: unknown column %q in aggregate", arg)
 		}
-		if out, ok, err := sumDecimals(fn, rows, i); ok {
+		if out, ok, err := sumDecimals(fn, rows, i, class.moneyName()); ok {
 			return out, err
 		}
-		if class != 0 {
+		if class != 0 && class.moneyName() == "" {
 			acc := wholeAcc{class: class}
 			whole := true
 			for _, r := range rows {
@@ -957,6 +963,9 @@ func countResult(fn tds.AggFunc, n int64) (any, error) {
 
 // sumType is the type of SUM and AVG over a column: SQL Server keeps a decimal's scale (SUM is numeric(38, s), AVG numeric(38, max(6, s))), sums a tinyint, a smallint and an int as an int and a bigint as a bigint (an AVG of them is cut to a whole number), and any other column sums as a float.
 func sumType(fn tds.AggFunc, arg types.Type) types.Type {
+	if moneyName(arg) != "" {
+		return moneyType("money")
+	}
 	if c := sumClass(arg); c != 0 {
 		return types.Type{Kind: kindOfClass(c)}
 	}
@@ -970,8 +979,8 @@ func sumType(fn tds.AggFunc, arg types.Type) types.Type {
 }
 
 // sumDecimals is SUM or AVG over cells that are all decimals, exactly: the sum at the widest scale, kept to 38 digits (ErrDecimalOverflow past them), and for AVG that sum cut toward zero at scale max(6, s) after the division by the count; ok is false when a cell is no decimal or none is, which the float path answers.
-func sumDecimals(fn tds.AggFunc, rows [][]any, i int) (out any, ok bool, err error) {
-	var acc decSum
+func sumDecimals(fn tds.AggFunc, rows [][]any, i int, money string) (out any, ok bool, err error) {
+	acc := decSum{money: money}
 	for _, r := range rows {
 		switch x := r[i].(type) {
 		case nil:
@@ -992,6 +1001,7 @@ func sumDecimals(fn tds.AggFunc, rows [][]any, i int) (out any, ok bool, err err
 type decSum struct {
 	sum      *big.Int
 	scale, n int
+	money    string // the money kind of the cells; "" for a decimal
 }
 
 func bigPow10(n int) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil) }
@@ -1010,6 +1020,9 @@ func (d *decSum) add(x sqlvalue.Decimal) {
 
 // result is SUM (numeric(38, s)) or AVG (numeric(38, max(6, s)), cut toward zero) of what was added; it leaves the running sum as it was.
 func (d *decSum) result(fn tds.AggFunc) (any, error) {
+	if d.money != "" {
+		return d.moneyResult(fn)
+	}
 	sum, scale := new(big.Int).Set(d.sum), d.scale
 	if fn == tds.AggAvg {
 		to := max(6, scale)
@@ -1021,4 +1034,19 @@ func (d *decSum) result(fn tds.AggFunc) (any, error) {
 		return nil, sqlvalue.ErrDecimalOverflow
 	}
 	return sqlvalue.NewDecimal(sum, sqlvalue.MaxPrecision, scale), nil
+}
+
+// moneyResult is SUM or AVG of what was added as a money: the sum in units of 0.0001, an AVG cut toward zero, error 8115 where the sum does not fit a money.
+func (d *decSum) moneyResult(fn tds.AggFunc) (any, error) {
+	sum := new(big.Int).Set(d.sum)
+	if d.scale != moneyScale {
+		sum = sqlvalue.RoundHalfAway(new(big.Rat).SetFrac(sum, bigPow10(d.scale)), moneyScale)
+	}
+	if !sum.IsInt64() {
+		return nil, overflowExpression("money")
+	}
+	if fn == tds.AggAvg {
+		sum.Quo(sum, big.NewInt(int64(d.n)))
+	}
+	return moneyValue(sum, "money"), nil
 }

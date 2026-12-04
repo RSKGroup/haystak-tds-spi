@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 func parseOf(target string, left *tds.ValueExpr, try bool) *tds.ValueExpr {
@@ -64,7 +65,7 @@ func TestAParseReadsATextAsDotNetDoes(t *testing.T) {
 		{"a decimal with a point alone", "DECIMAL", colOf("t"), row(0, "."), nil, 9819, badText(".", "numeric")},
 		{"a decimal with an exponent", "DECIMAL", colOf("t"), row(0, "1e2"), nil, 9819, badText("1e2", "numeric")},
 		{"a numeric that is no number", "NUMERIC", colOf("t"), row(0, "abc"), nil, 9819, badText("abc", "numeric")},
-		{"a money with a dollar sign", "MONEY", colOf("t"), row(0, "$1,234.5"), 1234.5, 0, ""},
+		{"a money with a dollar sign", "MONEY", colOf("t"), row(0, "$1,234.5"), moneyAmt{"1234.5000", 19}, 0, ""},
 		{"a money with an exponent", "MONEY", colOf("t"), row(0, "1e2"), nil, 9819, badText("1e2", "money")},
 		{"a date in ISO form", "DATE", colOf("t"), row(0, "2026-03-06"), parsedValue, 0, ""},
 		{"a date month first", "DATE", colOf("t"), row(0, "03/06/2026"), parsedValue, 0, ""},
@@ -100,6 +101,12 @@ func TestAParseReadsATextAsDotNetDoes(t *testing.T) {
 		if c.want == parsedValue {
 			if err != nil || got == nil {
 				t.Errorf("%s: got %#v, %v; want a value", c.name, got, err)
+			}
+			continue
+		}
+		if w, isMoney := c.want.(moneyAmt); isMoney {
+			if d, isDec := got.(sqlvalue.Decimal); err != nil || !isDec || d.String() != w.text || d.Precision() != w.prec {
+				t.Errorf("%s: got %#v, %v; want %s of precision %d", c.name, got, err, w.text, w.prec)
 			}
 			continue
 		}

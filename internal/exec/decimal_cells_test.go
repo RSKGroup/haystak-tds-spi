@@ -154,7 +154,7 @@ func TestSumDecimalsRunsConcurrently(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
-				out, ok, err := sumDecimals(tds.AggSum, rows, 0)
+				out, ok, err := sumDecimals(tds.AggSum, rows, 0, "")
 				if x, isDec := out.(sqlvalue.Decimal); !ok || err != nil || !isDec || x.String() != "25.50" {
 					t.Errorf("sumDecimals under concurrent calls = %v, %v, %v", out, ok, err)
 					return

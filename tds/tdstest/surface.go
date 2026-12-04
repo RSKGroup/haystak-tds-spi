@@ -56,7 +56,7 @@ func allCases() []Case {
 	for _, group := range [][]Case{
 		stringCases, mathCases, datetimeCases, logicalCases, jsonCases, cryptoCases,
 		metadataCases, securityCases, systemCases, conversionCases, aggregateCases,
-		formatCases, windowCases, tvfCases, sysviewCases, infoschemaCases, procCases, languageCases,
+		formatCases, windowCases, tvfCases, sysviewCases, infoschemaCases, procCases, languageCases, moneyCases,
 	} {
 		all = append(all, group...)
 	}
@@ -248,6 +248,23 @@ func wantDecimal(prec, scale int) checkFn {
 		}
 		if got := cols[0].Type; got.Kind != types.Decimal || got.Precision != prec || got.Scale != scale {
 			tb.Errorf("column type = kind %v (%d,%d), want decimal (%d,%d)", got.Kind, got.Precision, got.Scale, prec, scale)
+		}
+	}
+}
+
+// wantMoney asserts the first column is a money (precision 19) or a smallmoney (precision 10) of 4 decimals: the type a BI client reads as MONEY or SMALLMONEY.
+func wantMoney(name string) checkFn {
+	prec := 19
+	if name == "smallmoney" {
+		prec = 10
+	}
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		tb.Helper()
+		if len(cols) == 0 {
+			tb.Fatalf("no columns")
+		}
+		if got := cols[0].Type; got.Kind != types.Decimal || !strings.EqualFold(got.Name, name) || got.Precision != prec || got.Scale != 4 {
+			tb.Errorf("column type = kind %v name %q (%d,%d), want %s (%d,4)", got.Kind, got.Name, got.Precision, got.Scale, name, prec)
 		}
 	}
 }

@@ -949,8 +949,12 @@ func declType(decl string) types.Type {
 		t.Kind = types.Int64
 	case "real", "float":
 		t.Kind = types.Float64
-	case "decimal", "dec", "numeric", "money", "smallmoney":
+	case "decimal", "dec", "numeric":
 		t.Kind = types.Decimal
+	case "money":
+		t = types.Type{Kind: types.Decimal, Precision: 19, Scale: 4, Name: "money"}
+	case "smallmoney":
+		t = types.Type{Kind: types.Decimal, Precision: 10, Scale: 4, Name: "smallmoney"}
 	case "date", "time", "datetime", "datetime2", "smalldatetime":
 		t.Kind = types.Time
 	case "uniqueidentifier":

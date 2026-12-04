@@ -237,6 +237,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err != nil {
 			return nil, err
 		}
+		if out, ok, err := moneyArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		if out, ok, err := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
 			return out, err
 		}
@@ -274,7 +277,12 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			}
 		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
-			textArgs(ve.Args, args, pos, env)
+			if err := textArgs(ve.Func, ve.Args, args, pos, env); err != nil {
+				return nil, err
+			}
+		}
+		if out, ok, err := moneyFunc(ve, args, env); ok {
+			return out, err
 		}
 		out := evalFunc(ve.Func, args, env)
 		if err, raised := out.(error); raised {
@@ -284,7 +292,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			return nil, err
 		}
 		if ve.Func == "ISNULL" || ve.Func == "COALESCE" || ve.Func == "CHOOSE" {
-			return env.chosen(ve, out)
+			return env.chosen(idx, row, ve, out, nil)
 		}
 		return out, nil
 	case tds.ValCase:
@@ -314,7 +322,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				if err != nil {
 					return nil, err
 				}
-				return env.chosen(ve, v)
+				return env.chosen(idx, row, ve, v, w.Result)
 			}
 		}
 		if ve.Else != nil {
@@ -322,7 +330,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			if err != nil {
 				return nil, err
 			}
-			return env.chosen(ve, v)
+			return env.chosen(idx, row, ve, v, ve.Else)
 		}
 		return nil, nil
 	case tds.ValCast:
@@ -964,6 +972,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValBinary:
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
+		if t, ok := moneyBinaryType(ve.Op, moneySide(ve.Left, lt), moneySide(ve.Right, rt)); ok {
+			return t
+		}
 		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec && (lt.Kind == types.String || rt.Kind == types.String) {
 			return decimalType(p, s)
 		}
@@ -991,6 +1002,21 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValWindow:
 		return windowColType(ve.Window, cols, idx)
 	case tds.ValFunc:
+		switch ve.Func {
+		case "ABS", "ROUND", "FLOOR", "CEILING", "SIGN", "POWER", "DEGREES", "RADIANS":
+			if len(ve.Args) > 0 {
+				at := exprType(ve.Args[0], cols, idx)
+				if t, ok := moneyFunctionType(ve.Func, at); ok {
+					return t
+				}
+				if at.Kind == types.Float64 {
+					return at
+				}
+			}
+		}
+		if isFloatFunc(ve.Func) {
+			return types.Type{Kind: types.Float64}
+		}
 		switch ve.Func {
 		case "LEN", "DATALEN", "YEAR", "MONTH", "DAY":
 			return types.Type{Kind: types.Int64}
@@ -1103,7 +1129,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case "FLOAT":
 			return types.Type{Kind: types.Float64}
 		case "MONEY", "SMALLMONEY":
-			return types.Type{Kind: types.Float64, Name: strings.ToLower(ve.Cast)}
+			return moneyType(strings.ToLower(ve.Cast))
 		case "DATE":
 			return types.Type{Kind: types.Time, Name: "date"}
 		case "DATETIME", "SMALLDATETIME":
@@ -1149,7 +1175,46 @@ func EvalValues(outerCols []catalog.Column, outerRow []any, names []string, rows
 		}
 		cols[i] = catalog.Column{Name: name, Type: valuesColType(data, i)}
 	}
+	if err := valuesMoney(outerCols, idx, cols, data, rows); err != nil {
+		return nil, nil, err
+	}
 	return cols, data, nil
+}
+
+// valuesMoney types a column of a VALUES constructor that has a money in it as SQL Server types the column of a UNION of its rows, so a money beside a whole number is a money; the other columns keep the type their values give.
+func valuesMoney(outerCols []catalog.Column, idx map[string]int, cols []catalog.Column, data [][]any, rows [][]*tds.ValueExpr) error {
+	for i := range cols {
+		isMoney := false
+		for _, r := range rows {
+			if i < len(r) && moneyName(exprType(r[i], outerCols, idx)) != "" {
+				isMoney = true
+			}
+		}
+		if !isMoney {
+			continue
+		}
+		armCols := make([][]catalog.Column, len(rows))
+		armSel := make([][]tds.SelectItem, len(rows))
+		armRows := make([][][]any, len(rows))
+		for ri, r := range rows {
+			armCols[ri] = []catalog.Column{{Name: cols[i].Name, Type: exprType(r[i], outerCols, idx)}}
+			armSel[ri] = []tds.SelectItem{{Expr: r[i]}}
+			armRows[ri] = [][]any{{data[ri][i]}}
+		}
+		out, err := UnionDecimals(armCols, armSel, armRows)
+		if err != nil {
+			return err
+		}
+		cols[i].Type = out[0].Type
+		for ri := range data {
+			if v := armRows[ri][0][0]; v != data[ri][i] {
+				cp := append([]any(nil), data[ri]...)
+				cp[i] = v
+				data[ri] = cp
+			}
+		}
+	}
+	return nil
 }
 
 func valuesColType(data [][]any, i int) types.Type {

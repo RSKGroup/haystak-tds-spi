@@ -23,8 +23,9 @@ import (
 
 // typePlans remembers the type a CASE, COALESCE or ISNULL answers, so a row does not work it out again.
 type typePlans struct {
-	m   sync.Map // a CASE, COALESCE or ISNULL by expression: its type
-	ops sync.Map // an operand of whole-number arithmetic by expression: its class
+	m     sync.Map // a CASE, COALESCE or ISNULL by expression: its type
+	ops   sync.Map // an operand of whole-number arithmetic by expression: its class
+	money sync.Map // an operation with a money side by expression: the money it answers
 }
 
 type plannedType struct {
@@ -52,13 +53,16 @@ func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool, bool) {
 }
 
 // chosen converts the value a CASE, COALESCE or ISNULL answers to its type.
-func (e *Env) chosen(ve *tds.ValueExpr, v any) (any, error) {
+func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, branch *tds.ValueExpr) (any, error) {
 	if v == nil {
 		return nil, nil
 	}
 	typ, national, ok := e.resultType(ve)
 	if !ok {
 		return v, nil
+	}
+	if name := moneyName(typ); name != "" {
+		return convertMoney(v, name, e.chosenIntTyped(idx, row, ve, branch))
 	}
 	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
 		return convertNumber(v, typ, true, e.replacementName(ve), national)
@@ -144,6 +148,7 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		maxScale            int
 		maxWhole            int
 		counted             int
+		money               string
 	)
 	for _, b := range branches {
 		if isNullLit(b) {
@@ -157,6 +162,12 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 			return types.Type{}, false, false
 		}
 		counted++
+		if name := moneyName(t(b)); name != "" {
+			if money != "money" {
+				money = name
+			}
+			continue
+		}
 		switch kind {
 		case types.Float64:
 			float = true
@@ -181,8 +192,14 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 	case float:
 		return types.Type{Kind: types.Float64}, national, true
 	case decimal:
+		if money != "" {
+			maxScale = max(maxScale, moneyScale)
+			maxWhole = max(maxWhole, moneyType(money).Precision-moneyScale)
+		}
 		prec := min(maxWhole+maxScale, sqlvalue.MaxPrecision)
 		return decimalType(prec, min(maxScale, sqlvalue.MaxPrecision-maxWhole)), national, true
+	case money != "":
+		return moneyType(money), national, true
 	}
 	return types.Type{Kind: whole}, national, true
 }
@@ -258,6 +275,9 @@ func numberOf(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (kind types.
 
 // convertNumber is v converted to the number type typ the way SQL Server converts it, a decimal rounded half away from zero and a whole number cut toward zero; a value that does not fit is error 8115. ISNULL is the one place a wider value is cut to a narrower type, so it alone raises for a whole number.
 func convertNumber(v any, typ types.Type, narrowing bool, src string, national bool) (any, error) {
+	if name := moneyName(typ); name != "" {
+		return convertMoney(v, name, false)
+	}
 	switch typ.Kind {
 	case types.Decimal:
 		return toDecimalType(v, typ, src)

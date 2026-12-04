@@ -411,6 +411,10 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if lGUID || rGUID {
 			return guidTruth(p.Op, v, rhs, lGUID, rGUID)
 		}
+		var err error
+		if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
+			return truthFalse, err
+		}
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
 }

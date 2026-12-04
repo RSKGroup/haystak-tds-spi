@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -204,7 +205,7 @@ func init() {
 		if n, ok := argInt(a, 2); ok {
 			dec = int(n)
 		}
-		s := strconv.FormatFloat(f, 'f', dec, 64)
+		s := strText(f, dec)
 		if len(s) > length {
 			return strings.Repeat("*", length) // does not fit -> asterisks, as SQL Server does
 		}
@@ -235,6 +236,19 @@ func init() {
 		}
 		return formatMessage(argStr(a, 0), a[1:])
 	})
+}
+
+// strText is a float written with dec decimals the way STR rounds it: by its exact binary value, a value halfway between two numbers going away from zero (STR(2.5) is 3 and STR(0.125, 6, 2) is 0.13, where STR(1.005, 6, 2) is 1.00 as 1.005 is a little under).
+func strText(f float64, dec int) string {
+	r := new(big.Rat)
+	if dec < 0 || r.SetFloat64(f) == nil {
+		return strconv.FormatFloat(f, 'f', dec, 64)
+	}
+	s := sqlvalue.FormatExact(sqlvalue.RoundHalfAway(r.Abs(r), dec), dec)
+	if f < 0 {
+		s = "-" + s
+	}
+	return s
 }
 
 // foldRune is a character as the default collation compares it: ASCII letters in either case are one.
