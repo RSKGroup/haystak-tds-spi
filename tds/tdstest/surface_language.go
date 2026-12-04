@@ -56,4 +56,9 @@ var languageCases = []Case{
 	{Name: "lang/order-by-position-of-a-union-is-the-first-arms-column", SQL: "SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 1 DESC", Check: firstCol("2", "1")},
 	{Name: "lang/order-by-position-past-the-list-is-108", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", WantError: "The ORDER BY position number 2 is out of range of the number of items in the select list."},
 	{Name: "lang/order-by-position-past-a-union-is-108", SQL: "SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 3", WantError: "The ORDER BY position number 3 is out of range of the number of items in the select list."},
+	{Name: "lang/order-by-a-signed-position-is-108", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY -1", WantError: "The ORDER BY position number -1 is out of range of the number of items in the select list."},
+	{Name: "lang/order-by-a-plus-position-is-the-position", SQL: "SELECT s FROM (VALUES ('a'), ('b')) v(s) ORDER BY +1 DESC", Check: firstCol("b", "a")},
+	{Name: "lang/order-by-a-constant-expression-is-408", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY s, 1 + 1", WantError: "A constant expression was encountered in the ORDER BY list, position 2."},
+	{Name: "lang/order-by-an-unknown-name-is-207", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY nosuch", WantError: "Invalid column name 'nosuch'."},
+	{Name: "lang/order-by-the-last-arms-name-over-a-union-is-207", SQL: "SELECT 1 AS x UNION SELECT 2 AS y ORDER BY y", WantError: "Invalid column name 'y'."},
 }

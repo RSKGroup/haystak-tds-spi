@@ -225,7 +225,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 	case tds.ValCol:
 		i, ok := resolveCol(idx, ve.Col)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in expression", ve.Col)
+			return nil, &sqlError{207, "Invalid column name '" + bareName(ve.Col) + "'."}
 		}
 		return row[i], nil
 	case tds.ValBinary:

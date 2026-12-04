@@ -100,7 +100,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		}
 		for _, o := range order {
 			if _, ok := resolveCol(idx, o.Column); !ok {
-				return nil, fmt.Errorf("exec: unknown column %q in ORDER BY", o.Column)
+				return nil, &sqlError{207, "Invalid column name '" + bareName(o.Column) + "'."}
 			}
 		}
 		sort.SliceStable(filtered, func(i, j int) bool {

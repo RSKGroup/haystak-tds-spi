@@ -564,7 +564,7 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		if err := p.expectKeyword("BY"); err != nil {
 			return nil, err
 		}
-		items, err := p.orderList()
+		items, err := p.orderList(true)
 		if err != nil {
 			return nil, err
 		}
@@ -805,7 +805,7 @@ func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		if err := p.expectKeyword("BY"); err != nil {
 			return nil, err
 		}
-		items, err := p.orderList()
+		items, err := p.orderList(false)
 		if err != nil {
 			return nil, err
 		}
@@ -912,7 +912,7 @@ func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 	if err := p.expectKeyword("BY"); err != nil {
 		return nil, err
 	}
-	order, err := p.orderList()
+	order, err := p.orderList(false)
 	if err != nil {
 		return nil, err
 	}
@@ -2372,11 +2372,11 @@ func (p *parser) intLit() (int, error) {
 	return n, nil
 }
 
-func (p *parser) orderList() ([]tds.OrderItem, error) {
+func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 	var out []tds.OrderItem
 	for {
 		var item tds.OrderItem
-		if p.peek().kind == tNumber {
+		if !statement && p.peek().kind == tNumber {
 			n, err := strconv.Atoi(p.peek().text)
 			if err != nil {
 				return nil, fmt.Errorf("tsql: bad ORDER BY ordinal %q", p.peek().text)
@@ -2388,16 +2388,23 @@ func (p *parser) orderList() ([]tds.OrderItem, error) {
 			if err != nil {
 				return nil, err
 			}
-			if ve.Kind == tds.ValCol {
-				item.Column = ve.Col
-			} else {
-				item.Expr = ve
-			}
+			collate := p.peekIs("COLLATE")
 			cs, err := p.optCollate()
 			if err != nil {
 				return nil, err
 			}
 			item.CaseSensitive = cs
+			switch n, whole := orderPosition(ve); {
+			case ve.Kind == tds.ValCol:
+				item.Column = ve.Col
+			case statement && whole:
+				item.Ordinal = n
+				if collate {
+					p.holdBindErr(&windowError{447, "Expression type int is invalid for COLLATE clause."})
+				}
+			default:
+				item.Expr = ve
+			}
 		}
 		if p.isKeyword("ASC") {
 			p.next()
@@ -2413,6 +2420,15 @@ func (p *parser) orderList() ([]tds.OrderItem, error) {
 		break
 	}
 	return out, nil
+}
+
+// orderPosition reads an ORDER BY term that is a whole number written as an int (a sign or parentheses around it count) as the position it names.
+func orderPosition(ve *tds.ValueExpr) (int, bool) {
+	if ve.Kind != tds.ValLit || ve.Dec != nil {
+		return 0, false
+	}
+	n, whole := ve.Lit.(int64)
+	return int(n), whole
 }
 
 func mapOp(s string) (tds.Op, error) {

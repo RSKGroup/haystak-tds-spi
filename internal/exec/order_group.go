@@ -76,7 +76,7 @@ func PushableOrderBy(q *tds.Query) (bool, error) {
 		switch {
 		case o.Expr != nil:
 			return false, nil
-		case o.Column != "":
+		case o.Column != "" && o.Ordinal <= 0:
 			if !namedIn(names, o.Column) && !groupedColumn(q, o.Column) {
 				return false, nil
 			}
@@ -91,11 +91,9 @@ func aggOrderError(q *tds.Query, env *Env) error {
 		return nil
 	}
 	names := outputNames(q.Select)
-	for _, o := range q.OrderBy {
-		if len(q.Select) > 0 {
-			if err := orderPositionError(o, len(q.Select)); err != nil {
-				return err
-			}
+	for i, o := range q.OrderBy {
+		if err := orderTermError(o, i, len(q.Select), env); err != nil {
+			return err
 		}
 		switch {
 		case o.Expr != nil:
@@ -105,7 +103,7 @@ func aggOrderError(q *tds.Query, env *Env) error {
 			if err := ungroupedInValue(q, env, names, o.Expr); err != nil {
 				return err
 			}
-		case o.Column != "":
+		case o.Column != "" && o.Ordinal <= 0:
 			if namedIn(names, o.Column) || groupedColumn(q, o.Column) {
 				continue
 			}
