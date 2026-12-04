@@ -62,7 +62,7 @@ func (p *parser) quantifiedQuery() (*tds.Query, error) {
 	return sub, nil
 }
 
-// nestedQuery reads `((query))` after the parenthesis of IN, where SQL Server takes the inner parentheses as the query's: IN ((SELECT ...)) is IN (SELECT ...), and IN ((SELECT ...), 1) is a list.
+// nestedQuery reads ((query)) after the parenthesis of IN, which SQL Server takes as IN (query); IN ((query), 1) is a list.
 func (p *parser) nestedQuery() (*tds.Query, bool) {
 	start, depth := p.pos, 0
 	for p.peek().kind == tLParen {

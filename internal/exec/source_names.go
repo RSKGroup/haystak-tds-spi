@@ -10,7 +10,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 )
 
-// NameSource names the columns of a source that has a name of its own, a WITH name or a derived table, as SQL Server does: the names of its column list when it has one, else the names the query gives, and the errors for a list that does not fit the columns (Msg 8158, 8159, raised alone), a column with no name (Msg 8155, one for each) and a name given twice (Msg 8156, for the first).
+// NameSource names the columns of a WITH name or a derived table as SQL Server does: the list when there is one, else the query's own names, with Msg 8155, 8156, 8158 and 8159.
 func NameSource(cols []catalog.Column, names []string, owner string) ([]catalog.Column, error) {
 	var errs orderErrors
 	out := cols

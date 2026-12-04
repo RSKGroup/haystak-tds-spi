@@ -492,7 +492,7 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
 }
 
-// quantifiedTruth is `v op ANY (set)` and `v op ALL (set)`: ANY is true for one true comparison, else unknown for one unknown, else false; ALL is false for one false, else unknown for one unknown, else true; an empty set is false for ANY and true for ALL.
+// quantifiedTruth is `v op ANY (set)` or `v op ALL (set)` in three-valued logic; an empty set is false for ANY and true for ALL.
 func quantifiedTruth(env *Env, p *tds.Predicate, v any, set []any) (truth, error) {
 	isAny := p.Op == tds.OpAny
 	unknown := false
@@ -514,7 +514,7 @@ func quantifiedTruth(env *Env, p *tds.Predicate, v any, set []any) (truth, error
 	return truthOf(!isAny), nil
 }
 
-// subValues is the values a sub-select of IN, ANY, SOME or ALL answers for this row: the first column of each row it answers, or the list already read.
+// subValues is the first column of each row a sub-select of IN, ANY, SOME or ALL answers for this row, or the list already read.
 func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Predicate, env *Env) ([]any, error) {
 	if p.Sub == nil {
 		list, _ := p.Value.([]any)

@@ -666,7 +666,7 @@ func probing(ctx context.Context) bool {
 	return p
 }
 
-// checkStarColumns is Msg 116 for a correlated sub-select of a lone * or t.* over a source with more than one column, which SQL Server raises before it reads an outer row.
+// checkStarColumns is Msg 116 for a correlated sub-select of a lone * or t.* over several columns, raised before an outer row is read.
 func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals map[string]bool) error {
 	if len(sub.Select) > 1 || (len(sub.Select) == 1 && !strings.HasSuffix(sub.Select[0].Column, "*")) {
 		return nil
