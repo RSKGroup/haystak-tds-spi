@@ -45,9 +45,7 @@ func groupErrors(q *tds.Query, env *Env) *orderErrors {
 	}
 	grouping := isAggregate(q) || q.Having != nil
 	g := &groupCheck{q: q, env: env, c: c, grouping: grouping, scalar: grouping && len(q.GroupBy) == 0 && len(q.GroupingSets) == 0}
-	if !grouping && !queryHasWindow(q) && !exprHasAggCall(q.Where) {
-		return c
-	}
+	g.joinOn()
 	g.where()
 	if grouping {
 		g.groupBy()
@@ -55,7 +53,69 @@ func groupErrors(q *tds.Query, env *Env) *orderErrors {
 	}
 	g.selectList()
 	g.flush()
+	if len(c.list) == 0 && orderedAggsClash(q) {
+		c.add(8711, "Multiple ordered aggregate functions in the same scope have mutually incompatible orderings.")
+	}
 	return c
+}
+
+// orderedAggsClash is whether two WITHIN GROUP orders of one statement are not the same list or the head of the other: an expression term is never the same as another.
+func orderedAggsClash(q *tds.Query) bool {
+	var lists [][]tds.OrderItem
+	for _, it := range q.Select {
+		if len(it.AggOrder) > 0 {
+			lists = append(lists, it.AggOrder)
+		}
+		collectOrdered(it.Expr, &lists)
+	}
+	collectOrderedCond(q.Having, &lists)
+	for _, o := range q.OrderBy {
+		collectOrdered(o.Expr, &lists)
+	}
+	for i, a := range lists {
+		for _, b := range lists[i+1:] {
+			for k := 0; k < min(len(a), len(b)); k++ {
+				if a[k].Expr != nil || b[k].Expr != nil || !sameColumn(a[k].Column, b[k].Column) || a[k].Desc != b[k].Desc {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func collectOrdered(ve *tds.ValueExpr, out *[][]tds.OrderItem) {
+	if ve == nil || ve.Kind == tds.ValSubquery {
+		return
+	}
+	if len(ve.AggOrder) > 0 {
+		*out = append(*out, ve.AggOrder)
+	}
+	for _, c := range append([]*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else}, ve.Args...) {
+		collectOrdered(c, out)
+	}
+	for _, w := range ve.Whens {
+		collectOrdered(w.Match, out)
+		collectOrdered(w.Result, out)
+		collectOrderedCond(w.Cond, out)
+	}
+}
+
+func collectOrderedCond(e *tds.Expr, out *[][]tds.OrderItem) {
+	if e == nil {
+		return
+	}
+	if p := e.Pred; p != nil {
+		collectOrdered(p.LeftExpr, out)
+		if v, ok := p.Value.(*tds.ValueExpr); ok {
+			collectOrdered(v, out)
+		}
+	}
+	for _, group := range [][]*tds.Expr{e.And, e.Or, {e.Not}} {
+		for _, c := range group {
+			collectOrderedCond(c, out)
+		}
+	}
 }
 
 func (g *groupCheck) walk(number int, names bool) *itemWalk {
@@ -92,6 +152,14 @@ func (g *groupCheck) where() {
 	w := g.walk(0, true)
 	w.where = true
 	w.cond(g.q.Where, false)
+}
+
+func (g *groupCheck) joinOn() {
+	for _, j := range g.q.Joins {
+		if j.On != nil {
+			g.walk(0, true).cond(j.On, false)
+		}
+	}
 }
 
 func (g *groupCheck) groupBy() {
@@ -149,7 +217,7 @@ func (w *itemWalk) item(it tds.SelectItem) {
 		case it.Arg != "" && it.Arg != "*":
 			arg = &tds.ValueExpr{Kind: tds.ValCol, Col: it.Arg}
 		}
-		w.aggregate(it.Agg, []*tds.ValueExpr{arg}, nil)
+		w.aggregate(it.Agg, append([]*tds.ValueExpr{arg}, orderValues(it.AggOrder)...), nil)
 	case it.Expr != nil:
 		w.value(it.Expr, false)
 	case it.Column == "*" || strings.HasSuffix(it.Column, ".*"):
@@ -189,8 +257,18 @@ func (w *itemWalk) col(name string, inAgg bool) {
 		return
 	}
 	g := w.g
+	if w.names && unboundQualifier(g.q, g.env, name) {
+		g.c.add(4104, "The multi-part identifier \""+name+"\" could not be bound.")
+		w.failed = true
+		return
+	}
 	if w.names && !anySourceColumn(g.env, name) {
-		g.c.add(207, "Invalid column name '"+bareName(name)+"'.")
+		g.c.addErr(nameError(name))
+		w.failed = true
+		return
+	}
+	if w.names && ambiguousColumn(g.env, name) {
+		g.c.add(209, "Ambiguous column name '"+bareName(name)+"'.")
 		w.failed = true
 		return
 	}
@@ -215,7 +293,7 @@ func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 		return
 	case tds.ValFunc:
 		if fn := aggFuncFromName(ve.Func); fn != tds.AggNone {
-			w.aggregate(fn, ve.Args, ve)
+			w.aggregate(fn, append(append([]*tds.ValueExpr(nil), ve.Args...), orderValues(ve.AggOrder)...), ve)
 			if w.where && !inAgg && len(w.g.c.list) == 0 {
 				w.g.c.add(147, msgAggregateInWhere)
 			}
@@ -246,6 +324,7 @@ func (w *itemWalk) cond(e *tds.Expr, inAgg bool) {
 	}
 	if p := e.Pred; p != nil {
 		n := len(w.pending)
+		named := len(w.g.c.list)
 		if p.LeftExpr != nil {
 			w.value(p.LeftExpr, inAgg)
 		} else if p.Column != "" {
@@ -253,8 +332,15 @@ func (w *itemWalk) cond(e *tds.Expr, inAgg bool) {
 		}
 		if list, ok := p.Value.([]any); ok && p.Op == tds.OpIn && len(list) > 1 {
 			read := append([]error(nil), w.pending[n:]...)
+			var sent []error
+			for _, e := range w.g.c.list[named:] {
+				if n := errNumber(e); n == 207 || n == 209 || n == 4104 {
+					sent = append(sent, e)
+				}
+			}
 			for i := 1; i < len(list); i++ {
 				w.pending = append(w.pending, read...)
+				w.g.c.list = append(w.g.c.list, sent...)
 			}
 		}
 		switch v := p.Value.(type) {
@@ -551,4 +637,46 @@ func operandOf(ve *tds.ValueExpr, env *Env) (operand, bool) {
 		return first, seen
 	}
 	return operand{}, false
+}
+
+// unboundQualifier is whether a column is written with a table or alias that neither the query's FROM nor the rows it reads carry.
+func unboundQualifier(q *tds.Query, env *Env, name string) bool {
+	qual := bareName(qualifierOf(name))
+	if qual == "" || (q.Table == "" && q.FromAlias == "" && q.FromSub == nil && q.FromFunc == nil && len(q.Joins) == 0) {
+		return false
+	}
+	if exposedNames(q)[strings.ToLower(qual)] {
+		return false
+	}
+	for _, c := range env.srcCols {
+		if strings.EqualFold(bareName(qualifierOf(c.Name)), qual) {
+			return false
+		}
+	}
+	return true
+}
+
+// ambiguousColumn is whether an unqualified name is carried by the columns of two sources.
+func ambiguousColumn(env *Env, name string) bool {
+	n := 0
+	for _, c := range env.srcCols {
+		if qualifierOf(c.Name) != "" && strings.EqualFold(bareName(c.Name), name) {
+			n++
+		}
+	}
+	return n > 1
+}
+
+// orderValues are the terms of an aggregate's WITHIN GROUP as values, a named column read as a column reference.
+func orderValues(order []tds.OrderItem) []*tds.ValueExpr {
+	out := make([]*tds.ValueExpr, 0, len(order))
+	for _, o := range order {
+		switch {
+		case o.Expr != nil:
+			out = append(out, o.Expr)
+		case o.Column != "":
+			out = append(out, &tds.ValueExpr{Kind: tds.ValCol, Col: o.Column})
+		}
+	}
+	return out
 }

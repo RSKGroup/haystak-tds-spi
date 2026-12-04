@@ -238,7 +238,7 @@ func bindDeclare(stmt string, vars, types map[string]string) error {
 		typ := rest
 		if eq := topIndex(rest, '='); eq >= 0 { // `<type> = <value>` — bind to the value; no '=' ⇒ NULL, unbound
 			typ = rest[:eq]
-			vars[name] = fitDeclared(strings.TrimSpace(rest[eq+1:]), typ)
+			vars[name] = fitDeclared(strings.TrimSpace(Substitute(rest[eq+1:], vars)), typ)
 		} else if v := fitDeclared("NULL", typ); v != "NULL" {
 			vars[name] = v // a variable with no value is the NULL of its type
 		}
@@ -257,7 +257,10 @@ func bindSet(stmt string, vars, types map[string]string) (bool, error) {
 	if eq < 0 {
 		return false, fmt.Errorf("batch: SET @%s expects '='", name)
 	}
-	vars[name] = fitDeclared(strings.TrimSpace(rest[eq+1:]), types[name])
+	if _, declared := types[name]; !declared {
+		return false, undeclared(name)
+	}
+	vars[name] = fitDeclared(strings.TrimSpace(Substitute(rest[eq+1:], vars)), types[name])
 	return true, nil
 }
 
@@ -369,3 +372,13 @@ func isSpace(c byte) bool  { return c == ' ' || c == '\t' || c == '\n' || c == '
 func isNamePart(c byte) bool {
 	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
+
+// undeclared is Msg 137 for a variable no DECLARE of the batch made.
+func undeclared(name string) error {
+	return &variableError{`Must declare the scalar variable "@` + name + `".`}
+}
+
+type variableError struct{ msg string }
+
+func (e *variableError) Error() string  { return e.msg }
+func (e *variableError) SQLNumber() int { return 137 }

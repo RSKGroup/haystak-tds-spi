@@ -75,15 +75,16 @@ const (
 
 // SelectItem is one entry in the select list: a plain column, an aggregate, an expression, or a window.
 type SelectItem struct {
-	Column  string      // plain column reference
-	Agg     AggFunc     // aggregate function (AggNone for a plain column)
-	Arg     string      // aggregate argument column ("*" for COUNT(*))
-	ArgExpr *ValueExpr  // aggregate argument expression (e.g. MAX(CASE …)); nil for a plain column arg
-	Sep     string      // STRING_AGG separator literal
-	AggDist bool        // aggregate over DISTINCT values (COUNT(DISTINCT col), SUM(DISTINCT col))
-	Expr    *ValueExpr  // scalar expression (nil unless this item is computed)
-	Window  *WindowSpec // window function over an OVER clause (nil otherwise)
-	Alias   string      // output column name (optional)
+	Column   string      // plain column reference
+	Agg      AggFunc     // aggregate function (AggNone for a plain column)
+	Arg      string      // aggregate argument column ("*" for COUNT(*))
+	ArgExpr  *ValueExpr  // aggregate argument expression (e.g. MAX(CASE …)); nil for a plain column arg
+	Sep      string      // STRING_AGG separator literal
+	AggOrder []OrderItem // STRING_AGG ... WITHIN GROUP (ORDER BY ...): the order its values are joined in
+	AggDist  bool        // aggregate over DISTINCT values (COUNT(DISTINCT col), SUM(DISTINCT col))
+	Expr     *ValueExpr  // scalar expression (nil unless this item is computed)
+	Window   *WindowSpec // window function over an OVER clause (nil otherwise)
+	Alias    string      // output column name (optional)
 }
 
 // TableFunc is a table-valued function in a FROM clause: STRING_SPLIT(…), OPENJSON(…).
@@ -165,6 +166,7 @@ type ValueExpr struct {
 	National  bool              // ValLit: an N'...' text, an nvarchar where a plain text is a varchar
 	Unary     bool              // ValBinary -: the unary minus of Right, which the parser writes as 0 - Right and which keeps the type of Right (a tinyint becomes a smallint)
 	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
+	AggOrder  []OrderItem       // ValFunc STRING_AGG: WITHIN GROUP (ORDER BY ...), the order its values are joined in
 	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
 	SubType   *types.Type       // ValSubquery: the type of the column its select list answers, read from the sub-query with its outer columns as typed NULLs
 	Bound     bool              // ValLit: the value of a variable or of a column of an enclosing query, which is not a constant of the statement text

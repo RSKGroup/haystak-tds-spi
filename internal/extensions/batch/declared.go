@@ -41,7 +41,7 @@ func fitDeclared(value, typ string) string {
 		return "CAST((" + v + ") AS " + strings.TrimSpace(typ) + ")"
 	}
 	if !ok || v == "" {
-		return value
+		return grouped(v)
 	}
 	n, pad := declaredLength(cast)
 	if s, prefix, isLit := unquote(v); isLit {
@@ -125,4 +125,56 @@ func declaredTyped(typ string) bool {
 		return true
 	}
 	return false
+}
+
+// grouped is a bound value written so that the text around the variable cannot change how it reads: an expression or a negative number is put in parentheses.
+func grouped(v string) string {
+	if v == "" || atomic(v) {
+		return v
+	}
+	return "(" + v + ")"
+}
+
+func atomic(v string) bool {
+	if strings.EqualFold(v, "NULL") {
+		return true
+	}
+	if _, _, ok := unquote(v); ok {
+		return true
+	}
+	if len(v) > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X') {
+		return strings.Trim(v[2:], "0123456789abcdefABCDEF") == ""
+	}
+	if _, err := strconv.ParseFloat(v, 64); err == nil && v[0] != '-' && v[0] != '+' && !strings.ContainsAny(v, "iInN") {
+		return true
+	}
+	open := strings.IndexByte(v, '(')
+	if open < 0 || v[len(v)-1] != ')' {
+		return false
+	}
+	for _, c := range []byte(v[:open]) {
+		if !isNamePart(c) && c != ' ' {
+			return false
+		}
+	}
+	depth := 0
+	for i := open; i < len(v); {
+		switch v[i] {
+		case '\'':
+			i = skipString(v, i)
+			continue
+		case '[':
+			i = skipBracket(v, i)
+			continue
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(v)-1 {
+				return false
+			}
+		}
+		i++
+	}
+	return depth == 0
 }

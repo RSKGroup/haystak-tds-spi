@@ -117,6 +117,12 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 	}
 	if ve.Kind == tds.ValFunc {
 		if fn := aggFuncFromName(ve.Func); fn != tds.AggNone {
+			if len(ve.AggOrder) > 0 {
+				var err error
+				if group, idx, err = sortedByOrder(group, idx, ve.AggOrder, env); err != nil {
+					return nil, err
+				}
+			}
 			arg, argIdx, rows := aggArg(ve.Args), idx, group
 			if arg == "" && len(ve.Args) > 0 {
 				arg, argIdx = "__arg", map[string]int{"__arg": 0}
@@ -530,7 +536,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		scope, row := aggScope(origIdx, group, outIdx, outRow)
 		i, ok := resolveCol(scope, p.Column)
 		if !ok {
-			return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", p.Column)
+			return truthFalse, unknownColumn(scope, p.Column)
 		}
 		v = row[i]
 	}
@@ -570,7 +576,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			scope, row := aggScope(origIdx, group, outIdx, outRow)
 			j, ok := resolveCol(scope, r.Name)
 			if !ok {
-				return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", r.Name)
+				return truthFalse, unknownColumn(scope, r.Name)
 			}
 			rhs = row[j]
 		}
@@ -595,7 +601,7 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 		case tds.AggNone:
 			i, ok := resolveCol(idx, it.Column)
 			if !ok {
-				return nil, fmt.Errorf("exec: unknown column %q in SELECT", it.Column)
+				return nil, unknownColumn(idx, it.Column)
 			}
 			typ = cols[i].Type
 			if name == "" {
@@ -638,7 +644,7 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 	for j, g := range set {
 		i, ok := resolveCol(idx, g) // alias.col over a single source's bare column names
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in GROUP BY", g)
+			return nil, unknownColumn(idx, g)
 		}
 		setIdx = append(setIdx, i)
 		setCols[g] = true
@@ -703,7 +709,14 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 			}
 			continue
 		}
-		v, err := computeAgg(it.Agg, it.Arg, it.Sep, idx, rows, it.AggDist, uuidOperandOf(env, nil, it.Arg), classes[it.Arg])
+		aggRows, aggIdx := rows, idx
+		if len(it.AggOrder) > 0 {
+			var err error
+			if aggRows, aggIdx, err = sortedByOrder(rows, idx, it.AggOrder, env); err != nil {
+				return nil, err
+			}
+		}
+		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), classes[it.Arg])
 		if err != nil {
 			return nil, err
 		}
@@ -774,7 +787,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggChecksumAgg:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in CHECKSUM_AGG", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		var acc int64 // XOR is order-independent, matching CHECKSUM_AGG semantics
 		for _, r := range rows {
@@ -786,7 +799,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggApproxCountDistinct:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in APPROX_COUNT_DISTINCT", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		seen := map[string]bool{}
 		for _, r := range rows {
@@ -798,7 +811,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggStringAgg:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in STRING_AGG", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		var parts []string
 		for _, r := range rows {
@@ -817,7 +830,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		} else {
 			i, ok := resolveCol(idx, arg)
 			if !ok {
-				return nil, fmt.Errorf("exec: unknown column %q in COUNT", arg)
+				return nil, unknownColumn(idx, arg)
 			}
 			for _, r := range rows {
 				if r[i] != nil {
@@ -829,7 +842,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggStdev, tds.AggStdevp, tds.AggVar, tds.AggVarp:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in aggregate", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		var vals []float64
 		for _, r := range rows {
@@ -863,7 +876,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggSum, tds.AggAvg:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in aggregate", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		if out, ok, err := sumDecimals(fn, rows, i, class.moneyName()); ok {
 			return out, err
@@ -907,7 +920,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 	case tds.AggMin, tds.AggMax:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in aggregate", arg)
+			return nil, unknownColumn(idx, arg)
 		}
 		var best any
 		for _, r := range rows {
@@ -1060,4 +1073,44 @@ func (d *decSum) moneyResult(fn tds.AggFunc) (any, error) {
 		sum.Quo(sum, big.NewInt(int64(d.n)))
 	}
 	return moneyValue(sum, "money"), nil
+}
+
+// sortedByOrder is the rows of a group in the order of an aggregate's WITHIN GROUP, with each expression term computed into a column of its own.
+func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env *Env) ([][]any, map[string]int, error) {
+	width := 0
+	for _, i := range idx {
+		width = max(width, i+1)
+	}
+	nidx := make(map[string]int, len(idx)+len(order))
+	for k, i := range idx {
+		nidx[k] = i
+	}
+	terms := make([]tds.OrderItem, len(order))
+	for k, o := range order {
+		if o.Expr == nil {
+			terms[k] = o
+			continue
+		}
+		name := fmt.Sprintf("__aggord%d", k)
+		nidx[name] = width + k
+		terms[k] = tds.OrderItem{Column: name, Desc: o.Desc, CaseSensitive: o.CaseSensitive}
+	}
+	out := make([][]any, len(rows))
+	for r, row := range rows {
+		nr := make([]any, width+len(order))
+		copy(nr, row)
+		for k, o := range order {
+			if o.Expr == nil {
+				continue
+			}
+			v, err := evalValue(idx, row, o.Expr, env)
+			if err != nil {
+				return nil, nil, err
+			}
+			nr[width+k] = v
+		}
+		out[r] = nr
+	}
+	sort.SliceStable(out, func(i, j int) bool { return less(nidx, out[i], out[j], terms, env) })
+	return out, nidx, nil
 }
