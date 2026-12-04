@@ -245,7 +245,7 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		c := cols[i]
 		if it.Alias != "" {
 			c.Name = it.Alias
-		} else if strings.HasPrefix(c.Name, "__expr") {
+		} else if syntheticName(c.Name) {
 			c.Name = ""
 		} else if dot := strings.LastIndex(c.Name, "."); dot >= 0 {
 			c.Name = c.Name[dot+1:]
@@ -254,6 +254,16 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		proj = append(proj, i)
 	}
 	return outCols, proj, nil
+}
+
+// syntheticName is a column the executor adds to hold a computed value; the client never reads its name.
+func syntheticName(name string) bool {
+	for _, p := range []string{"__expr", "__win", "__agg", "__ord", "__grp"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func anyQualified(cols []catalog.Column) bool {

@@ -49,4 +49,8 @@ var aggregateCases = []Case{
 	{Name: "agg/order-by-a-column-outside-the-group-by-is-8127", SQL: "SELECT n, COUNT(*) AS c FROM (VALUES (1, 5), (2, 6), (2, 7)) v(n, m) GROUP BY n ORDER BY m", WantError: "Column \"v.m\" is invalid in the ORDER BY clause because it is not contained in either an aggregate function or the GROUP BY clause."},
 	{Name: "agg/order-by-a-position-past-the-list-is-108", SQL: "SELECT COUNT(*) AS c FROM (VALUES (1), (2)) v(n) ORDER BY 2", WantError: "The ORDER BY position number 2 is out of range of the number of items in the select list."},
 	{Name: "agg/order-by-an-alias-and-a-group-column", SQL: "SELECT TOP 1 n, COUNT(*) AS c FROM (VALUES (1), (2), (2)) v(n) GROUP BY n ORDER BY c DESC, n", Want: []any{2, 2}},
+	{Name: "agg/an-unaliased-count-has-no-name", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2)) v(n)", Check: wantNames("")},
+	{Name: "agg/an-unaliased-sum-and-max-have-no-name", SQL: "SELECT n, SUM(m), MAX(m) FROM (VALUES (1, 5), (2, 6)) v(n, m) GROUP BY n", Check: wantNames("n", "", "")},
+	{Name: "agg/an-alias-beside-an-unaliased-aggregate", SQL: "SELECT COUNT(*) AS c, MAX(n) FROM (VALUES (1), (2)) v(n)", Check: wantNames("c", "")},
+	{Name: "agg/an-unaliased-window-has-no-name", SQL: "SELECT ROW_NUMBER() OVER (ORDER BY n) FROM (VALUES (1), (2)) v(n)", Check: wantNames("")},
 }

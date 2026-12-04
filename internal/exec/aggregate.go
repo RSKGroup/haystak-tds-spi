@@ -559,9 +559,6 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 	for _, it := range sel {
 		name := it.Alias
 		if _, _, ok := groupingFn(it); ok {
-			if name == "" {
-				name = "grouping"
-			}
 			out = append(out, catalog.Column{Name: name, Type: types.Type{Kind: types.Int64}})
 			continue
 		}
@@ -585,16 +582,10 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			if it.Agg == tds.AggCountBig {
 				typ.Kind = types.Int64
 			}
-			if name == "" {
-				name = "count"
-			}
 		case tds.AggSum, tds.AggAvg, tds.AggStdev, tds.AggStdevp, tds.AggVar, tds.AggVarp:
 			typ = types.Type{Kind: types.Float64}
 			if i, ok := resolveCol(idx, it.Arg); ok && (it.Agg == tds.AggSum || it.Agg == tds.AggAvg) {
 				typ = sumType(it.Agg, cols[i].Type)
-			}
-			if name == "" {
-				name = "agg"
 			}
 		case tds.AggMin, tds.AggMax:
 			if i, ok := resolveCol(idx, it.Arg); ok {
@@ -602,21 +593,12 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			} else {
 				typ = types.Type{Kind: types.Float64}
 			}
-			if name == "" {
-				name = it.Arg
-			}
 		case tds.AggStringAgg:
 			typ = types.Type{Kind: types.String, MaxLen: 4000}
-			if name == "" {
-				name = "agg"
-			}
 		case tds.AggChecksumAgg, tds.AggApproxCountDistinct:
 			typ = types.Type{Kind: types.Int64}
 			if it.Agg == tds.AggChecksumAgg {
 				typ.Kind = types.Int32
-			}
-			if name == "" {
-				name = "agg"
 			}
 		}
 		out = append(out, catalog.Column{Name: name, Type: typ})

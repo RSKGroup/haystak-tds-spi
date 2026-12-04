@@ -239,6 +239,22 @@ func wantCols(names ...string) checkFn {
 	}
 }
 
+// wantNames asserts the result's column names, in order and exactly; an unnamed column is "".
+func wantNames(names ...string) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		if len(cols) != len(names) {
+			tb.Errorf("columns %v, want %v", colNames(cols), names)
+			return
+		}
+		for i, c := range cols {
+			if c.Name != names[i] {
+				tb.Errorf("columns %q, want %q", colNames(cols), names)
+				return
+			}
+		}
+	}
+}
+
 // wantDecimal asserts the first column is a decimal of this precision and scale: the type a BI client reads for a decimal expression or aggregate.
 func wantDecimal(prec, scale int) checkFn {
 	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
