@@ -158,7 +158,8 @@ func Substitute(s string, vars map[string]string) string {
 	}
 	var b strings.Builder
 	prev := ""
-	depth, order := 0, -1
+	depth := 0
+	var lists []int // paren depths of the open ORDER BY lists, outermost first
 	for i := 0; i < len(s); {
 		if j := SkipComment(s, i); j > i {
 			b.WriteString(s[i:j])
@@ -182,7 +183,7 @@ func Substitute(s string, vars map[string]string) string {
 			switch v, ok := vars[strings.ToLower(s[i+1:j])]; {
 			case !ok:
 				b.WriteString(s[i:j]) // unknown @var — leave untouched
-			case order >= 0:
+			case len(lists) > 0:
 				b.WriteString(VarOpen + v + VarClose)
 			default:
 				b.WriteString(v)
@@ -196,9 +197,11 @@ func Substitute(s string, vars map[string]string) string {
 			word := strings.ToLower(s[i:j])
 			switch {
 			case word == "by" && prev == "order":
-				order = depth
-			case depth == order && (word == "offset" || word == "fetch" || word == "for" || word == "option"):
-				order = -1
+				if len(lists) == 0 || lists[len(lists)-1] != depth {
+					lists = append(lists, depth)
+				}
+			case len(lists) > 0 && depth == lists[len(lists)-1] && (word == "offset" || word == "fetch" || word == "for" || word == "option"):
+				lists = lists[:len(lists)-1]
 			}
 			b.WriteString(s[i:j])
 			i, prev = j, word
@@ -208,11 +211,11 @@ func Substitute(s string, vars map[string]string) string {
 				depth++
 			case ')':
 				depth--
-				if depth < order {
-					order = -1
+				for len(lists) > 0 && lists[len(lists)-1] > depth {
+					lists = lists[:len(lists)-1]
 				}
 			case ';':
-				order = -1
+				lists = lists[:0]
 			}
 			b.WriteByte(s[i])
 			if !isSpace(s[i]) {
