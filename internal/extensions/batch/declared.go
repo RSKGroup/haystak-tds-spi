@@ -24,7 +24,7 @@ func DeclaredTextType(typ string) (string, bool) {
 	return word + "(1)", true
 }
 
-// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier or a real is a CAST to it, so it is typed.
+// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier, a real, a bit or a date or time is a CAST to it, so it is typed.
 func fitDeclared(value, typ string) string {
 	cast, ok := DeclaredTextType(typ)
 	v := strings.TrimSpace(value)
@@ -36,6 +36,9 @@ func fitDeclared(value, typ string) string {
 	}
 	if v != "" && strings.EqualFold(firstWord(strings.TrimSpace(typ)), "REAL") {
 		return "CAST((" + v + ") AS real)"
+	}
+	if v != "" && declaredTyped(typ) {
+		return "CAST((" + v + ") AS " + strings.TrimSpace(typ) + ")"
 	}
 	if !ok || v == "" {
 		return value
@@ -113,4 +116,13 @@ func typedNull(typ, textCast string, isText bool) string {
 		return "CAST(NULL AS " + t + ")"
 	}
 	return "NULL"
+}
+
+// declaredTyped is a bit, a date or a time type, which a variable's value is cast to as it is bound so that it is read as that type.
+func declaredTyped(typ string) bool {
+	switch strings.ToUpper(firstWord(strings.ReplaceAll(strings.TrimSpace(typ), "(", " ("))) {
+	case "BIT", "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET":
+		return true
+	}
+	return false
 }

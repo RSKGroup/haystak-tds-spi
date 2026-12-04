@@ -39,9 +39,14 @@ func arithPlan(ve *tds.ValueExpr, env *Env) *tds.ValueExpr {
 	if env == nil {
 		env = &Env{}
 	}
-	lk, _ := moduloSide(ve.Left, env)
-	rk, _ := moduloSide(ve.Right, env)
+	lk, ln := moduloSide(ve.Left, env)
+	rk, rn := moduloSide(ve.Right, env)
 	left, right := ve.Left, ve.Right
+	if l, r := timeTextCast(ve, lk, ln, rk, rn); l != nil {
+		cp := *ve
+		cp.Left, cp.Right = l, r
+		return &cp
+	}
 	switch {
 	case arithConverts(lk, rk):
 		c := arithTo(ve.Left, ve.Right, env)
@@ -107,6 +112,9 @@ func arithClash(ve *tds.ValueExpr, env *Env) error {
 	}
 	lk, ln := moduloSide(ve.Left, env)
 	rk, rn := moduloSide(ve.Right, env)
+	if err := timeArithClash(ve, env, lk, ln, rk, rn); err != nil {
+		return err
+	}
 	word := arithWords[ve.Op]
 	incompatible := &sqlError{402, "The data types " + ln + " and " + rn + " are incompatible in the " + word + " operator."}
 	refused := &sqlError{8117, "Operand data type " + ln + " is invalid for " + word + " operator."}
