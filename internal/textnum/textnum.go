@@ -100,23 +100,44 @@ func overflowWhole(text, typ string, national bool) error {
 	return &Error{244, "The conversion of the " + typeOf(national) + " value '" + text + "' overflowed an " + overflowText[typ] + " column. Use a larger integer column."}
 }
 
-// Float is text read as a float; spaces around it are ignored, an empty text is 0, and d is read as an exponent mark as e is.
-func Float(text string, national bool) (float64, error) {
+// Float is text read as a float or a real (typ); spaces around it are ignored, an empty text is 0, d is read as an exponent mark as e is, a value too small for the type is 0, and one too large is error 8115.
+func Float(text, typ string, national bool) (float64, error) {
 	s := strings.Trim(text, " ")
 	if s == "" {
 		return 0, nil
 	}
 	if !floatGrammar(s) {
-		return 0, &Error{8114, "Error converting data type " + typeOf(national) + " to float."}
+		return 0, invalidFloat(typ, national)
 	}
-	f, err := strconv.ParseFloat(strings.NewReplacer("d", "e", "D", "e").Replace(s), 64)
+	s = strings.NewReplacer("d", "e", "D", "e").Replace(s)
+	bits := 64
+	if typ == "real" {
+		bits = 32
+	}
+	f, err := strconv.ParseFloat(s, bits)
 	if err != nil {
 		if errors.Is(err, strconv.ErrRange) {
-			return 0, &Error{8115, "Arithmetic overflow error converting expression to data type float."}
+			return 0, &Error{8115, "Arithmetic overflow error converting expression to data type " + typ + "."}
 		}
-		return 0, &Error{8114, "Error converting data type " + typeOf(national) + " to float."}
+		return 0, invalidFloat(typ, national)
+	}
+	if f == 0 {
+		return 0, nil
+	}
+	if bits == 32 {
+		f, _ = strconv.ParseFloat(s, 64)
+	}
+	if typ == "float" && math.Abs(f) < minNormal {
+		return 0, nil
 	}
 	return f, nil
+}
+
+// minNormal is the smallest positive double that is not a denormal; SQL Server reads a smaller one as 0.
+const minNormal = 2.2250738585072014e-308
+
+func invalidFloat(typ string, national bool) error {
+	return &Error{8114, "Error converting data type " + typeOf(national) + " to " + typ + "."}
 }
 
 // floatGrammar says s has only the characters of a float, which keeps out the words and forms Go reads that SQL Server does not (inf, nan, 0x1p3, 1_0); ParseFloat refuses what is left but misshapen.

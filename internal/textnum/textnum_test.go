@@ -238,7 +238,7 @@ func TestReadsATextAsTheTypeSQLServerDoes(t *testing.T) {
 		var got float64
 		var err error
 		if c.typ == "float" {
-			got, err = Float(c.text, false)
+			got, err = Float(c.text, "float", false)
 		} else {
 			var n int64
 			n, err = Whole(c.text, c.typ, false)
@@ -268,7 +268,7 @@ func TestANationalTextNamesNvarchar(t *testing.T) {
 	} {
 		var err error
 		if c.typ == "float" {
-			_, err = Float("a", true)
+			_, err = Float("a", "float", true)
 		} else {
 			_, err = Whole("a", c.typ, true)
 		}
@@ -279,5 +279,55 @@ func TestANationalTextNamesNvarchar(t *testing.T) {
 	}
 	if _, err := Whole("99999999999", "int", true); err == nil || err.Error() != "The conversion of the nvarchar value '99999999999' overflowed an int column." {
 		t.Errorf("N'99999999999' as int: got %v", err)
+	}
+}
+
+func TestReadsATextAsARealOrADenormalAsSQLServerDoes(t *testing.T) {
+	cases := []struct {
+		text, typ string
+		want      float64
+		num       int
+		msg       string
+	}{
+		{"1.5", "real", 1.5, 0, ""},
+		{"", "real", 0, 0, ""},
+		{" 1d2 ", "real", 100, 0, ""},
+		{"abc", "real", 0, 8114, "Error converting data type varchar to real."},
+		{"3.5e38", "real", 0, 8115, "Arithmetic overflow error converting expression to data type real."},
+		{"-3.5e38", "real", 0, 8115, "Arithmetic overflow error converting expression to data type real."},
+		{"3.40282357e38", "real", 0, 8115, "Arithmetic overflow error converting expression to data type real."},
+		{"3.4028235e38", "real", 3.4028235e38, 0, ""},
+		{"-3.4028235e38", "real", -3.4028235e38, 0, ""},
+		{"1e-50", "real", 0, 0, ""},
+		{"7e-46", "real", 0, 0, ""},
+		{"1e-40", "real", 1e-40, 0, ""},
+		{"1e-45", "real", 1e-45, 0, ""},
+		{"-1e-50", "real", 0, 0, ""},
+		{"1.8e308", "float", 0, 8115, "Arithmetic overflow error converting expression to data type float."},
+		{"-1.8e308", "float", 0, 8115, "Arithmetic overflow error converting expression to data type float."},
+		{"1.7976931348623157e308", "float", 1.7976931348623157e308, 0, ""},
+		{"1e-400", "float", 0, 0, ""},
+		{"1e-310", "float", 0, 0, ""},
+		{"4.9e-324", "float", 0, 0, ""},
+		{"2.3e-308", "float", 2.3e-308, 0, ""},
+		{"-2.3e-308", "float", -2.3e-308, 0, ""},
+		{"2.2250738585072014e-308", "float", 2.2250738585072014e-308, 0, ""},
+		{"2.2250738585072011e-308", "float", 0, 0, ""},
+	}
+	for _, c := range cases {
+		got, err := Float(c.text, c.typ, false)
+		if c.num == 0 {
+			if err != nil || got != c.want {
+				t.Errorf("%q as %s: got %v, %v; want %v", c.text, c.typ, got, err, c.want)
+			}
+			continue
+		}
+		var n numbered
+		if !errors.As(err, &n) || n.SQLNumber() != c.num || err.Error() != c.msg {
+			t.Errorf("%q as %s: got %v; want Msg %d %s", c.text, c.typ, err, c.num, c.msg)
+		}
+	}
+	if _, err := Float("a", "real", true); err == nil || err.Error() != "Error converting data type nvarchar to real." {
+		t.Errorf("N'a' as real: got %v", err)
 	}
 }

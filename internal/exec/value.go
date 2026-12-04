@@ -1098,7 +1098,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Int64}
 		case "DECIMAL", "NUMERIC":
 			return decimalType(ve.CastPrec, ve.CastScale)
-		case "FLOAT", "REAL", "MONEY", "SMALLMONEY":
+		case "REAL":
+			return types.Type{Kind: types.Float64, Name: "real"}
+		case "FLOAT", "MONEY", "SMALLMONEY":
 			return types.Type{Kind: types.Float64}
 		case "DATE":
 			return types.Type{Kind: types.Time, Name: "date"}

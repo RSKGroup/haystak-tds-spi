@@ -75,4 +75,13 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-text-that-is-no-number-to-bit-is-245", SQL: "SELECT CAST('abc' AS bit)", WantError: "Conversion failed when converting the varchar value 'abc' to data type bit."},
 	{Name: "conv/cast-a-decimal-under-one-to-bit-is-1", SQL: "SELECT CAST(0.5 AS bit)", Check: checks(wantType(types.Bool, ""), firstCol("true"))},
 	{Name: "conv/try-cast-a-text-that-is-no-number-to-bit-is-null", SQL: "SELECT TRY_CAST('abc' AS bit)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-a-text-to-float-is-a-float", SQL: "SELECT CAST(' 1.5 ' AS float)", Check: checks(wantType(types.Float64, ""), firstCol("1.5"))},
+	{Name: "conv/cast-an-empty-text-to-float-is-0", SQL: "SELECT CAST('' AS float)", Check: checks(wantType(types.Float64, ""), firstCol("0"))},
+	{Name: "conv/cast-a-text-that-is-no-number-to-float-is-8114", SQL: "SELECT CAST('abc' AS float)", WantError: "Error converting data type varchar to float."},
+	{Name: "conv/cast-a-text-past-a-double-to-float-is-8115", SQL: "SELECT CAST('1e400' AS float)", WantError: "Arithmetic overflow error converting expression to data type float."},
+	{Name: "conv/cast-a-text-that-is-no-number-to-real-is-8114", SQL: "SELECT CAST('abc' AS real)", WantError: "Error converting data type varchar to real."},
+	{Name: "conv/cast-a-text-past-a-real-to-real-is-8115", SQL: "SELECT CAST('3.5e38' AS real)", WantError: "Arithmetic overflow error converting expression to data type real."},
+	{Name: "conv/cast-a-float-past-a-real-to-real-is-232", SQL: "SELECT CAST(1e39 AS real)", WantError: "Arithmetic overflow error for type real, value = 999999999999999940000000000000000000000.000000."},
+	{Name: "conv/cast-a-float-past-an-int-writes-17-digits", SQL: "SELECT CAST(1e23 AS int)", WantError: "Arithmetic overflow error for type int, value = 99999999999999992000000.000000."},
+	{Name: "conv/try-cast-a-text-that-is-no-number-to-float-is-null", SQL: "SELECT TRY_CAST('abc' AS float)", Want: []any{P(isNull)}},
 }

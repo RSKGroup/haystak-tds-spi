@@ -139,6 +139,7 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 	}
 	var (
 		float, decimal, bit bool
+		realOnly            = true
 		whole               types.Kind
 		maxScale            int
 		maxWhole            int
@@ -159,6 +160,7 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		switch kind {
 		case types.Float64:
 			float = true
+			realOnly = realOnly && strings.EqualFold(t(b).Name, "real")
 		case types.Decimal:
 			decimal = true
 			maxScale = max(maxScale, scale)
@@ -174,6 +176,8 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 	switch {
 	case counted == 0, bit && (decimal || float): // SQL Server counts a bit beside a decimal by rules of its own, which this does not model
 		return types.Type{}, false, false
+	case float && realOnly:
+		return types.Type{Kind: types.Float64, Name: "real"}, national, true
 	case float:
 		return types.Type{Kind: types.Float64}, national, true
 	case decimal:
@@ -266,7 +270,7 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string, national b
 		case bool:
 			return float64(boolToInt(x)), nil
 		case string:
-			return textnum.Float(x, national)
+			return textnum.Float(x, floatName(typ), national)
 		}
 	case types.Int8, types.Int16, types.Int32, types.Int64:
 		return toWholeType(v, typ, narrowing, src, national)
@@ -355,11 +359,11 @@ func toWholeType(v any, typ types.Type, narrowing bool, src string, national boo
 			if typ.Kind == types.Int64 {
 				return nil, overflowExpression(name)
 			}
-			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
+			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
 		}
 		n = int64(x)
 		if b := castBounds[name]; typ.Kind != types.Int64 && (n < b[0] || n > b[1]) {
-			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
+			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
 		}
 	default:
 		return v, nil

@@ -4,6 +4,8 @@
 package exec
 
 import (
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -380,6 +382,108 @@ func TestACastToBitReadsItsValueAsSQLServerDoes(t *testing.T) {
 		}
 		if err != nil || got != c.want {
 			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestACastToFloatOrRealReadsItsValueAsSQLServerDoes(t *testing.T) {
+	dec := func(s string, p, sc int) *tds.ValueExpr {
+		d, _ := sqlvalue.DecimalOf(s, p, sc)
+		return &tds.ValueExpr{Kind: tds.ValLit, Lit: d}
+	}
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	cases := []struct {
+		name    string
+		target  string
+		left    *tds.ValueExpr
+		row     []any
+		want    any
+		errNum  int
+		errText string
+	}{
+		{"a text", "FLOAT", colOf("t"), row(0, " 1.5 "), 1.5, 0, ""},
+		{"an empty text", "FLOAT", colOf("t"), row(0, ""), float64(0), 0, ""},
+		{"a text that is no number", "FLOAT", colOf("t"), row(0, "abc"), nil, 8114, "Error converting data type varchar to float."},
+		{"an nvarchar that is no number", "FLOAT", colOf("n"), row(1, "abc"), nil, 8114, "Error converting data type nvarchar to float."},
+		{"a text past a double", "FLOAT", colOf("t"), row(0, "1e400"), nil, 8115, "Arithmetic overflow error converting expression to data type float."},
+		{"a bigint", "FLOAT", colOf("g"), row(4, int64(5)), float64(5), 0, ""},
+		{"an int", "FLOAT", colOf("i"), row(3, int64(5)), float64(5), 0, ""},
+		{"a Go int", "FLOAT", colOf("i"), row(3, 7), float64(7), 0, ""},
+		{"a bit", "FLOAT", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, float64(1), 0, ""},
+		{"a decimal", "FLOAT", dec("1.50", 10, 2), nil, 1.5, 0, ""},
+		{"a float", "FLOAT", flt(-2.5), nil, -2.5, 0, ""},
+		{"a text for a real", "REAL", colOf("t"), row(0, "1.5"), 1.5, 0, ""},
+		{"a text that is no number for a real", "REAL", colOf("t"), row(0, "abc"), nil, 8114, "Error converting data type varchar to real."},
+		{"an nvarchar that is no number for a real", "REAL", colOf("n"), row(1, "abc"), nil, 8114, "Error converting data type nvarchar to real."},
+		{"a text past a real", "REAL", colOf("t"), row(0, "3.5e38"), nil, 8115, "Arithmetic overflow error converting expression to data type real."},
+		{"a float past a real", "REAL", flt(1e39), nil, nil, 232, "Arithmetic overflow error for type real, value = 999999999999999940000000000000000000000.000000."},
+		{"a float just over the real maximum", "REAL", flt(3.40282357e38), nil, nil, 232, "Arithmetic overflow error for type real, value = 340282356999999980000000000000000000000.000000."},
+		{"a negative float past a real", "REAL", flt(-3.40282357e38), nil, nil, 232, "Arithmetic overflow error for type real, value = -340282356999999980000000000000000000000.000000."},
+		{"a float at the real maximum", "REAL", flt(3.4028235e38), nil, 3.4028235e38, 0, ""},
+		{"a float under a real", "REAL", flt(1e-50), nil, float64(0), 0, ""},
+		{"a float that is a real denormal", "REAL", flt(1e-40), nil, 1e-40, 0, ""},
+		{"a float for a real keeps its digits", "REAL", flt(0.1), nil, 0.1, 0, ""},
+		{"a float past a real is no error for a float", "FLOAT", flt(1e39), nil, 1e39, 0, ""},
+		{"an infinity is no overflow of a real", "REAL", flt(math.Inf(1)), nil, math.Inf(1), 0, ""},
+		{"a bigint for a real", "REAL", colOf("g"), row(4, int64(5)), float64(5), 0, ""},
+		{"a decimal for a real", "REAL", dec("1.50", 10, 2), nil, 1.5, 0, ""},
+	}
+	for _, c := range cases {
+		ve := castOf(c.target, c.left)
+		got, err := castRun(ve, c.row)
+		if c.errNum != 0 {
+			if sqlNumber(err) != c.errNum || err.Error() != c.errText {
+				t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+			}
+			ve.Try = true
+			if got, err := castRun(ve, c.row); err != nil || got != nil {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestAnIsnullOfARealReadsATextReplacementAsAReal(t *testing.T) {
+	env := envOver([]catalog.Column{{Name: "r", Type: types.Type{Kind: types.Float64, Name: "real"}}, {Name: "t", Type: types.Type{Kind: types.String}}})
+	idx := map[string]int{"r": 0, "t": 1}
+	_, err := evalValue(idx, []any{nil, "abc"}, funcOf("ISNULL", colOf("r"), colOf("t")), env)
+	if sqlNumber(err) != 8114 || err.Error() != "Error converting data type varchar to real." {
+		t.Errorf("a text beside a real: %v; want Msg 8114 naming real", err)
+	}
+}
+
+func TestAFloatPastAWholeTypeIsWrittenWith17Digits(t *testing.T) {
+	for _, c := range []struct {
+		x    float64
+		want string
+	}{
+		{1e10, "10000000000.000000"},
+		{2147483648.1, "2147483648.100000"},
+		{-2147483649.5, "-2147483649.500000"},
+		{1e16, "10000000000000000.000000"},
+		{1e17, "100000000000000000.000000"},
+		{-1e17, "-100000000000000000.000000"},
+		{123456789012345678, "123456789012345680.000000"},
+		{100000000000000016, "100000000000000020.000000"},
+		{1152921504606846976, "1152921504606847000.000000"},
+		{-1152921504606846976, "-1152921504606847000.000000"},
+		{9007199254740993, "9007199254740992.000000"},
+		{1e23, "99999999999999992000000.000000"},
+		{-1e23, "-99999999999999992000000.000000"},
+		{1e39, "999999999999999940000000000000000000000.000000"},
+		{1e300, "10000000000000001" + strings.Repeat("0", 284) + ".000000"},
+	} {
+		if got := floatText(c.x); got != c.want {
+			t.Errorf("%v is written %s, want %s", c.x, got, c.want)
 		}
 	}
 }

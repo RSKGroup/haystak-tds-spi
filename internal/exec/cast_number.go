@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -27,6 +28,10 @@ func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err 
 		return castWhole(ve, v, "bigint", env)
 	case "BIT":
 		return castBit(ve, v, env)
+	case "FLOAT":
+		return castFloat(ve, v, "float", env)
+	case "REAL":
+		return castFloat(ve, v, "real", env)
 	}
 	return nil, false, nil
 }
@@ -64,11 +69,64 @@ func castWhole(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 			if name == "bigint" {
 				return nil, true, overflowExpression(name)
 			}
-			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
+			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
 		}
 		return int64(t), true, nil
 	}
 	return nil, false, nil
+}
+
+// castFloat is v as a float or a real: a text is read as a number, and a real keeps the value of a double unless it is past the range of a real (error 232) or so small a real reads it as 0.
+func castFloat(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, error) {
+	var f float64
+	switch x := v.(type) {
+	case string:
+		n, err := textnum.Float(x, name, env.nationalOf(ve.Left))
+		return n, true, err
+	case bool:
+		f = float64(boolToInt(x))
+	case int:
+		f = float64(x)
+	case int64:
+		f = float64(x)
+	case sqlvalue.Decimal:
+		f = x.Float64()
+	case float64:
+		f = x
+	default:
+		return nil, false, nil
+	}
+	if name == "real" && !math.IsInf(f, 0) {
+		switch g := float32(f); {
+		case math.IsInf(float64(g), 0):
+			return nil, true, &sqlError{232, "Arithmetic overflow error for type real, value = " + floatText(f) + "."}
+		case g == 0:
+			return float64(0), true, nil
+		}
+	}
+	return f, true, nil
+}
+
+// floatName is the name of a float type in an error: real for a real, float for the rest.
+func floatName(t types.Type) string {
+	if strings.EqualFold(t.Name, "real") {
+		return "real"
+	}
+	return "float"
+}
+
+// floatText is a float as SQL Server writes it in error 232: 17 significant digits, then zeros to the decimal point, and 6 decimals.
+func floatText(x float64) string {
+	if math.Abs(x) < 1e17 {
+		return strconv.FormatFloat(x, 'f', 6, 64)
+	}
+	mant, exp, _ := strings.Cut(strconv.FormatFloat(math.Abs(x), 'e', 16, 64), "e")
+	e, _ := strconv.Atoi(exp)
+	out := strings.Replace(mant, ".", "", 1) + strings.Repeat("0", e-16) + ".000000"
+	if x < 0 {
+		out = "-" + out
+	}
+	return out
 }
 
 // castBit is v as a bit: a text is read as a number (or true and false) and anything but 0 is 1, whatever its size.
