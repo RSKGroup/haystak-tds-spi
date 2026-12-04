@@ -6,6 +6,7 @@ package exec
 import (
 	"errors"
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -140,16 +141,16 @@ func TestTheClassOfAnOperandIsItsLiteralValueOrItsStaticType(t *testing.T) {
 		ve   *tds.ValueExpr
 		want wholeClass
 	}{
-		"a literal in an int":    {lit(2147483647), wcInt},
-		"a literal below an int": {lit(-2147483648), wcInt},
-		"a literal past an int":  {lit(2147483648), wcBig},
-		"minus a literal":        {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(2147483648)}, wcInt},
-		"minus a big literal":    {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(2147483649)}, wcBig},
-		"a tinyint column":       {colOf("t"), wcTiny},
-		"a smallint column":      {colOf("s"), wcSmall},
-		"an int column":          {colOf("i"), wcInt},
-		"a bigint column":        {colOf("b"), wcBig},
-		"a float column":         {colOf("f"), wcBig},
+		"a literal in an int":        {lit(2147483647), wcInt},
+		"a literal below an int":     {lit(-2147483648), wcInt},
+		"a literal past an int":      {lit(2147483648), wcBig},
+		"a literal minus a literal":  {&tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: lit(0), Right: lit(5)}, wcInt},
+		"a big literal below an int": {lit(-2147483649), wcBig},
+		"a tinyint column":           {colOf("t"), wcTiny},
+		"a smallint column":          {colOf("s"), wcSmall},
+		"an int column":              {colOf("i"), wcInt},
+		"a bigint column":            {colOf("b"), wcBig},
+		"a float column":             {colOf("f"), wcBig},
 	} {
 		if got := env.classOf(c.ve); got != c.want {
 			t.Errorf("%s: class %d, want %d", name, got, c.want)
@@ -157,6 +158,73 @@ func TestTheClassOfAnOperandIsItsLiteralValueOrItsStaticType(t *testing.T) {
 	}
 	if got := (*Env)(nil).classOf(colOf("i")); got != wcBig {
 		t.Errorf("a nil env: class %d, want a bigint", got)
+	}
+}
+
+func TestTheAbsOfAMinimumOverflowsOnlyForAnIntAndABigint(t *testing.T) {
+	env := wholeEnv()
+	abs := func(col string) *tds.ValueExpr {
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "ABS", Args: []*tds.ValueExpr{colOf(col)}}
+	}
+	for name, c := range map[string]struct {
+		col  string
+		n    int64
+		want string
+	}{
+		"an int minimum":        {"i", math.MinInt32, "int"},
+		"a bigint minimum":      {"b", math.MinInt64, "bigint"},
+		"a smallint minimum":    {"s", math.MinInt16, ""},
+		"a tinyint minimum":     {"t", 0, ""},
+		"an int below minimum":  {"i", math.MinInt32 + 1, ""},
+		"a bigint below it":     {"b", math.MinInt64 + 1, ""},
+		"an int minimum in big": {"b", math.MinInt32, ""},
+	} {
+		err := absOverflow(abs(c.col), []any{c.n}, env)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: error %v, want none", name, err)
+		case c.want != "" && (err == nil || err.Error() != "Arithmetic overflow error converting expression to data type "+c.want+"." || numberOfErr(t, err) != 8115):
+			t.Errorf("%s: error %v, want 8115 for %s", name, err, c.want)
+		}
+	}
+	if err := absOverflow(abs("i"), []any{nil}, env); err != nil {
+		t.Errorf("a NULL: error %v, want none", err)
+	}
+	if err := absOverflow(abs("i"), []any{"x"}, env); err != nil {
+		t.Errorf("a text: error %v, want none", err)
+	}
+	if err := absOverflow(&tds.ValueExpr{Kind: tds.ValFunc, Func: "ABS"}, nil, env); err != nil {
+		t.Errorf("no argument: error %v, want none", err)
+	}
+}
+
+func TestAWholeNumberExpressionIsReadBesideADecimalWithTheWidthOfItsType(t *testing.T) {
+	env := wholeEnv()
+	plus := func(col string) *tds.ValueExpr {
+		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "+", Left: colOf(col), Right: colOf(col)}
+	}
+	for name, c := range map[string]struct {
+		ve   *tds.ValueExpr
+		n    int64
+		want int
+	}{
+		"a tinyint expression":  {plus("t"), 5, 3},
+		"a smallint expression": {plus("s"), 5, 5},
+		"an int expression":     {plus("i"), 5, 10},
+		"a bigint expression":   {plus("b"), 5, 19},
+		"a literal":             {lit(123), 123, 3},
+		"a zero":                {lit(0), 0, 1},
+		"an int column":         {colOf("i"), 5, 10},
+	} {
+		if got := wholePrecision(c.ve, c.n, env); got != c.want {
+			t.Errorf("%s: precision %d, want %d", name, got, c.want)
+		}
+	}
+	if got := wholePrecision(plus("b"), 5, nil); got != 10 {
+		t.Errorf("with no env a small value is read as an int: %d", got)
+	}
+	if got := wholePrecision(plus("b"), 5000000000, nil); got != 19 {
+		t.Errorf("with no env a big value is read as a bigint: %d", got)
 	}
 }
 
@@ -243,5 +311,203 @@ func TestATimeTheSourceGaveAScaleOfZeroIsADatetime2OfZeroDigits(t *testing.T) {
 		if kind != want.kind || scale != want.scale {
 			t.Errorf("%s: temporalType is %s(%d), want %s(%d)", name, kind, scale, want.kind, want.scale)
 		}
+	}
+}
+
+func TestASumClassIsTheTypeSQLServerSumsAWholeNumberIn(t *testing.T) {
+	for kind, want := range map[types.Kind]wholeClass{types.Int8: wcInt, types.Int16: wcInt, types.Int32: wcInt, types.Int64: wcBig, types.Float64: 0, types.Decimal: 0, types.String: 0} {
+		if got := sumClass(types.Type{Kind: kind}); got != want {
+			t.Errorf("sumClass(%v) = %d, want %d", kind, got, want)
+		}
+	}
+}
+
+func TestAWholeSumStopsAtTheRangeOfItsClassFromEitherSide(t *testing.T) {
+	cases := []struct {
+		class wholeClass
+		cells []any
+		sum   int64
+		fails bool
+	}{
+		{wcInt, []any{int64(math.MaxInt32), int64(0)}, math.MaxInt32, false},
+		{wcInt, []any{int64(math.MaxInt32), int64(1)}, 0, true},
+		{wcInt, []any{int64(math.MinInt32), int64(0)}, math.MinInt32, false},
+		{wcInt, []any{int64(math.MinInt32), int64(-1)}, 0, true},
+		{wcInt, []any{int64(math.MaxInt32), nil, int64(-5), int64(1)}, math.MaxInt32 - 4, false},
+		{wcBig, []any{int64(math.MaxInt64), int64(0)}, math.MaxInt64, false},
+		{wcBig, []any{int64(math.MaxInt64), int64(1)}, 0, true},
+		{wcBig, []any{int64(math.MinInt64), int64(0)}, math.MinInt64, false},
+		{wcBig, []any{int64(math.MinInt64), int64(-1)}, 0, true},
+		{wcBig, []any{int64(math.MaxInt64), int64(math.MaxInt64)}, 0, true},
+		{wcBig, []any{int64(math.MinInt64), int64(math.MinInt64)}, 0, true},
+	}
+	for _, c := range cases {
+		acc := wholeAcc{class: c.class}
+		var err error
+		for _, v := range c.cells {
+			if _, err = acc.add(v); err != nil {
+				break
+			}
+		}
+		if c.fails != (err != nil) || (err != nil && numberOfErr(t, err) != 8115) || (!c.fails && acc.sum != c.sum) {
+			t.Errorf("class %d over %v: sum %d, error %v, want sum %d, fails %v", c.class, c.cells, acc.sum, err, c.sum, c.fails)
+		}
+	}
+}
+
+func TestAWholeSumCountsNoNullAndLeavesACellThatIsNoWholeNumber(t *testing.T) {
+	acc := wholeAcc{class: wcInt}
+	for _, v := range []any{int64(4), nil, int64(-9)} {
+		if handled, err := acc.add(v); !handled || err != nil {
+			t.Fatalf("add(%v) = %v, %v", v, handled, err)
+		}
+	}
+	if acc.n != 2 || acc.sum != -5 {
+		t.Errorf("n %d sum %d, want 2 and -5", acc.n, acc.sum)
+	}
+	if got := acc.result(tds.AggSum); got != int64(-5) {
+		t.Errorf("sum = %v, want -5", got)
+	}
+	if got := acc.result(tds.AggAvg); got != int64(-2) {
+		t.Errorf("avg = %v, want -2 (cut toward zero)", got)
+	}
+	for _, v := range []any{2.5, "x", true} {
+		if handled, _ := acc.add(v); handled {
+			t.Errorf("add(%v) was handled", v)
+		}
+	}
+	if acc.n != 2 || acc.sum != -5 {
+		t.Errorf("a cell that is no whole number changed the sum: n %d sum %d", acc.n, acc.sum)
+	}
+}
+
+func TestACountStopsPastAnIntAndACountBigDoesNot(t *testing.T) {
+	for _, n := range []int64{0, 5, math.MaxInt32} {
+		if got, err := countResult(tds.AggCount, n); err != nil || got != n {
+			t.Errorf("COUNT of %d = %v, %v", n, got, err)
+		}
+	}
+	if _, err := countResult(tds.AggCount, math.MaxInt32+1); err == nil || numberOfErr(t, err) != 8115 || err.Error() != overflowOf(wcInt).Error() {
+		t.Errorf("COUNT of one past an int = %v, want Msg 8115 int", err)
+	}
+	if got, err := countResult(tds.AggCountBig, math.MaxInt32+1); err != nil || got != int64(math.MaxInt32+1) {
+		t.Errorf("COUNT_BIG of one past an int = %v, %v", got, err)
+	}
+}
+
+func TestASumClassOfACallIsReadOnlyWhereTheEngineHasTypes(t *testing.T) {
+	env := wholeEnv()
+	call := func(args ...*tds.ValueExpr) *tds.ValueExpr {
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "SUM", Args: args}
+	}
+	if got := env.aggClass(call(colOf("i"))); got != wcInt {
+		t.Errorf("SUM of an int column: class %d, want %d", got, wcInt)
+	}
+	if got := env.aggClass(call(colOf("b"))); got != wcBig {
+		t.Errorf("SUM of a bigint column: class %d, want %d", got, wcBig)
+	}
+	if got := env.aggClass(call(colOf("f"))); got != 0 {
+		t.Errorf("SUM of a float column: class %d, want 0", got)
+	}
+	if got := env.aggClass(call(colOf("i"), colOf("b"))); got != 0 {
+		t.Errorf("a call of two arguments: class %d, want 0", got)
+	}
+	if got := env.aggClass(call()); got != 0 {
+		t.Errorf("a call of no argument: class %d, want 0", got)
+	}
+	if got := (&Env{}).aggClass(call(colOf("i"))); got != 0 {
+		t.Errorf("an environment with no types: class %d, want 0", got)
+	}
+	if got := (&Env{}).aggClass(call(wholeLit(1))); got != 0 {
+		t.Errorf("an environment with no types, a literal argument: class %d, want 0", got)
+	}
+	var none *Env
+	if got := none.aggClass(call(colOf("i"))); got != 0 {
+		t.Errorf("no environment: class %d, want 0", got)
+	}
+}
+
+func TestAWindowSumIsSummedInTheClassOfItsArgumentOnlyOverWholeNumbers(t *testing.T) {
+	env := wholeEnv()
+	w := func(fn string, args ...*tds.ValueExpr) *tds.WindowSpec { return &tds.WindowSpec{Func: fn, Args: args} }
+	ints := []any{int64(1), nil, int64(3)}
+	cases := []struct {
+		name string
+		w    *tds.WindowSpec
+		vals []any
+		env  *Env
+		want wholeClass
+	}{
+		{"sum of an int", w("SUM", colOf("i")), ints, env, wcInt},
+		{"avg of a bigint", w("AVG", colOf("b")), ints, env, wcBig},
+		{"sum of a smallint", w("SUM", colOf("s")), ints, env, wcInt},
+		{"count", w("COUNT", colOf("i")), ints, env, 0},
+		{"sum of a float", w("SUM", colOf("f")), ints, env, 0},
+		{"a float cell", w("SUM", colOf("i")), []any{int64(1), 2.5}, env, 0},
+		{"two arguments", w("SUM", colOf("i"), colOf("b")), ints, env, 0},
+		{"no argument", w("SUM"), ints, env, 0},
+		{"no types", w("SUM", colOf("i")), ints, &Env{}, 0},
+		{"no types, a literal", w("SUM", wholeLit(1)), ints, &Env{}, 0},
+		{"no environment", w("SUM", colOf("i")), ints, nil, 0},
+	}
+	for _, c := range cases {
+		if got := windowSumClass(c.w, c.vals, c.env); got != c.want {
+			t.Errorf("%s: class %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestACountBoundIntoAnExpressionKeepsItsTypeOnlyWhereTheEngineHasTypes(t *testing.T) {
+	count := &tds.ValueExpr{Kind: tds.ValFunc, Func: "COUNT", Args: []*tds.ValueExpr{{Kind: tds.ValCol, Col: "*"}}}
+	big := &tds.ValueExpr{Kind: tds.ValFunc, Func: "COUNT_BIG", Args: []*tds.ValueExpr{{Kind: tds.ValCol, Col: "*"}}}
+	group := [][]any{{int64(1)}, {int64(2)}}
+	idx := map[string]int{"i": 0}
+	cases := []struct {
+		name string
+		call *tds.ValueExpr
+		env  *Env
+		cast string
+	}{
+		{"count with types", count, wholeEnv(), "INT"},
+		{"count_big with types", big, wholeEnv(), "BIGINT"},
+		{"count with no types", count, &Env{}, ""},
+		{"count with no environment", count, nil, ""},
+	}
+	for _, c := range cases {
+		got, err := bindAggregates(c.call, idx, group, c.env)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if c.cast == "" {
+			if got.Kind != tds.ValLit || got.Lit != int64(2) {
+				t.Errorf("%s: bound to %+v, want the literal 2", c.name, got)
+			}
+			continue
+		}
+		if got.Kind != tds.ValCast || got.Cast != c.cast || got.Left == nil || got.Left.Lit != int64(2) {
+			t.Errorf("%s: bound to %+v, want a CAST AS %s of 2", c.name, got, c.cast)
+		}
+	}
+}
+
+func TestAnIntegerColumnIsSummedWhicheverIntegerTypeABackendWritesItIn(t *testing.T) {
+	cells := []any{int64(5), int(5), int32(5), int16(5), int8(5), uint32(5), uint16(5), uint8(5)}
+	acc := wholeAcc{class: wcBig}
+	for _, v := range cells {
+		if handled, err := acc.add(v); !handled || err != nil {
+			t.Fatalf("add(%T) = %v, %v", v, handled, err)
+		}
+	}
+	if acc.sum != 40 || acc.n != 8 {
+		t.Errorf("sum %d over %d cells, want 40 over 8", acc.sum, acc.n)
+	}
+	for _, v := range []any{uint64(5), float32(5), "5", sqlvalue.NewDecimal(big.NewInt(5), 3, 0)} {
+		if handled, _ := acc.add(v); handled {
+			t.Errorf("add(%T) was handled", v)
+		}
+	}
+	w := &tds.WindowSpec{Func: "SUM", Args: []*tds.ValueExpr{colOf("i")}}
+	if got := windowSumClass(w, []any{int32(1), uint8(2), nil, int(3)}, wholeEnv()); got != wcInt {
+		t.Errorf("a window over integer cells of three Go types: class %d, want %d", got, wcInt)
 	}
 }

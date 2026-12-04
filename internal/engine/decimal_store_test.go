@@ -86,7 +86,7 @@ func TestTheTypesOfADecimalAggregateAndAUnionColumn(t *testing.T) {
 		{"SELECT SUM(price * 2) FROM items", types.Decimal, 38, 2},
 		{"SELECT SUM(price) * 2 FROM items", types.Decimal, 38, 2},
 		{"SELECT SUM(margin) FROM products", types.Decimal, 38, 2},
-		{"SELECT SUM(id) FROM items", types.Float64, 0, 0},
+		{"SELECT SUM(id) FROM items", types.Int64, 0, 0},
 		{"SELECT x FROM (VALUES (2.5), (10.25)) v(x)", types.Decimal, 4, 2},
 		{"SELECT x FROM (VALUES (1), (2.5)) v(x)", types.Decimal, 2, 1},
 		{"SELECT 2.5 + '1'", types.Decimal, 3, 1},

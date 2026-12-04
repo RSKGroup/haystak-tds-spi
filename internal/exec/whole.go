@@ -8,6 +8,7 @@ import (
 	"math/big"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
@@ -58,17 +59,13 @@ func kindOfClass(c wholeClass) types.Kind {
 	return types.Int64
 }
 
-// literalValue is the number an integer literal, or the minus of one, stands for; false for any other expression.
+// literalValue is the number an integer literal stands for; false for any other expression.
 func literalValue(ve *tds.ValueExpr) (int64, bool) {
-	switch {
-	case ve.Kind == tds.ValLit:
-		n, ok := ve.Lit.(int64)
-		return n, ok && ve.Dec == nil
-	case negatedLiteral(ve):
-		n, _ := ve.Right.Lit.(int64)
-		return -n, true
+	if ve.Kind != tds.ValLit || ve.LitType != nil {
+		return 0, false
 	}
-	return 0, false
+	n, ok := ve.Lit.(int64)
+	return n, ok && ve.Dec == nil
 }
 
 // classOf is the class SQL Server gives a whole-number operand: a literal by its value (an int where it fits one, else a bigint here), anything else by its static type, and a bigint where the engine cannot tell.
@@ -114,6 +111,105 @@ func wholeArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, e
 		return nil, true, overflowOf(class)
 	}
 	return n, true, nil
+}
+
+// sumClass is the class SQL Server sums and averages a whole-number type in: an int for a tinyint, a smallint and an int, a bigint for a bigint; 0 for any other type.
+func sumClass(t types.Type) wholeClass {
+	switch t.Kind {
+	case types.Int8, types.Int16, types.Int32:
+		return wcInt
+	case types.Int64:
+		return wcBig
+	}
+	return 0
+}
+
+// aggClasses is the sum class of each aggregate argument column of a select list, by the column's type.
+func aggClasses(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) map[string]wholeClass {
+	out := map[string]wholeClass{}
+	for _, it := range sel {
+		if it.Agg != tds.AggSum && it.Agg != tds.AggAvg {
+			continue
+		}
+		if i, ok := resolveCol(idx, it.Arg); ok {
+			out[it.Arg] = sumClass(cols[i].Type)
+		}
+	}
+	return out
+}
+
+// aggClass is the sum class of the argument of an aggregate call inside an expression, by its static type; 0 where the engine has no types to read.
+func (e *Env) aggClass(ve *tds.ValueExpr) wholeClass {
+	if e == nil || e.plans == nil || len(ve.Args) != 1 {
+		return 0
+	}
+	return sumClass(exprType(ve.Args[0], e.srcCols, e.srcIdx))
+}
+
+// wholeAcc is a running SUM of whole numbers in the type of its class: a sum that leaves the type is Msg 8115, and an AVG is that sum cut toward zero by the count.
+type wholeAcc struct {
+	class wholeClass
+	sum   int64
+	n     int64
+}
+
+// asWhole reads a cell of an integer column as the int64 the engine computes in, whichever integer type a backend wrote it in.
+func asWhole(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case int32:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	}
+	return 0, false
+}
+
+// add takes one cell; handled is false for a cell that is no whole number, which sends the aggregate to the float path.
+func (w *wholeAcc) add(v any) (handled bool, err error) {
+	if v == nil {
+		return true, nil
+	}
+	if x, whole := asWhole(v); whole {
+		s := w.sum + x
+		if b := wholeBounds[w.class]; (x > 0 && s < w.sum) || (x < 0 && s > w.sum) || s < b[0] || s > b[1] {
+			return true, overflowOf(w.class)
+		}
+		w.sum = s
+		w.n++
+		return true, nil
+	}
+	return false, nil
+}
+
+func (w *wholeAcc) result(fn tds.AggFunc) any {
+	if fn == tds.AggAvg {
+		return w.sum / w.n
+	}
+	return w.sum
+}
+
+// absOverflow is Msg 8115 for the ABS of the minimum of an int or a bigint, whose absolute value does not fit the type; a smallint and a tinyint widen to an int.
+func absOverflow(ve *tds.ValueExpr, args []any, env *Env) error {
+	if len(ve.Args) != 1 {
+		return nil
+	}
+	n, _ := args[0].(int64)
+	if class := env.classOf(ve.Args[0]); class >= wcInt && n == wholeBounds[class][0] {
+		return overflowOf(class)
+	}
+	return nil
 }
 
 var errBigOverflow = &sqlError{8115, "Arithmetic overflow error converting expression to data type bigint."}

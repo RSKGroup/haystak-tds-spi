@@ -55,9 +55,15 @@ func TestACastToADecimalThatDoesNotFitStopsAsSQLServerDoes(t *testing.T) {
 	}
 }
 
-// PARSE keeps answering NULL where its own error (9819) is not this engine's yet; the other conversion targets are as they were.
-func TestParseToADecimalThatDoesNotFitStaysNull(t *testing.T) {
-	for _, sql := range []string{"SELECT PARSE('1000' AS decimal(3,2))", "SELECT PARSE('abc' AS decimal(3,2))", "SELECT TRY_PARSE('abc' AS decimal(3,2))"} {
+func TestParseToADecimalThatDoesNotFitIs9819AndTryParseIsNull(t *testing.T) {
+	for _, sql := range []string{"SELECT PARSE('1000' AS decimal(3,2))", "SELECT PARSE('abc' AS decimal(3,2))"} {
+		_, err := runToError(sql)
+		var num interface{ SQLNumber() int }
+		if err == nil || !errors.As(err, &num) || num.SQLNumber() != 9819 || !strings.Contains(err.Error(), "into data type numeric using culture ''.") {
+			t.Errorf("%s: error %v, want Msg 9819", sql, err)
+		}
+	}
+	for _, sql := range []string{"SELECT TRY_PARSE('1000' AS decimal(3,2))", "SELECT TRY_PARSE('abc' AS decimal(3,2))"} {
 		if rows := qry(t, sql); rows[0][0] != nil {
 			t.Errorf("%s = %#v, want NULL", sql, rows[0][0])
 		}

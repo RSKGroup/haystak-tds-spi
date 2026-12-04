@@ -56,6 +56,9 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 
 	if isAggregate(q) {
+		if queryHasWindow(q) {
+			return aggWindows(cols, idx, filtered, q, env)
+		}
 		mCols, mRows, mSel, err := materializeAggArgs(cols, idx, filtered, q.Select, env)
 		if err != nil {
 			return nil, err
@@ -69,9 +72,12 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		return aggregate(gCols, indexCols(gCols), gRows, &q2, env)
 	}
 
-	wCols, wRows, wSel, err := materializeWindows(cols, idx, filtered, q.Select, env)
+	wCols, wRows, wSel, wOrder, err := materializeWindows(cols, idx, filtered, q.Select, q.OrderBy, env)
 	if err != nil {
 		return nil, err
+	}
+	if len(wCols) != len(cols) {
+		env.srcTypes(wCols, indexCols(wCols))
 	}
 	cols, filtered, idx = wCols, wRows, indexCols(wCols)
 
@@ -81,8 +87,8 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	cols, filtered, idx = mCols, mRows, indexCols(mCols)
 
-	if len(q.OrderBy) > 0 {
-		order := resolveOrderAliases(q.OrderBy, mSel)
+	if len(wOrder) > 0 {
+		order := resolveOrderAliases(wOrder, mSel)
 		if hasOrderExpr(order) {
 			var err error
 			cols, filtered, idx, order, err = materializeOrderExprs(cols, idx, filtered, order, env)
@@ -283,7 +289,7 @@ func pick(row []any, proj []int) []any {
 }
 
 // SubFn evaluates a correlated subquery against the current outer row.
-type SubFn func(outerRow []any, idx map[string]int, sub *tds.Query) ([][]any, error)
+type SubFn func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error)
 
 // Env carries query-time context the pure evaluator can't infer: the correlated-subquery runner plus
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
@@ -324,7 +330,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if sub == nil {
 			return truthFalse, nil
 		}
-		rows, err := sub(row, idx, p.Sub)
+		rows, err := sub(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}
@@ -348,7 +354,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if sub == nil {
 			return truthFalse, nil
 		}
-		rows, err := sub(row, idx, p.Sub)
+		rows, err := sub(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}

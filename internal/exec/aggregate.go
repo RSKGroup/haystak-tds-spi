@@ -55,7 +55,7 @@ func isAggregate(q *tds.Query) bool {
 		return true
 	}
 	for _, it := range q.Select {
-		if it.Agg != tds.AggNone || (it.Window == nil && hasAggCall(it.Expr)) {
+		if it.Agg != tds.AggNone || (it.Window == nil && hasAggCall(it.Expr)) || (it.Window != nil && specHasAgg(it.Window)) {
 			return true
 		}
 	}
@@ -70,6 +70,9 @@ func hasAggCall(ve *tds.ValueExpr) bool {
 	}
 	if ve.Kind == tds.ValFunc && aggFuncFromName(ve.Func) != tds.AggNone {
 		return true
+	}
+	if ve.Kind == tds.ValWindow {
+		return specHasAgg(ve.Window)
 	}
 	if hasAggCall(ve.Left) || hasAggCall(ve.Right) || hasAggCall(ve.Operand) || hasAggCall(ve.Else) {
 		return true
@@ -126,17 +129,17 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 					rows[i] = []any{v}
 				}
 			}
-			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg))
+			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), env.aggClass(ve))
 			if err != nil {
 				return nil, err
 			}
 			lit := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
-			if env == nil || env.srcCols == nil {
+			if env == nil || env.plans == nil {
 				return lit, nil
 			}
 			st := aggExprType(ve, env.srcCols, env.srcIdx)
-			if _, whole := v.(int64); whole && st.Kind == types.Int64 {
-				return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: lit}, nil // a bigint stays one when its value is small
+			if _, whole := v.(int64); whole && (st.Kind == types.Int64 || st.Kind == types.Int32) {
+				return &tds.ValueExpr{Kind: tds.ValCast, Cast: map[types.Kind]string{types.Int64: "BIGINT", types.Int32: "INT"}[st.Kind], Left: lit}, nil // a whole number keeps its type when its value is small
 			}
 			if _, when := v.(time.Time); when && st.Kind == types.Time && st.Name != "" {
 				return &tds.ValueExpr{Kind: tds.ValCast, Cast: strings.ToUpper(st.Name), CastLen: st.Scale, Left: lit}, nil // a date stays a date to a CAST or CONVERT
@@ -254,17 +257,22 @@ func aggExprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) t
 			}
 			return &c
 		case tds.AggSum, tds.AggAvg:
-			if len(v.Args) == 1 && v.Args[0].Kind == tds.ValCol {
-				if i, ok := resolveCol(idx, v.Args[0].Col); ok {
-					if t := sumType(aggFuncFromName(v.Func), cols[i].Type); t.Kind == types.Decimal {
-						zero := sqlvalue.NewDecimal(new(big.Int), t.Precision, t.Scale)
-						return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0), Dec: &zero}
-					}
+			if len(v.Args) == 1 {
+				switch t := sumType(aggFuncFromName(v.Func), exprType(v.Args[0], cols, idx)); t.Kind {
+				case types.Decimal:
+					zero := sqlvalue.NewDecimal(new(big.Int), t.Precision, t.Scale)
+					return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0), Dec: &zero}
+				case types.Int32:
+					return &tds.ValueExpr{Kind: tds.ValCast, Cast: "INT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
+				case types.Int64:
+					return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
 				}
 			}
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: float64(0)}
-		case tds.AggCount, tds.AggCountBig, tds.AggChecksumAgg, tds.AggApproxCountDistinct:
-			return &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}
+		case tds.AggCountBig, tds.AggApproxCountDistinct:
+			return &tds.ValueExpr{Kind: tds.ValCast, Cast: "BIGINT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
+		case tds.AggCount, tds.AggChecksumAgg:
+			return &tds.ValueExpr{Kind: tds.ValCast, Cast: "INT", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}}
 		case tds.AggMin, tds.AggMax:
 			if len(v.Args) > 0 && v.Args[0].Kind != tds.ValCol || len(v.Args) > 0 && v.Args[0].Col != "*" {
 				return stand(v.Args[0])
@@ -299,9 +307,10 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		sets = [][]string{q.GroupBy}
 	}
 
+	classes := aggClasses(cols, idx, q.Select)
 	var rowsOut []aggregated
 	for _, set := range sets {
-		setRows, err := groupOneSet(idx, rows, q.Select, set, universe, q.GroupByCaseSensitive, env)
+		setRows, err := groupOneSet(idx, rows, q.Select, set, universe, q.GroupByCaseSensitive, classes, env)
 		if err != nil {
 			return nil, err
 		}
@@ -561,7 +570,10 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 				name = it.Column[strings.LastIndex(it.Column, ".")+1:]
 			}
 		case tds.AggCount, tds.AggCountBig:
-			typ = types.Type{Kind: types.Int64}
+			typ = types.Type{Kind: types.Int32}
+			if it.Agg == tds.AggCountBig {
+				typ.Kind = types.Int64
+			}
 			if name == "" {
 				name = "count"
 			}
@@ -589,6 +601,9 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			}
 		case tds.AggChecksumAgg, tds.AggApproxCountDistinct:
 			typ = types.Type{Kind: types.Int64}
+			if it.Agg == tds.AggChecksumAgg {
+				typ.Kind = types.Int32
+			}
 			if name == "" {
 				name = "agg"
 			}
@@ -599,7 +614,7 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 }
 
 // groupOneSet aggregates rows over one grouping set; universe columns not in the set roll up to NULL.
-func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, caseSensitive []string, env *Env) ([]aggregated, error) {
+func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, caseSensitive []string, classes map[string]wholeClass, env *Env) ([]aggregated, error) {
 	setIdx := make([]int, 0, len(set))
 	setCols := make(map[string]bool, len(set))
 	exact := make([]bool, len(set))
@@ -637,7 +652,7 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 	}
 	out := make([]aggregated, 0, len(order))
 	for _, k := range order {
-		row, err := aggRowSet(idx, sel, groups[k], setCols, universe, env)
+		row, err := aggRowSet(idx, sel, groups[k], setCols, universe, classes, env)
 		if err != nil {
 			return nil, err
 		}
@@ -646,7 +661,7 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 	return out, nil
 }
 
-func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, universe map[string]bool, env *Env) ([]any, error) {
+func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, universe map[string]bool, classes map[string]wholeClass, env *Env) ([]any, error) {
 	out := make([]any, len(sel))
 	for j, it := range sel {
 		if gcols, isID, ok := groupingFn(it); ok {
@@ -671,7 +686,7 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 			}
 			continue
 		}
-		v, err := computeAgg(it.Agg, it.Arg, it.Sep, idx, rows, it.AggDist, uuidOperandOf(env, nil, it.Arg))
+		v, err := computeAgg(it.Agg, it.Arg, it.Sep, idx, rows, it.AggDist, uuidOperandOf(env, nil, it.Arg), classes[it.Arg])
 		if err != nil {
 			return nil, err
 		}
@@ -719,7 +734,7 @@ func groupingValue(gcols []string, isID bool, setCols map[string]bool) any {
 
 // computeAgg evaluates one aggregate function over a group's rows. arg is the column name ("*" or
 // "" for COUNT-all); idx is the pre-aggregation column index.
-func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid bool) (any, error) {
+func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid bool, class wholeClass) (any, error) {
 	if distinct && arg != "" && arg != "*" {
 		if i, ok := resolveCol(idx, arg); ok {
 			seen := make(map[string]bool, len(rows))
@@ -779,20 +794,21 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		}
 		return strings.Join(parts, sep), nil
 	case tds.AggCount, tds.AggCountBig:
-		if arg == "*" || arg == "" {
-			return int64(len(rows)), nil
-		}
-		i, ok := resolveCol(idx, arg)
-		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in COUNT", arg)
-		}
 		var n int64
-		for _, r := range rows {
-			if r[i] != nil {
-				n++
+		if arg == "*" || arg == "" {
+			n = int64(len(rows))
+		} else {
+			i, ok := resolveCol(idx, arg)
+			if !ok {
+				return nil, fmt.Errorf("exec: unknown column %q in COUNT", arg)
+			}
+			for _, r := range rows {
+				if r[i] != nil {
+					n++
+				}
 			}
 		}
-		return n, nil
+		return countResult(fn, n)
 	case tds.AggStdev, tds.AggStdevp, tds.AggVar, tds.AggVarp:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
@@ -835,16 +851,37 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		if out, ok, err := sumDecimals(fn, rows, i); ok {
 			return out, err
 		}
+		if class != 0 {
+			acc := wholeAcc{class: class}
+			whole := true
+			for _, r := range rows {
+				if handled, err := acc.add(r[i]); err != nil {
+					return nil, err
+				} else if !handled {
+					whole = false
+					break
+				}
+			}
+			if whole && acc.n > 0 {
+				return acc.result(fn), nil
+			}
+		}
 		var sum float64
 		var cnt int
+		finite := true
 		for _, r := range rows {
 			if r[i] != nil {
-				sum += toFloat(r[i])
+				f := toFloat(r[i])
+				finite = finite && !math.IsInf(f, 0) && !math.IsNaN(f)
+				sum += f
 				cnt++
 			}
 		}
 		if cnt == 0 {
 			return nil, nil
+		}
+		if finite && (math.IsInf(sum, 0) || math.IsNaN(sum)) {
+			return nil, floatOverflow("float")
 		}
 		if fn == tds.AggSum {
 			return sum, nil
@@ -910,8 +947,19 @@ func groupExprValue(idx map[string]int, group [][]any, ve *tds.ValueExpr, setCol
 	return evalValue(idx, row, bound, env)
 }
 
-// sumType is the type of SUM and AVG over a column: SQL Server keeps a decimal's scale (SUM is numeric(38, s), AVG numeric(38, max(6, s))), and any other column sums as a float.
+// countResult is a COUNT, an int that stops at its range as SQL Server stops it (Msg 8115), or a COUNT_BIG.
+func countResult(fn tds.AggFunc, n int64) (any, error) {
+	if fn == tds.AggCount && n > math.MaxInt32 {
+		return nil, overflowOf(wcInt)
+	}
+	return n, nil
+}
+
+// sumType is the type of SUM and AVG over a column: SQL Server keeps a decimal's scale (SUM is numeric(38, s), AVG numeric(38, max(6, s))), sums a tinyint, a smallint and an int as an int and a bigint as a bigint (an AVG of them is cut to a whole number), and any other column sums as a float.
 func sumType(fn tds.AggFunc, arg types.Type) types.Type {
+	if c := sumClass(arg); c != 0 {
+		return types.Type{Kind: kindOfClass(c)}
+	}
 	if arg.Kind == types.Decimal && arg.Precision > 0 {
 		if fn == tds.AggAvg {
 			return decimalType(sqlvalue.MaxPrecision, max(6, arg.Scale))

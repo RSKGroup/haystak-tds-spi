@@ -16,7 +16,7 @@ import (
 )
 
 // windowFuncs are the wired window functions; keep in lockstep with the applyWindow switch.
-var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "MIN", "MAX"}
+var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX"}
 
 // WindowFuncNames returns the wired window-function names, sorted.
 func WindowFuncNames() []string {
@@ -25,42 +25,52 @@ func WindowFuncNames() []string {
 	return out
 }
 
-// materializeWindows computes each window function (ROW_NUMBER/RANK/DENSE_RANK/LAG/LEAD) into a synthetic
-// appended column and rewrites the item to reference it, so projection picks it up like any other column.
-func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any, sel []tds.SelectItem, env *Env) ([]catalog.Column, [][]any, []tds.SelectItem, error) {
-	has := false
-	for _, it := range sel {
-		if it.Window != nil {
-			has = true
-			break
+// materializeWindows computes each window function of the select list and the ORDER BY, however deep in an expression, into a synthetic appended column and rewrites its place to read that column, so projection and the expressions around it pick it up like any other column.
+func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any, sel []tds.SelectItem, order []tds.OrderItem, env *Env) ([]catalog.Column, [][]any, []tds.SelectItem, []tds.OrderItem, error) {
+	var lift windowLift
+	newSel := make([]tds.SelectItem, len(sel))
+	for k, it := range sel {
+		switch {
+		case it.Window != nil:
+			newSel[k] = tds.SelectItem{Column: lift.add(it.Window), Alias: it.Alias}
+		case it.Expr != nil:
+			it.Expr = lift.value(it.Expr)
+			newSel[k] = it
+		default:
+			newSel[k] = it
 		}
 	}
-	if !has {
-		return cols, rows, sel, nil
+	newOrder := order
+	for i, o := range order {
+		if o.Expr == nil {
+			continue
+		}
+		if e := lift.value(o.Expr); e != o.Expr {
+			if &newOrder[0] == &order[0] {
+				newOrder = append([]tds.OrderItem{}, order...)
+			}
+			newOrder[i].Expr = e
+		}
+	}
+	if len(lift.defs) == 0 {
+		return cols, rows, sel, order, nil
 	}
 	newCols := append([]catalog.Column{}, cols...)
-	newSel := make([]tds.SelectItem, len(sel))
 	out := make([][]any, len(rows))
 	for r := range rows {
 		out[r] = append([]any{}, rows[r]...)
 	}
-	for k, it := range sel {
-		if it.Window == nil {
-			newSel[k] = it
-			continue
-		}
-		vals, err := computeWindow(it.Window, idx, rows, env)
+	for _, d := range lift.defs {
+		vals, err := computeWindow(d.spec, idx, rows, env)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		name := fmt.Sprintf("__win%d", k)
-		newCols = append(newCols, catalog.Column{Name: name, Type: windowColType(it.Window, cols, idx)})
+		newCols = append(newCols, catalog.Column{Name: d.name, Type: windowColType(d.spec, cols, idx)})
 		for r := range out {
 			out[r] = append(out[r], vals[r])
 		}
-		newSel[k] = tds.SelectItem{Column: name, Alias: it.Alias}
 	}
-	return newCols, out, newSel, nil
+	return newCols, out, newSel, newOrder, nil
 }
 
 func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int) types.Type {
@@ -74,6 +84,8 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 			return exprType(w.Args[0], cols, idx)
 		}
 	case "COUNT":
+		return types.Type{Kind: types.Int32}
+	case "COUNT_BIG":
 		return types.Type{Kind: types.Int64}
 	case "SUM", "AVG":
 		if len(w.Args) > 0 {
@@ -155,8 +167,8 @@ func orderMembers(members []int, rows [][]any, idx map[string]int, order []tds.O
 	}
 	sort.SliceStable(pairs, func(a, b int) bool {
 		for j, o := range order {
-			c, ok := compareCS(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive)
-			if !ok || c == 0 {
+			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false)
+			if c == 0 {
 				continue
 			}
 			if o.Desc {
@@ -315,7 +327,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 		}
 	case "PERCENTILE_CONT", "PERCENTILE_DISC":
 		return percentileWindow(w, members, rows, idx, out)
-	case "SUM", "AVG", "COUNT", "MIN", "MAX":
+	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX":
 		return aggWindow(w, members, rows, idx, env, out)
 	default:
 		return fmt.Errorf("exec: unsupported window function %q", w.Func)
@@ -388,10 +400,42 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 		}
 		return nil
 	}
+	if class := windowSumClass(w, vals, env); class != 0 {
+		fn := tds.AggSum
+		if w.Func == "AVG" {
+			fn = tds.AggAvg
+		}
+		acc := wholeAcc{class: class}
+		next := 0
+		for p, m := range members {
+			for ; next <= ends[p]; next++ {
+				if _, err := acc.add(vals[next]); err != nil {
+					return err
+				}
+			}
+			if acc.n > 0 {
+				out[m] = acc.result(fn)
+			}
+		}
+		return nil
+	}
 	for p, m := range members {
 		out[m] = aggregateOver(w.Func, vals[:ends[p]+1], countStar)
 	}
 	return nil
+}
+
+// windowSumClass is the class a SUM or AVG window sums its whole-number argument in, by the argument's static type; 0 for any other call, a count, or a cell that is no whole number.
+func windowSumClass(w *tds.WindowSpec, vals []any, env *Env) wholeClass {
+	if (w.Func != "SUM" && w.Func != "AVG") || len(w.Args) != 1 || env == nil || env.plans == nil {
+		return 0
+	}
+	for _, v := range vals {
+		if _, whole := asWhole(v); v != nil && !whole {
+			return 0
+		}
+	}
+	return sumClass(exprType(w.Args[0], env.srcCols, env.srcIdx))
 }
 
 // decimalCells says every value of a partition that is not NULL is a decimal and one is: the window then sums them exactly, as the plain aggregate does.
@@ -411,7 +455,7 @@ func decimalCells(vals []any) bool {
 
 func aggregateOver(fn string, vals []any, countStar bool) any {
 	switch fn {
-	case "COUNT":
+	case "COUNT", "COUNT_BIG":
 		n := int64(0)
 		for _, v := range vals {
 			if countStar || v != nil {
@@ -521,6 +565,12 @@ func keysEqual(a, b []any, order []tds.OrderItem) bool {
 		return false
 	}
 	for i := range a {
+		if a[i] == nil || b[i] == nil {
+			if a[i] != nil || b[i] != nil {
+				return false
+			}
+			continue
+		}
 		exact := i < len(order) && order[i].CaseSensitive
 		if c, ok := compareCS(a[i], b[i], exact); !ok || c != 0 {
 			return false

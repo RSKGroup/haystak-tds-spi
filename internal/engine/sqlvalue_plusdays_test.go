@@ -46,7 +46,7 @@ func TestDatetimePlusANumberIsNullWhereSQLServerHasNoDate(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT made + NULL FROM items",
 		"SELECT CAST('9999-12-31' AS datetime) + 1",
-		"SELECT CAST('0001-01-01' AS datetime) - 1",
+		"SELECT made - 800000 FROM items",
 		"SELECT made + 1000000000000 FROM items",
 	} {
 		if rows := qry(t, sql); rows[0][0] != nil {
@@ -71,9 +71,17 @@ func TestDatetimePlusANumberInAPredicateAndASort(t *testing.T) {
 	}
 }
 
-// SQL Server answers a date for 1 - datetime (1145 (b), not built here): the gateway keeps its NULL.
-func TestANumberMinusADatetimeStaysNull(t *testing.T) {
-	if rows := qry(t, "SELECT 1 - made FROM items"); rows[0][0] != nil {
-		t.Errorf("1 - made = %#v, want NULL", rows[0][0])
+// 1 - datetime is the datetime 1900-01-02 minus the datetime, a datetime that many days from 1900-01-01 (SQL Server: 1773-07-25 for 2026-06-10).
+func TestANumberMinusADatetimeIsADatetime(t *testing.T) {
+	rs, err := engine.Query(context.Background(), inmem.New(), "SELECT 1 - made FROM items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := rs.Columns()[0].Type.Kind; k != types.Time {
+		t.Errorf("column kind %v, want Time", k)
+	}
+	rows := collect(t, rs)
+	if got, ok := rows[0][0].(time.Time); !ok || !got.Equal(time.Date(1773, 7, 25, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("1 - made = %#v, want 1773-07-25", rows[0][0])
 	}
 }

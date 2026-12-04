@@ -3,6 +3,8 @@
 
 package tdstest
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+
 // Aggregates run over sys.types, a static 20-row catalog with schema_id=4 on every backend, so the
 // results are exact and backend-independent (variance/stdev of a constant column is 0).
 var aggregateCases = []Case{
@@ -30,4 +32,17 @@ var aggregateCases = []Case{
 	{Name: "agg/max-of-a-date-keeps-its-type", SQL: "SELECT CAST(MAX(d) AS varchar(30)) FROM (VALUES (CAST('2026-03-06' AS date)), (CAST('2025-01-02' AS date))) v(d)", Want: []any{"2026-03-06"}},
 	{Name: "agg/min-of-a-datetimeoffset-keeps-its-type", SQL: "SELECT CAST(MIN(d) AS varchar(40)) FROM (VALUES (CAST('2026-03-06 16:25:13.5 +05:00' AS datetimeoffset(2))), (CAST('2025-01-02 03:04:05 -03:30' AS datetimeoffset(2)))) v(d)", Want: []any{"2025-01-02 03:04:05.00 -03:30"}},
 	{Name: "agg/max-of-a-time-keeps-its-scale", SQL: "SELECT CAST(MAX(d) AS varchar(30)) FROM (VALUES (CAST('16:25:13.123' AS time(2))), (CAST('03:04:05' AS time(2)))) v(d)", Want: []any{"16:25:13.12"}},
+	{Name: "agg/count-is-an-int", SQL: "SELECT COUNT(*) FROM sys.types", Check: checks(wantType(types.Int32, ""), firstCol("20"))},
+	{Name: "agg/count_big-is-a-bigint", SQL: "SELECT COUNT_BIG(*) FROM sys.types", Check: checks(wantType(types.Int64, ""), firstCol("20"))},
+	{Name: "agg/sum-of-an-int-is-an-int", SQL: "SELECT SUM(x) FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int)), (CAST(NULL AS int))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("13"))},
+	{Name: "agg/sum-of-a-smallint-is-an-int", SQL: "SELECT SUM(x) FROM (VALUES (CAST(30000 AS smallint)), (CAST(30000 AS smallint))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("60000"))},
+	{Name: "agg/avg-of-an-int-is-cut-to-an-int", SQL: "SELECT AVG(x) FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int)), (CAST(NULL AS int))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("6"))},
+	{Name: "agg/avg-of-an-int-is-cut-toward-zero", SQL: "SELECT AVG(x) FROM (VALUES (CAST(-5 AS int)), (CAST(-8 AS int))) v(x)", Check: checks(wantType(types.Int32, ""), firstCol("-6"))},
+	{Name: "agg/sum-of-a-bigint-is-a-bigint", SQL: "SELECT SUM(x) FROM (VALUES (CAST(5000000000 AS bigint)), (CAST(1 AS bigint))) v(x)", Check: checks(wantType(types.Int64, ""), firstCol("5000000001"))},
+	{Name: "agg/sum-of-a-float-stays-a-float", SQL: "SELECT SUM(x) FROM (VALUES (CAST(2.5 AS float)), (CAST(5 AS float))) v(x)", Check: checks(wantType(types.Float64, ""), firstCol("7.5"))},
+	{Name: "agg/sum-of-an-int-past-an-int-overflows", SQL: "SELECT SUM(x) FROM (VALUES (CAST(2147483647 AS int)), (CAST(1 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Name: "agg/avg-of-an-int-past-an-int-overflows", SQL: "SELECT AVG(x) FROM (VALUES (CAST(2147483647 AS int)), (CAST(2147483647 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Name: "agg/sum-of-a-bigint-past-a-bigint-overflows", SQL: "SELECT SUM(x) FROM (VALUES (CAST(9223372036854775807 AS bigint)), (CAST(1 AS bigint))) v(x)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
+	{Name: "agg/sum-of-an-int-times-a-number-past-an-int-overflows", SQL: "SELECT SUM(x) * 1000000000 FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Name: "agg/count-beside-a-decimal-counts-an-int", SQL: "SELECT COUNT(*) * 1.0 FROM sys.types", Check: checks(wantDecimal(13, 1), firstCol("20.0"))},
 }

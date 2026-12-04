@@ -194,7 +194,7 @@ func isConst(ve *tds.ValueExpr) bool {
 		return true
 	}
 	switch ve.Kind {
-	case tds.ValCol, tds.ValSubquery:
+	case tds.ValCol, tds.ValSubquery, tds.ValWindow:
 		return false
 	case tds.ValFunc:
 		if aggFuncFromName(ve.Func) != tds.AggNone || slices.Contains(envScalars, ve.Func) || strings.HasPrefix(ve.Func, "@@") {
@@ -246,6 +246,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := wholeArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
+		if out, ok, err := floatArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		return evalBinary(ve.Op, l, r), nil
 	case tds.ValFunc:
 		args := make([]any, len(ve.Args))
@@ -259,6 +262,17 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err := tzoffsetOfAColumn(ve); err != nil {
 			return nil, err
 		}
+		if ve.Func == "ABS" {
+			if err := absOverflow(ve, args, env); err != nil {
+				return nil, err
+			}
+		}
+		if ve.Func == "CHOOSE" && len(args) > 0 {
+			var err error
+			if args[0], err = chooseIndex(ve.Args[0], args[0], env); err != nil {
+				return nil, err
+			}
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			textArgs(ve.Args, args, pos, env)
 		}
@@ -266,7 +280,10 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err, raised := out.(error); raised {
 			return nil, err
 		}
-		if ve.Func == "ISNULL" || ve.Func == "COALESCE" {
+		if err := floatFuncError(ve.Func, args, out); err != nil {
+			return nil, err
+		}
+		if ve.Func == "ISNULL" || ve.Func == "COALESCE" || ve.Func == "CHOOSE" {
 			return env.chosen(ve, out)
 		}
 		return out, nil
@@ -314,7 +331,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if ve.Sub == nil || env == nil || env.Sub == nil {
 			return nil, nil
 		}
-		rows, err := env.Sub(row, idx, ve.Sub)
+		rows, err := env.Sub(row, idx, env.srcCols, ve.Sub)
 		if err != nil {
 			return nil, err
 		}
@@ -322,6 +339,8 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			return rows[0][0], nil
 		}
 		return nil, nil
+	case tds.ValWindow:
+		return nil, errWindowPlacement
 	}
 	return nil, nil
 }
@@ -387,6 +406,9 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	if ve.Op != "+" && ve.Op != "-" {
 		return nil, false, nil
 	}
+	if out, ok, err := timeDifference(ve, l, r, env); ok {
+		return out, true, err
+	}
 	t, tok := l.(time.Time)
 	timeSide, numSide, n := ve.Left, ve.Right, r
 	if !tok {
@@ -418,6 +440,27 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	return res, true, nil
 }
 
+// typeName is the SQL name of a number type, "" for any other.
+func typeName(t types.Type) string {
+	switch {
+	case t.Name != "" && isNumberType(t.Kind):
+		return strings.ToLower(t.Name)
+	case t.Kind == types.Int8:
+		return "tinyint"
+	case t.Kind == types.Int16:
+		return "smallint"
+	case t.Kind == types.Int32:
+		return "int"
+	case t.Kind == types.Int64:
+		return "bigint"
+	case t.Kind == types.Decimal:
+		return "decimal"
+	case t.Kind == types.Float64:
+		return "float"
+	}
+	return ""
+}
+
 // numberTypeName is the SQL type of a number operand as error 206 names it: the type a cast or a column declares, else the one SQL Server gives the literal or the value (int, bigint, numeric or float).
 func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 	switch ve.Kind {
@@ -425,6 +468,12 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 		switch c := strings.ToLower(ve.Cast); c {
 		case "tinyint", "smallint", "int", "bigint", "real", "float", "money", "smallmoney", "decimal", "numeric":
 			return c
+		}
+	case tds.ValLit:
+		if ve.LitType != nil {
+			if name := typeName(*ve.LitType); name != "" {
+				return name
+			}
 		}
 	case tds.ValCol:
 		if env != nil && env.colType != nil {
@@ -886,6 +935,9 @@ func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
 func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
 	switch ve.Kind {
 	case tds.ValLit:
+		if ve.LitType != nil {
+			return *ve.LitType
+		}
 		switch n := ve.Lit.(type) {
 		case nil:
 			return types.Type{Kind: types.Unknown, Nullable: true} // untyped NULL — ISNULL/COALESCE takes the other arg's type
@@ -921,6 +973,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
 			return t
 		}
+		if t, ok := timeDifferenceType(ve.Op, lt, rt); ok {
+			return t
+		}
 		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
 			return decimalType(p, s)
 		}
@@ -933,6 +988,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 		}
 		return types.Type{Kind: types.Int64}
+	case tds.ValWindow:
+		return windowColType(ve.Window, cols, idx)
 	case tds.ValFunc:
 		switch ve.Func {
 		case "LEN", "DATALEN", "YEAR", "MONTH", "DAY":
@@ -948,6 +1005,12 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 			if serverPropertyArg(ve.Args) == "RESOURCELASTUPDATEDATETIME" {
 				return types.Type{Kind: types.Time}
+			}
+		case "MAX", "MIN":
+			if len(ve.Args) == 1 && ve.Args[0].Kind != tds.ValLit {
+				if t := exprType(ve.Args[0], cols, idx); t.Kind == types.Time {
+					return t
+				}
 			}
 		case "GETDATE", "GETUTCDATE":
 			return types.Type{Kind: types.Time, Name: "datetime"}
@@ -983,19 +1046,23 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Int64}
 		case "ABS":
 			if len(ve.Args) == 1 {
-				return exprType(ve.Args[0], cols, idx)
+				t := exprType(ve.Args[0], cols, idx)
+				if t.Kind == types.Int8 || t.Kind == types.Int16 {
+					return types.Type{Kind: types.Int32}
+				}
+				return t
 			}
 		case "ROUND", "SIGN", "POWER":
 			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
 				return decimalType(p, s)
 			}
-		case "ISNULL", "COALESCE":
+		case "ISNULL", "COALESCE", "CHOOSE":
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
-			if len(ve.Args) > 0 {
-				t := exprType(ve.Args[0], cols, idx)
-				for _, a := range ve.Args[1:] {
+			if branches := branchesOf(ve); len(branches) > 0 {
+				t := exprType(branches[0], cols, idx)
+				for _, a := range branches[1:] {
 					t = widerType(t, exprType(a, cols, idx))
 				}
 				return t
@@ -1019,16 +1086,24 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCast:
 		switch ve.Cast {
-		case "INT", "SMALLINT", "TINYINT":
+		case "INT":
 			return types.Type{Kind: types.Int32}
+		case "SMALLINT":
+			return types.Type{Kind: types.Int16}
+		case "TINYINT":
+			return types.Type{Kind: types.Int8}
 		case "BIT":
 			return types.Type{Kind: types.Bool}
 		case "BIGINT":
 			return types.Type{Kind: types.Int64}
 		case "DECIMAL", "NUMERIC":
 			return decimalType(ve.CastPrec, ve.CastScale)
-		case "FLOAT", "REAL", "MONEY", "SMALLMONEY":
+		case "REAL":
+			return types.Type{Kind: types.Float64, Name: "real"}
+		case "FLOAT":
 			return types.Type{Kind: types.Float64}
+		case "MONEY", "SMALLMONEY":
+			return types.Type{Kind: types.Float64, Name: strings.ToLower(ve.Cast)}
 		case "DATE":
 			return types.Type{Kind: types.Time, Name: "date"}
 		case "DATETIME", "SMALLDATETIME":

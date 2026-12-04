@@ -698,6 +698,9 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 	if err != nil {
 		return tds.SelectItem{}, err
 	}
+	if ve.Kind == tds.ValWindow {
+		return tds.SelectItem{Window: ve.Window, Alias: aliasOr(leadAlias, p.optAlias())}, nil
+	}
 	if ve.Kind == tds.ValFunc && p.peekIs("WITHIN") {
 		win, err := p.withinGroupWindow(ve)
 		if err != nil {
@@ -729,7 +732,25 @@ func (p *parser) aggIsOperand() bool {
 		case tRParen:
 			depth--
 			if depth == 0 {
-				n := p.toks[i+1]
+				j := i + 1
+				if j < len(p.toks)-1 && p.toks[j].kind == tIdent && strings.EqualFold(p.toks[j].text, "OVER") && p.toks[j+1].kind == tLParen {
+					d := 0
+					for j++; j < len(p.toks)-1; j++ {
+						if p.toks[j].kind == tLParen {
+							d++
+						} else if p.toks[j].kind == tRParen {
+							d--
+							if d == 0 {
+								break
+							}
+						}
+					}
+					j++
+					if j >= len(p.toks) {
+						return false
+					}
+				}
+				n := p.toks[j]
 				return n.kind == tStar || (n.kind == tOp && len(n.text) == 1 && strings.Contains("+-/%&|^", n.text))
 			}
 		}
@@ -865,11 +886,14 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		if err != nil {
 			return nil, err
 		}
+		if n, whole := f.Lit.(int64); whole && f.Dec == nil {
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // the minus of an int is the constant it names; a written 0 - n stays a subtraction
+		}
 		if f.Kind == tds.ValLit && f.Dec != nil {
 			neg := f.Dec.Neg()
 			if n, whole := f.Lit.(int64); whole {
-				if -n >= math.MinInt32 && -n <= math.MaxInt32 {
-					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int
+				if n == -math.MinInt32 {
+					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int, however many zeros it is written with
 				}
 				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg}, nil
 			}
@@ -891,6 +915,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 	case t.kind == tKeyword && p.peekN(1).kind == tLParen:
 		// a reserved keyword that doubles as a function (LEFT/RIGHT/...), disambiguated by the '('
 		return p.funcCall(strings.ToUpper(t.text))
+	case p.isKeyword("CURRENT_TIMESTAMP"):
+		p.next()
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "GETDATE"}, nil
 	case t.kind == tLParen:
 		p.next()
 		if p.isKeyword("SELECT") {
@@ -927,9 +954,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 				ve.Dec = &d
 			}
 		}
-		if n, whole := v.(int64); whole && t.kind == tNumber && !strings.ContainsAny(t.text, "xX.") && (n > math.MaxInt32 || n < math.MinInt32) {
-			d := sqlvalue.WholeDecimal(n, len(strings.TrimLeft(t.text, "0")))
-			ve.Dec = &d // an integer past an int is a numeric of its digits, as in SQL Server; Lit stays the int for a backend that filters on it
+		if n, whole := v.(int64); whole && t.kind == tNumber && !strings.ContainsAny(t.text, "xX.") && (n > math.MaxInt32 || n < math.MinInt32 || len(t.text) > maxIntLiteralText) {
+			d := sqlvalue.WholeDecimal(n, max(len(strings.TrimLeft(t.text, "0")), 1))
+			ve.Dec = &d // an integer past an int, or written in more than 11 characters, is a numeric of its digits, as in SQL Server; Lit stays the int for a backend that filters on it
 		}
 		return ve, nil
 	case p.identLike():
@@ -959,7 +986,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		if (strings.EqualFold(t.text, "PARSE") || strings.EqualFold(t.text, "TRY_PARSE")) && p.peekN(1).kind == tLParen {
 			ve, err := p.castExpr() // PARSE(expr AS type) shares CAST's shape
 			if ve != nil {
-				ve.Try = true
+				ve.Parse, ve.Try = true, strings.EqualFold(t.text, "TRY_PARSE")
 			}
 			return ve, err
 		}
@@ -1093,7 +1120,32 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 		return nil, fmt.Errorf("tsql: expected ')' after function args, got %q", p.peek().text)
 	}
 	p.next()
-	return &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}, nil
+	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
+	if p.peekIs("OVER") || p.peekIs("WITHIN") {
+		return p.windowValue(fn)
+	}
+	return fn, nil
+}
+
+// windowValue reads the OVER clause (and the WITHIN GROUP of an ordered-set aggregate) after a function call, so a window function is a value that arithmetic, CAST and CASE can wrap.
+func (p *parser) windowValue(fn *tds.ValueExpr) (*tds.ValueExpr, error) {
+	if fn.AggDist {
+		return nil, fmt.Errorf("tsql: use of DISTINCT is not allowed with the OVER clause")
+	}
+	if len(fn.Args) == 1 && fn.Args[0].Kind == tds.ValCol && fn.Args[0].Col == "*" {
+		fn = &tds.ValueExpr{Kind: tds.ValFunc, Func: fn.Func}
+	}
+	var win *tds.WindowSpec
+	var err error
+	if p.peekIs("WITHIN") {
+		win, err = p.withinGroupWindow(fn)
+	} else {
+		win, err = p.overClause(fn)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tds.ValueExpr{Kind: tds.ValWindow, Window: win}, nil
 }
 
 func (p *parser) caseExpr() (*tds.ValueExpr, error) {
@@ -2045,6 +2097,14 @@ func (p *parser) literal() (any, error) {
 		p.next()
 		return nil, nil
 	}
+	if p.peek().kind == tOp && p.peek().text == "-" && p.peekN(1).kind == tNumber {
+		p.next()
+		v, err := p.literal()
+		if err != nil {
+			return nil, err
+		}
+		return negated(v), nil
+	}
 	t := p.peek()
 	switch t.kind {
 	case tString:
@@ -2060,6 +2120,11 @@ func (p *parser) literal() (any, error) {
 			return f, nil
 		}
 		if strings.Contains(t.text, ".") {
+			if _, _, plain := sqlvalue.ParseExact(t.text); plain {
+				if _, ok := sqlvalue.ParseDecimal(t.text); !ok {
+					return nil, &outOfRange{t.text}
+				}
+			}
 			f, err := strconv.ParseFloat(t.text, 64)
 			if err != nil {
 				return nil, err
@@ -2083,6 +2148,22 @@ func (p *parser) literal() (any, error) {
 	}
 }
 
+// maxIntLiteralText is the longest an integer literal is written, zeros included, and still read as an int.
+const maxIntLiteralText = 11
+
+// negated is the minus of a number literal.
+func negated(v any) any {
+	switch x := v.(type) {
+	case int64:
+		return -x
+	case float64:
+		return -x
+	case sqlvalue.Decimal:
+		return x.Neg()
+	}
+	return v
+}
+
 // isExponent is a number token with an exponent (1e3, 1.5E-2), which is a float; a hex literal is not.
 func isExponent(text string) bool {
 	return strings.ContainsAny(text, "eE") && !strings.HasPrefix(text, "0x") && !strings.HasPrefix(text, "0X")
@@ -2096,7 +2177,7 @@ func (e *floatRange) Error() string {
 }
 func (e *floatRange) SQLNumber() int { return 168 }
 
-// outOfRange is SQL Server's error 1007 for a number of more than 38 digits.
+// outOfRange is SQL Server's error 1007 for a number of more than 38 digits, written as it was written.
 type outOfRange struct{ text string }
 
 func (e *outOfRange) Error() string {
@@ -2110,7 +2191,7 @@ func bigWhole(text string, parseErr error) (any, error) {
 		return nil, parseErr
 	}
 	if len(strings.TrimLeft(text, "0")) > sqlvalue.MaxPrecision {
-		return nil, &outOfRange{strings.TrimLeft(text, "0")}
+		return nil, &outOfRange{text}
 	}
 	d, ok := sqlvalue.ParseDecimal(text)
 	if !ok {

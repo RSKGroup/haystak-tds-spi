@@ -42,7 +42,7 @@ var keywords = map[string]bool{
 	"UNION": true, "ALL": true, "INTERSECT": true, "EXCEPT": true,
 	"INSERT": true, "INTO": true, "VALUES": true, "UPDATE": true, "SET": true,
 	"DELETE": true, "CREATE": true, "DROP": true, "TABLE": true, "DATABASE": true,
-	"ALTER": true, "ADD": true, "COLUMN": true,
+	"ALTER": true, "ADD": true, "COLUMN": true, "CURRENT_TIMESTAMP": true,
 }
 
 // nonReserved keywords also parse as identifiers (e.g. a column named first).
@@ -72,6 +72,14 @@ func lex(s string) ([]token, error) {
 		case c == ',':
 			toks = append(toks, token{tComma, ","})
 			i++
+		case c == '.' && i+1 < n && isDigit(s[i+1]) && (len(toks) == 0 || toks[len(toks)-1].kind != tIdent):
+			j := i + 1
+			for j < n && isDigit(s[j]) {
+				j++
+			}
+			j = exponentEnd(s, j)
+			toks = append(toks, token{tNumber, s[i:j]})
+			i = j
 		case c == '.':
 			toks = append(toks, token{tDot, "."})
 			i++

@@ -3,7 +3,10 @@
 
 package tds
 
-import "github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+import (
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
 
 // Op is a predicate comparison or membership operator.
 type Op int
@@ -106,6 +109,7 @@ const (
 	ValCase
 	ValCast
 	ValSubquery
+	ValWindow // a window function call inside an expression: Window holds the call and its OVER clause
 )
 
 // ValueExpr is a scalar select-list expression: column, literal, arithmetic, function,
@@ -123,13 +127,16 @@ type ValueExpr struct {
 	Whens     []CaseWhen        // ValCase
 	Else      *ValueExpr        // ValCase
 	Dec       *sqlvalue.Decimal // ValLit: the exact value of a decimal literal such as 2.50, whose Lit is the nearest float64
+	LitType   *types.Type       // ValLit: the SQL type of a value bound from a column or a sub-select, which a backend filter ignores
 	Cast      string            // ValCast: target type name (INT, VARCHAR, ...)
 	CastLen   int               // ValCast: string length (30 if not given, 0 for MAX), or time/datetime2/datetimeoffset scale; style is Args[0]
 	CastPrec  int               // ValCast to DECIMAL or NUMERIC: the precision (18 if not given)
 	CastScale int               // ValCast to DECIMAL or NUMERIC: the scale (0 if not given)
-	Try       bool              // ValCast: TRY_CAST, TRY_CONVERT, PARSE or TRY_PARSE, a value that does not convert is NULL where CAST and CONVERT raise
+	Try       bool              // ValCast: TRY_CAST, TRY_CONVERT or TRY_PARSE, a value that does not convert is NULL where CAST and CONVERT raise
+	Parse     bool              // ValCast: PARSE or TRY_PARSE, which read a text as .NET does and raise Msg 9819 where a CAST raises its own error
 	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
 	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
+	Window    *WindowSpec       // ValWindow: the window function call, as in x * 100.0 / SUM(x) OVER ()
 }
 
 // CaseWhen is one WHEN arm of a CASE expression.
