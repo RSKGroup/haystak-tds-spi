@@ -87,7 +87,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	cols, filtered, idx = mCols, mRows, indexCols(mCols)
 
 	if len(wOrder) > 0 {
-		order := resolveOrderAliases(wOrder, mSel)
+		order := resolveOrdinals(resolveOrderAliases(wOrder, mSel), cols, idx, mSel)
 		if hasOrderExpr(order) {
 			var err error
 			cols, filtered, idx, order, err = materializeOrderExprs(cols, idx, filtered, order, env)
@@ -277,6 +277,32 @@ func resolveOrderAliases(order []tds.OrderItem, sel []tds.SelectItem) []tds.Orde
 		}
 	}
 	return out
+}
+
+// A position the parser could not name (an expression, a window, a constant or a star has no column of its own) is the column at that position of the projection.
+func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) []tds.OrderItem {
+	var proj []int
+	var projected bool
+	for i, o := range order {
+		if o.Ordinal <= 0 || o.Column != "" || o.Expr != nil {
+			continue
+		}
+		if !projected {
+			_, p, err := projectItems(cols, idx, sel)
+			if err != nil {
+				return order
+			}
+			proj, projected = p, true
+		}
+		if o.Ordinal > len(proj) {
+			continue
+		}
+		at := proj[o.Ordinal-1]
+		if j, ok := resolveCol(idx, cols[at].Name); ok && j == at {
+			order[i].Column = cols[at].Name
+		}
+	}
+	return order
 }
 
 func pick(row []any, proj []int) []any {
