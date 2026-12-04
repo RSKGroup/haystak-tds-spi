@@ -1844,7 +1844,23 @@ func probeValue(e, db string, spid int) (any, bool) {
 	if !isProbeScalar(name) {
 		return nil, false
 	}
+	if strings.Contains(e, "(") && !tsql.CallCount(name, probeArgCount(e)) {
+		return nil, false // a wrong count of arguments is the parser's error
+	}
 	return functions.Eval(name, args)
+}
+
+// probeArgCount is how many arguments the bare call e passes.
+func probeArgCount(e string) int {
+	i := strings.IndexByte(e, '(')
+	inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(e[i+1:]), ")"))
+	switch {
+	case inner == "":
+		return 0
+	case hasTopLevelComma(inner):
+		return 1 + strings.Count(inner, ",")
+	}
+	return 1
 }
 
 // probeCall splits a bare scalar into a function name + optional single string argument:

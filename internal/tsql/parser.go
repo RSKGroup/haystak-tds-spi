@@ -389,10 +389,12 @@ type parser struct {
 	callName   string // the function name as the statement wrote it, set where a call is read
 	windowName string // callName of the call whose OVER is read next, which the window's error messages repeat
 
-	bindErr  error // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
-	frameErr error // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
-	orderErr error // the first nested query with an ORDER BY and no TOP or OFFSET (1033), which SQL Server raises before any other bind error
-	colErr   error // the first sub-select that answers a value or a list with more or fewer than one column (116)
+	plainCall bool   // the call being read is a name with no schema before it
+	castFn    string // PARSE or TRY_PARSE while the type of one is read
+	bindErr   error  // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
+	frameErr  error  // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
+	orderErr  error  // the first nested query with an ORDER BY and no TOP or OFFSET (1033), which SQL Server raises before any other bind error
+	colErr    error  // the first sub-select that answers a value or a list with more or fewer than one column (116)
 
 	offsets map[*tds.Query]bool // the SELECTs that wrote an OFFSET
 
@@ -1025,7 +1027,10 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		if fn == tds.AggStringAgg {
 			wantArgs = 2
 		}
-		argCount := &sqlError{174, "The " + strings.ToUpper(t.text) + " function requires " + strconv.Itoa(wantArgs) + " argument(s)."}
+		var argCount error = &sqlError{174, "The " + strings.ToUpper(t.text) + " function requires " + strconv.Itoa(wantArgs) + " argument(s)."}
+		if fn == tds.AggStringAgg && p.overFollowsCall() {
+			argCount = &windowError{4113, "The function '" + t.text + "' is not a valid windowing function, and cannot be used with the OVER clause."}
+		}
 		if p.peek().kind == tRParen && !distinct {
 			return tds.SelectItem{}, argCount
 		}
@@ -1059,11 +1064,16 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			if err != nil {
 				return tds.SelectItem{}, err
 			}
-			s, ok := sve.Lit.(string)
-			if sve.Kind != tds.ValLit || !ok {
-				return tds.SelectItem{}, fmt.Errorf("tsql: STRING_AGG separator must be a string literal")
+			if p.peek().kind == tComma {
+				return tds.SelectItem{}, argCount
 			}
-			sep = s
+			var serr error
+			if sep, serr = separatorText(sve, t.text); serr != nil {
+				if _, over := argCount.(*windowError); over {
+					return tds.SelectItem{}, argCount
+				}
+				return tds.SelectItem{}, serr
+			}
 		}
 		if p.peek().kind == tComma {
 			return tds.SelectItem{}, argCount
@@ -1472,6 +1482,7 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 		return &tds.ValueExpr{Kind: tds.ValLit, Lit: nil}, nil
 	case t.kind == tKeyword && p.peekN(1).kind == tLParen && !clauseWords[strings.ToUpper(t.text)]:
 		// a reserved keyword that doubles as a function (LEFT/RIGHT/...), disambiguated by the '('
+		p.plainCall = true
 		return p.funcCall(strings.ToUpper(t.text))
 	case p.isKeyword("CURRENT_TIMESTAMP"):
 		p.next()
@@ -1521,6 +1532,9 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 	case p.identLike():
 		if strings.HasPrefix(t.text, "@@") {
 			p.next()
+			if !sysVar(t.text) {
+				p.holdBindErr(&sqlError{137, "Must declare the scalar variable \"" + t.text + "\"."})
+			}
 			return &tds.ValueExpr{Kind: tds.ValFunc, Func: strings.ToUpper(t.text)}, nil
 		}
 		if strings.EqualFold(t.text, "CAST") && p.peekN(1).kind == tLParen {
@@ -1559,6 +1573,7 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 			}
 		}
 		if p.peekN(1).kind == tLParen {
+			p.plainCall = true
 			return p.funcCall(strings.ToUpper(t.text))
 		}
 		name, _ := p.qualifiedName()
@@ -1577,6 +1592,18 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 	}
 	return nil, p.syntaxNear()
 }
+
+// sysVar reports whether SQL Server 2022 reads the @@ name; any other is Msg 137.
+func sysVar(name string) bool { return sysVars[strings.ToUpper(strings.TrimPrefix(name, "@@"))] }
+
+// sysVars are the @@ names SQL Server 2022 reads.
+var sysVars = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range strings.Fields("ERROR IDENTITY ROWCOUNT TRANCOUNT VERSION SPID SERVERNAME SERVICENAME LANGUAGE LANGID MAX_CONNECTIONS MAX_PRECISION NESTLEVEL OPTIONS TEXTSIZE TIMETICKS TOTAL_ERRORS CONNECTIONS CPU_BUSY IDLE IO_BUSY PACKET_ERRORS PACK_RECEIVED PACK_SENT TOTAL_READ TOTAL_WRITE DBTS CURSOR_ROWS FETCH_STATUS DATEFIRST LOCK_TIMEOUT MICROSOFTVERSION PROCID REMSERVER") {
+		m[n] = true
+	}
+	return m
+}()
 
 // iifExpr desugars IIF(cond, yes, no) to a searched CASE so the boolean condition gets full parsing.
 func (p *parser) iifExpr() (*tds.ValueExpr, error) {
@@ -1609,16 +1636,26 @@ func (p *parser) iifExpr() (*tds.ValueExpr, error) {
 	return &tds.ValueExpr{Kind: tds.ValCase, Whens: []tds.CaseWhen{{Cond: cond, Result: yes}}, Else: no}, nil
 }
 
-// datePartCall keeps the datepart keyword (year/day/...) as a literal arg, not a column ref.
+// datePartCall keeps the datepart keyword (year/day/...) as a literal arg, not a column ref; a first argument that is not one is SQL Server's Msg 1023 once the count of arguments is right.
 func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
-	p.next() // name
+	written := p.next().text
 	p.next() // (
-	part := p.peek()
-	if part.kind != tIdent && part.kind != tKeyword {
-		return nil, p.syntaxNear()
+	var args []*tds.ValueExpr
+	notPart := false
+	if p.peek().kind != tRParen {
+		part := p.peek()
+		if (part.kind == tIdent || part.kind == tKeyword) && p.peekN(1).kind == tComma {
+			p.next()
+			args = append(args, &tds.ValueExpr{Kind: tds.ValLit, Lit: strings.ToLower(part.text), Cast: part.text}) // Cast keeps the spelling the caller gave, for error 155
+		} else {
+			a, err := p.valueExpr()
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, a)
+			notPart = true
+		}
 	}
-	p.next()
-	args := []*tds.ValueExpr{{Kind: tds.ValLit, Lit: strings.ToLower(part.text), Cast: part.text}} // Cast keeps the spelling the caller gave, for error 155
 	for p.peek().kind == tComma {
 		p.next()
 		a, err := p.valueExpr()
@@ -1631,6 +1668,11 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 		return nil, p.syntaxNear()
 	}
 	p.next()
+	if !CallCount(name, len(args)) {
+		p.checkCall(written, name, len(args))
+	} else if notPart {
+		p.holdBindErr(&sqlError{1023, "Invalid parameter 1 specified for " + strings.ToLower(name) + "."})
+	}
 	return &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args}, nil
 }
 
@@ -1654,6 +1696,8 @@ func (p *parser) unclosedCall() error {
 
 func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	typed := p.callName
+	plain := p.plainCall
+	p.plainCall = false
 	p.next() // (
 	var args []*tds.ValueExpr
 	distinct := isAggName(name) && p.isKeyword("DISTINCT")
@@ -1685,6 +1729,9 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 				}
 			}
 			if p.peek().kind == tComma {
+				if plain && name == "NULLIF" && len(args) == 2 {
+					return nil, p.syntaxNear() // NULLIF takes two, and SQL Server stops at the comma after them
+				}
 				p.next()
 				continue
 			}
@@ -1694,8 +1741,24 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	if p.peek().kind != tRParen {
 		return nil, p.unclosedCall()
 	}
+	if plain && callShort(name, len(args)) {
+		return nil, p.syntaxNear() // the call that is cut short at its ')': COALESCE(), COALESCE(x), NULLIF(x), LEFT()
+	}
 	p.next()
 	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
+	switch {
+	case plain && p.peekIs("OVER") && !windowFuncNames[name]:
+		if callShort(name, 0) {
+			return nil, p.syntaxNear() // COALESCE, NULLIF, LEFT and RIGHT are read as the call of a reserved word, which OVER does not follow
+		}
+		if knownCall(name) {
+			p.holdBindErr(&windowError{4113, "The function '" + typed + "' is not a valid windowing function, and cannot be used with the OVER clause."})
+		} else {
+			p.checkCall(typed, name, len(args))
+		}
+	case plain:
+		p.checkCall(typed, name, len(args))
+	}
 	if p.peekIs("OVER") || p.withinFollows() {
 		p.windowName = typed
 		return p.windowValue(fn)
@@ -1801,7 +1864,7 @@ func (p *parser) castExpr() (*tds.ValueExpr, error) {
 	if err := p.expectKeyword("AS"); err != nil {
 		return nil, err
 	}
-	typ, n, err := p.castType()
+	typ, n, err := p.castTarget()
 	if err != nil {
 		return nil, err
 	}
@@ -1815,7 +1878,8 @@ func (p *parser) castExpr() (*tds.ValueExpr, error) {
 
 // parseExpr is PARSE(expr AS type [USING culture]) and TRY_PARSE: CAST's shape, the culture held as the one argument.
 func (p *parser) parseExpr() (*tds.ValueExpr, error) {
-	p.next() // PARSE
+	p.castFn = strings.ToUpper(p.next().text) // PARSE
+	defer func() { p.castFn = "" }()
 	p.next() // (
 	inner, err := p.valueExpr()
 	if err != nil {
@@ -1824,7 +1888,7 @@ func (p *parser) parseExpr() (*tds.ValueExpr, error) {
 	if err := p.expectKeyword("AS"); err != nil {
 		return nil, err
 	}
-	typ, n, err := p.castType()
+	typ, n, err := p.castTarget()
 	if err != nil {
 		return nil, err
 	}
@@ -1847,7 +1911,7 @@ func (p *parser) parseExpr() (*tds.ValueExpr, error) {
 func (p *parser) convertExpr() (*tds.ValueExpr, error) {
 	p.next() // CONVERT
 	p.next() // (
-	typ, n, err := p.castType()
+	typ, n, err := p.castTarget()
 	if err != nil {
 		return nil, err
 	}
@@ -1965,6 +2029,116 @@ func (p *parser) takeAlias() string {
 	}
 	p.next()
 	return t.text
+}
+
+// overFollowsCall is whether the call whose arguments the parser is in ends at a ')' that OVER follows.
+func (p *parser) overFollowsCall() bool {
+	depth := 0
+	for i := p.pos; i < len(p.toks); i++ {
+		switch p.toks[i].kind {
+		case tLParen:
+			depth++
+		case tRParen:
+			if depth == 0 {
+				return i+1 < len(p.toks) && p.toks[i+1].isWord("OVER")
+			}
+			depth--
+		}
+	}
+	return false
+}
+
+// separatorText is the text a STRING_AGG separator stands for: a string, a NULL (no text) and strings joined by +, which is NULL when a part is; a number or a national or binary string is SQL Server's Msg 8116 for the type the expression has, and any other value is its Msg 8733.
+func separatorText(ve *tds.ValueExpr, name string) (string, error) {
+	v, err := separatorValue(ve)
+	if err != nil {
+		return "", err
+	}
+	if v.typ != "" && v.typ != "varchar" {
+		return "", &sqlError{8116, "Argument data type " + v.typ + " is invalid for argument 2 of " + strings.ToLower(name) + " function."}
+	}
+	if v.null {
+		return "", nil
+	}
+	return v.text, nil
+}
+
+// sepValue is a constant of a separator: its text, whether it is NULL, and its type ("" for a NULL).
+type sepValue struct {
+	text string
+	null bool
+	typ  string
+}
+
+var sepRank = map[string]int{"int": 1, "numeric": 2, "float": 3}
+
+var sepOps = map[string]string{"+": "add", "-": "subtract", "*": "multiply", "/": "divide", "%": "modulo"}
+
+func separatorValue(ve *tds.ValueExpr) (sepValue, error) {
+	switch {
+	case ve.Kind == tds.ValLit && ve.Lit == nil:
+		return sepValue{null: true}, nil
+	case ve.Kind == tds.ValLit:
+		typ := "numeric"
+		switch ve.Lit.(type) {
+		case string:
+			if ve.National {
+				return sepValue{typ: "nvarchar"}, nil
+			}
+			return sepValue{text: ve.Lit.(string), typ: "varchar"}, nil
+		case int64:
+			if ve.Dec == nil {
+				typ = "int"
+			}
+		case float64:
+			if ve.Dec == nil {
+				typ = "float"
+			}
+		case []byte:
+			typ = "varbinary"
+		}
+		return sepValue{typ: typ}, nil
+	case ve.Kind == tds.ValBinary && !ve.Unary && sepOps[ve.Op] != "":
+		l, lerr := separatorValue(ve.Left)
+		r, rerr := separatorValue(ve.Right)
+		switch {
+		case lerr != nil:
+			return sepValue{}, lerr
+		case rerr != nil:
+			return sepValue{}, rerr
+		}
+		return joinSeparators(ve.Op, l, r)
+	case ve.Kind == tds.ValSubquery:
+		return sepValue{}, &sqlError{130, "Cannot perform an aggregate function on an expression containing an aggregate or a subquery."}
+	}
+	return sepValue{}, &sqlError{8733, "Separator parameter for STRING_AGG must be a string literal or variable."}
+}
+
+// joinSeparators is the constant that l op r makes: the number type SQL Server gives it when one side is a number, the two strings joined by +, and its Msg 402 or 8117 for the strings an operator does not take.
+func joinSeparators(op string, l, r sepValue) (sepValue, error) {
+	switch {
+	case sepRank[l.typ] > 0 || sepRank[r.typ] > 0:
+		if sepRank[l.typ] < sepRank[r.typ] {
+			return sepValue{typ: r.typ}, nil
+		}
+		return sepValue{typ: l.typ}, nil
+	case l.typ == "" || r.typ == "":
+		return sepValue{null: true, typ: l.typ + r.typ}, nil
+	case l.typ == r.typ && (op == "*" || op == "/"):
+		return sepValue{}, &sqlError{8117, "Operand data type " + l.typ + " is invalid for " + sepOps[op] + " operator."}
+	case l.typ == r.typ && op == "+":
+		return sepValue{text: l.text + r.text, null: l.null || r.null, typ: l.typ}, nil
+	case l.typ == "varchar" && r.typ == "nvarchar" && op == "+", l.typ == "nvarchar" && r.typ == "varchar" && op == "+":
+		return sepValue{typ: "nvarchar"}, nil
+	}
+	return sepValue{}, &sqlError{402, "The data types " + l.typ + " and " + r.typ + " are incompatible in the " + sepOps[op] + " operator."}
+}
+
+// windowFuncNames are the functions SQL Server reads with an OVER clause.
+var windowFuncNames = map[string]bool{
+	"ROW_NUMBER": true, "RANK": true, "DENSE_RANK": true, "NTILE": true, "CUME_DIST": true, "PERCENT_RANK": true,
+	"LAG": true, "LEAD": true, "FIRST_VALUE": true, "LAST_VALUE": true, "PERCENTILE_CONT": true, "PERCENTILE_DISC": true,
+	"COUNT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT_BIG": true, "STDEV": true, "STDEVP": true, "VAR": true, "VARP": true, "CHECKSUM_AGG": true,
 }
 
 func isAggName(s string) bool {

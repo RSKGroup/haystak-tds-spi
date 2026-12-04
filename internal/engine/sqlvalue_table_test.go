@@ -37,7 +37,6 @@ var gatewayDrift = map[string]string{
 	"hex: YEAR(0x10)":                                                            "a date function takes no binary here, where SQL Server reads it as a datetime",
 	"hex: MONTH(0x0000A4B800000000)":                                             "a date function takes no binary here, where SQL Server reads it as a datetime",
 	"hex: DAY(0x0000A4B800000000)":                                               "a date function takes no binary here, where SQL Server reads it as a datetime",
-	"hex: DATEADD(0x01, 1, CAST('2026-03-06' AS datetime))":                      "a date function takes no binary here, where SQL Server reads it as a datetime",
 	"hex: DATEDIFF(day, 0x01, CAST('2026-03-06' AS date))":                       "a date function takes no binary here, where SQL Server reads it as a datetime",
 }
 

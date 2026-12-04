@@ -36,7 +36,14 @@ func (p *parser) syntaxNear() error {
 	if end {
 		t = p.toks[p.pos-1]
 	}
-	e := &syntaxError{near: t.text, keyword: !end && t.kind != tString && t.kind != tBad && t.kind != tOpenText && reservedWords[strings.ToUpper(t.text)], pos: p.pos}
+	near := t.text
+	if t.kind == tOp && len(near) == 2 { // SQL Server reads != <> <= >= as two tokens: the error names the first, or the last when the text ends there
+		near = near[:1]
+		if end {
+			near = t.text[1:]
+		}
+	}
+	e := &syntaxError{near: near, keyword: !end && t.kind != tString && t.kind != tBad && t.kind != tOpenText && reservedWords[strings.ToUpper(t.text)], pos: p.pos}
 	if t.kind == tOpenText && p.tail != nil {
 		return &errorList{list: []error{p.tail, e}, tail: true}
 	}

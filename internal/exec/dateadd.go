@@ -4,6 +4,8 @@
 package exec
 
 import (
+	"strings"
+
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
@@ -36,6 +38,9 @@ func isDateAdd(ve *tds.ValueExpr) bool {
 
 // dateAddClash is error 155 for a datepart SQL Server does not know, spelled as it was written, and error 8116 for a NULL amount.
 func dateAddClash(ve *tds.ValueExpr) error {
+	if err := datePartUnknown(ve); err != nil {
+		return err
+	}
 	if !isDateAdd(ve) {
 		return nil
 	}
@@ -48,6 +53,24 @@ func dateAddClash(ve *tds.ValueExpr) error {
 	}
 	if isNullLiteral(ve.Args[1]) {
 		return &sqlError{8116, "Argument data type NULL is invalid for argument 2 of dateadd function."}
+	}
+	return nil
+}
+
+// datePartUnknown is error 155 for a datepart no date function knows, as the statement spelled it.
+func datePartUnknown(ve *tds.ValueExpr) error {
+	if ve.Kind != tds.ValFunc || len(ve.Args) == 0 || ve.Args[0].Kind != tds.ValLit || ve.Args[0].Cast == "" {
+		return nil
+	}
+	switch ve.Func {
+	case "DATEADD", "DATEDIFF", "DATEDIFF_BIG", "DATEPART", "DATENAME", "DATETRUNC":
+	default:
+		return nil
+	}
+	if spelling, _ := ve.Args[0].Lit.(string); spelling != "" {
+		if _, ok := sqlvalue.DatePartName(spelling); !ok {
+			return &sqlError{155, "'" + ve.Args[0].Cast + "' is not a recognized " + strings.ToLower(ve.Func) + " option."}
+		}
 	}
 	return nil
 }
