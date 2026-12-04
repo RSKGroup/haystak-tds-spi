@@ -1063,7 +1063,7 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 		return nil, fmt.Errorf("tsql: expected datepart in %s, got %q", name, part.text)
 	}
 	p.next()
-	args := []*tds.ValueExpr{{Kind: tds.ValLit, Lit: strings.ToLower(part.text)}}
+	args := []*tds.ValueExpr{{Kind: tds.ValLit, Lit: strings.ToLower(part.text), Cast: part.text}} // Cast keeps the spelling the caller gave, for error 155
 	for p.peek().kind == tComma {
 		p.next()
 		a, err := p.valueExpr()

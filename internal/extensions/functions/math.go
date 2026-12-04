@@ -65,7 +65,14 @@ func init() {
 		}
 		return mathFn2(a, math.Pow)
 	})
-	register("ATN2", func(a []any) any { return mathFn2(a, math.Atan2) })
+	register("ATN2", func(a []any) any {
+		y, yok := toFloatOk(arg0(a))
+		x, xok := toFloatOk(arg1(a))
+		if yok && xok && x == 0 && y == 0 {
+			return &raised{3623, "An invalid floating point operation occurred."}
+		}
+		return mathFn2(a, math.Atan2)
+	})
 	register("LOG", func(a []any) any {
 		x, ok := toFloatOk(arg0(a))
 		if !ok {

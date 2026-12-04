@@ -87,41 +87,6 @@ func floatOperandName(ve *tds.ValueExpr, env *Env) string {
 	return ""
 }
 
-// moduloOperandName is the SQL type of the operand that is not a float, as error 402 names it; false where the engine cannot say.
-func moduloOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
-	if isNullLiteral(ve) {
-		return "NULL", true
-	}
-	if name, ok := plainOperandName(ve, env); ok {
-		return name, true
-	}
-	if isNumberType(exprType(ve, env.srcCols, env.srcIdx).Kind) {
-		return numberTypeName(ve, nil, env), true
-	}
-	return "", false
-}
-
-// moduloClash is the error of a % with a float or a real operand: 8117 for two of them, 402 naming both types for one of them beside any other type.
-func moduloClash(ve *tds.ValueExpr, env *Env) error {
-	if ve.Kind != tds.ValBinary || ve.Op != "%" || env == nil || env.plans == nil || ve.Left == nil || ve.Right == nil {
-		return nil
-	}
-	ln, rn := floatOperandName(ve.Left, env), floatOperandName(ve.Right, env)
-	switch {
-	case ln != "" && rn != "":
-		return &sqlError{8117, "Operand data type " + ln + " is invalid for modulo operator."}
-	case ln != "":
-		if other, ok := moduloOperandName(ve.Right, env); ok {
-			return &sqlError{402, "The data types " + ln + " and " + other + " are incompatible in the modulo operator."}
-		}
-	case rn != "":
-		if other, ok := moduloOperandName(ve.Left, env); ok {
-			return &sqlError{402, "The data types " + other + " and " + rn + " are incompatible in the modulo operator."}
-		}
-	}
-	return nil
-}
-
 // floatArithmetic is a op b for + - * / where one side is a float: ok is false for any other pair.
 func floatArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (any, bool, error) {
 	_, lf := l.(float64)

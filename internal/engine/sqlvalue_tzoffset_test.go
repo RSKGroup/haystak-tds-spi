@@ -22,7 +22,6 @@ func TestTzoffsetOfACastOrALiteralIsItsOffset(t *testing.T) {
 		{"SELECT DATEPART(tzoffset, '2026-03-06T10:00:00Z')", "[[0]]"},
 		{"SELECT DATEPART(tzoffset, '2026-03-06 10:00:00.123 -03:00')", "[[-180]]"},
 		{"SELECT DATEPART(tzoffset, CAST('2026-03-06 10:00 +01:00' AS datetimeoffset)) + 1", "[[61]]"},
-		{"SELECT DATEADD(tzoffset, 1, CAST('2026-03-06 10:00 +01:00' AS datetimeoffset))", "[[<nil>]]"},
 		{"SELECT DATEDIFF(tzoffset, '2026-03-06 10:00 +01:00', '2026-03-06 10:00 +02:00')", "[[<nil>]]"},
 	}
 	for _, c := range cases {

@@ -31,6 +31,9 @@ func wholePrecision(ve *tds.ValueExpr, n int64, env *Env) int {
 	if ve != nil && ve.Kind == tds.ValLit && ve.LitType == nil {
 		return max(len(strconv.FormatInt(absInt(n), 10)), 1)
 	}
+	if ve != nil && env != nil && env.typeOf(ve).Kind == types.Bool {
+		return 10
+	}
 	if ve != nil && ve.Kind == tds.ValCol && env != nil && env.colType != nil {
 		if t, ok := env.colType(ve.Col); ok {
 			switch t.Kind {

@@ -240,6 +240,12 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := moneyArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
+		if ve.Op == "%" {
+			var err error
+			if l, r, err = moduloConvert(ve, l, r, env); err != nil {
+				return nil, err
+			}
+		}
 		if out, ok, err := binaryArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
@@ -281,6 +287,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		if ve.Func == "FORMAT" {
 			return formatCall(ve, args, env)
+		}
+		if err := dateAddPart(ve, args, env); err != nil {
+			return nil, err
 		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			if err := textArgs(ve.Func, ve.Args, args, pos, env); err != nil {
@@ -1023,8 +1032,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
 			return types.Type{Kind: types.Float64}
 		}
-		if lc, ok := classOfKind(lt.Kind); ok {
-			if rc, ok := classOfKind(rt.Kind); ok {
+		if lc, ok := wholeClassOf(ve.Op, lt.Kind); ok {
+			if rc, ok := wholeClassOf(ve.Op, rt.Kind); ok {
 				return types.Type{Kind: kindOfClass(max(lc, rc))}
 			}
 		}
