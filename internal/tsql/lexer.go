@@ -34,6 +34,7 @@ type token struct {
 	text     string
 	bound    bool // the token lies between the markers the batch layer writes round the value of a variable
 	national bool // tString: written N'...'
+	quoted   bool // tIdent or tOpenText: written [...] or "..."
 }
 
 var keywords = map[string]bool{
@@ -121,27 +122,15 @@ func lex(s string) ([]token, error) {
 		case c == '&' || c == '|' || c == '^':
 			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
-		case c == '!' && i+1 < n && (s[i+1] == '=' || s[i+1] == '<' || s[i+1] == '>'):
-			toks = append(toks, token{kind: tOp, text: s[i : i+2]})
-			i += 2
-		case c == '<':
-			switch {
-			case i+1 < n && s[i+1] == '=':
-				toks = append(toks, token{kind: tOp, text: "<="})
-				i += 2
-			case i+1 < n && s[i+1] == '>':
-				toks = append(toks, token{kind: tOp, text: "<>"})
-				i += 2
-			default:
-				toks = append(toks, token{kind: tOp, text: "<"})
+		case c == '!' || c == '<' || c == '>':
+			if j := nextChar(s, i+1); j < n && joinsOperator(c, s[j]) { // SQL Server reads ! = and < > with a space or a comment between them as != and <>
+				toks = append(toks, token{kind: tOp, text: string([]byte{c, s[j]})})
+				i = j + 1
+			} else if c == '!' {
+				toks = append(toks, token{kind: tBad, text: "!"})
 				i++
-			}
-		case c == '>':
-			if i+1 < n && s[i+1] == '=' {
-				toks = append(toks, token{kind: tOp, text: ">="})
-				i += 2
 			} else {
-				toks = append(toks, token{kind: tOp, text: ">"})
+				toks = append(toks, token{kind: tOp, text: string(c)})
 				i++
 			}
 		case c == '\'' || ((c == 'N' || c == 'n') && i+1 < n && s[i+1] == '\''):
@@ -174,9 +163,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:], quoted: true}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j], quoted: true})
 			i = j + 1
 		case c == '"':
 			j := i + 1
@@ -184,9 +173,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:], quoted: true}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j], quoted: true})
 			i = j + 1
 		case c == '@': // @@global
 			j := i + 1
@@ -237,6 +226,38 @@ func lex(s string) ([]token, error) {
 	}
 	toks = append(toks, token{kind: tEOF, text: ""})
 	return toks, tail
+}
+
+// nextChar is the position of the first character at or after i that is not white space or a comment.
+func nextChar(s string, i int) int {
+	for i < len(s) {
+		switch {
+		case s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r':
+			i++
+		case s[i] == '-' && i+1 < len(s) && s[i+1] == '-':
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+		case s[i] == '/' && i+1 < len(s) && s[i+1] == '*':
+			i, _ = skipBlockComment(s, i)
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// joinsOperator is whether first and second make one of the operators != !< !> <= >= <>.
+func joinsOperator(first, second byte) bool {
+	switch first {
+	case '!':
+		return second == '=' || second == '<' || second == '>'
+	case '<':
+		return second == '=' || second == '>'
+	case '>':
+		return second == '='
+	}
+	return false
 }
 
 // unclosed is SQL Server's error 105 for a quote with no closing quote, which names the text after it; the tokens end there.

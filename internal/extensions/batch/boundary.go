@@ -114,9 +114,10 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 		case "SELECT":
 			switch {
 			case u == "SELECT":
-				if !setOpWord(ws[k-1].text) {
+				if !setOpWord(ws[k-1].text) && !operandWord(ws[k-1].text) {
 					return w.at
 				}
+			case u == "MERGE" && joinWord(ws[k-1].text): // a join hint: INNER MERGE JOIN
 			case u == "WITH":
 				if !hint && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "TIES")) {
 					return w.at
@@ -154,6 +155,23 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 		}
 	}
 	return len(s)
+}
+
+// operandWord is a word that SQL Server follows with an operand, so a SELECT after it is not a new statement.
+func operandWord(s string) bool {
+	switch strings.ToUpper(s) {
+	case "EXISTS", "IN":
+		return true
+	}
+	return false
+}
+
+func joinWord(s string) bool {
+	switch strings.ToUpper(s) {
+	case "INNER", "LEFT", "RIGHT", "FULL", "OUTER":
+		return true
+	}
+	return false
 }
 
 func setOpWord(s string) bool {

@@ -32,6 +32,12 @@ func RegisteredNames() []string {
 	return names
 }
 
+// Has reports whether name is a registered function.
+func Has(name string) bool {
+	_, ok := registry[strings.ToUpper(name)]
+	return ok
+}
+
 // Eval evaluates a registered function; ok is false when the name isn't one of ours.
 func Eval(name string, args []any) (any, bool) {
 	if fn, ok := registry[strings.ToUpper(name)]; ok {
