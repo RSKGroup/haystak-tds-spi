@@ -240,6 +240,12 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 				return name, scale
 			}
 		}
+	case tds.ValSubquery:
+		if ve.SubType != nil {
+			if name, scale, ok := declaredTime(*ve.SubType); ok {
+				return name, scale
+			}
+		}
 	case tds.ValCol:
 		if env != nil && env.colType != nil {
 			if t, ok := env.colType(ve.Col); ok {

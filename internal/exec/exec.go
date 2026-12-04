@@ -23,6 +23,11 @@ func Apply(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, error) 
 	return ApplyWith(cols, data, q, nil)
 }
 
+// ApplySet is Apply for the rows of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only the select list of the set.
+func ApplySet(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, error) {
+	return ApplyWith(cols, data, q, &Env{setOp: true})
+}
+
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
@@ -39,6 +44,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.srcTypes(cols, idx)
 		env = &e
 	}
+	typeSubSelects(cols, idx, q, env)
 	if err := staticChecks(q, env); err != nil {
 		return nil, err
 	}
@@ -100,7 +106,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		}
 		for _, o := range order {
 			if _, ok := resolveCol(idx, o.Column); !ok {
-				return nil, fmt.Errorf("exec: unknown column %q in ORDER BY", o.Column)
+				return nil, &sqlError{207, "Invalid column name '" + bareName(o.Column) + "'."}
 			}
 		}
 		sort.SliceStable(filtered, func(i, j int) bool {
@@ -141,6 +147,9 @@ func toFloat(v any) float64 {
 }
 
 func effLimit(q *tds.Query, total int) int {
+	if q.LimitTop && q.Limit == 0 {
+		return -1
+	}
 	if q.LimitPercent && q.Limit > 0 {
 		return (q.Limit*total + 99) / 100
 	}
@@ -148,6 +157,9 @@ func effLimit(q *tds.Query, total int) int {
 }
 
 func paginate(out [][]any, offset, limit int) [][]any {
+	if limit < 0 {
+		return nil
+	}
 	if offset > 0 {
 		if offset >= len(out) {
 			return nil
@@ -245,7 +257,7 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		c := cols[i]
 		if it.Alias != "" {
 			c.Name = it.Alias
-		} else if strings.HasPrefix(c.Name, "__expr") {
+		} else if syntheticName(c.Name) {
 			c.Name = ""
 		} else if dot := strings.LastIndex(c.Name, "."); dot >= 0 {
 			c.Name = c.Name[dot+1:]
@@ -254,6 +266,16 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		proj = append(proj, i)
 	}
 	return outCols, proj, nil
+}
+
+// syntheticName is a column the executor adds to hold a computed value; the client never reads its name.
+func syntheticName(name string) bool {
+	for _, p := range []string{"__expr", "__win", "__agg", "__ord", "__grp"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func anyQualified(cols []catalog.Column) bool {
@@ -327,10 +349,14 @@ func pick(row []any, proj []int) []any {
 // SubFn evaluates a correlated subquery against the current outer row.
 type SubFn func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error)
 
+// SubTypeFn reads the type of the one column a correlated scalar sub-select answers, from the sub-query bound to a NULL of each outer column's type.
+type SubTypeFn func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (types.Type, bool)
+
 // Env carries query-time context the pure evaluator can't infer: the correlated-subquery runner plus
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
 type Env struct {
 	Sub        SubFn
+	SubType    SubTypeFn
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)
@@ -341,6 +367,7 @@ type Env struct {
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
 	colType func(string) (types.Type, bool) // the declared type of a source column, for CAST's default text
+	setOp   bool                            // the rows are the result of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only its select list
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
@@ -776,6 +803,26 @@ func cmpFloat(a, b float64) int {
 	default:
 		return 0
 	}
+}
+
+// PageRows applies the TOP and the OFFSET ... FETCH of q to rows a backend answered without them.
+func PageRows(rows tds.Rows, q *tds.Query) (tds.Rows, error) {
+	if !q.LimitTop && q.Limit == 0 && q.Offset == 0 {
+		return rows, nil
+	}
+	defer rows.Close()
+	var data [][]any
+	for rows.Next() {
+		v, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		data = append(data, append([]any(nil), v...))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &memRows{cols: rows.Columns(), data: paginate(data, q.Offset, effLimit(q, len(data)))}, nil
 }
 
 type memRows struct {

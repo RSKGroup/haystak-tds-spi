@@ -4,8 +4,8 @@
 package tsql
 
 import (
-	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type tokKind int
@@ -23,6 +23,8 @@ const (
 	tLParen
 	tRParen
 	tOp
+	tBad      // a character no token starts with
+	tOpenText // a quoted string or name that runs to the end of the text with no closing quote
 )
 
 type token struct {
@@ -52,8 +54,10 @@ var nonReserved = map[string]bool{
 	"PIVOT": true, "UNPIVOT": true, "TABLESAMPLE": true,
 }
 
+// lex splits the text into tokens; its error is the one SQL Server raises for text it cannot read to the end (an unclosed quote, an unclosed comment), with the tokens read before it.
 func lex(s string) ([]token, error) {
 	var toks []token
+	var tail error
 	i, n := 0, len(s)
 	for i < n {
 		c := s[i]
@@ -65,7 +69,11 @@ func lex(s string) ([]token, error) {
 				i++
 			}
 		case c == '/' && i+1 < n && s[i+1] == '*':
-			i = skipBlockComment(s, i) // block comments nest in T-SQL
+			var closed bool
+			i, closed = skipBlockComment(s, i) // block comments nest in T-SQL
+			if !closed {
+				tail = &sqlError{113, "Missing end comment mark '*/'."}
+			}
 		case c == '*':
 			toks = append(toks, token{tStar, "*"})
 			i++
@@ -101,6 +109,9 @@ func lex(s string) ([]token, error) {
 		case c == '&' || c == '|' || c == '^':
 			toks = append(toks, token{tOp, string(c)})
 			i++
+		case c == '!' && i+1 < n && (s[i+1] == '=' || s[i+1] == '<' || s[i+1] == '>'):
+			toks = append(toks, token{tOp, s[i : i+2]})
+			i += 2
 		case c == '<':
 			switch {
 			case i+1 < n && s[i+1] == '=':
@@ -140,7 +151,7 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return nil, fmt.Errorf("tsql: unterminated string literal")
+				return append(toks, token{tOpenText, b.String()}, token{tEOF, ""}), unclosed(b.String())
 			}
 			toks = append(toks, token{tString, b.String()})
 			i = j + 1
@@ -150,7 +161,7 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return nil, fmt.Errorf("tsql: unterminated [identifier]")
+				return append(toks, token{tOpenText, s[i+1:]}, token{tEOF, ""}), unclosed(s[i+1:])
 			}
 			toks = append(toks, token{tIdent, s[i+1 : j]})
 			i = j + 1
@@ -160,7 +171,7 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return nil, fmt.Errorf("tsql: unterminated quoted identifier")
+				return append(toks, token{tOpenText, s[i+1:]}, token{tEOF, ""}), unclosed(s[i+1:])
 			}
 			toks = append(toks, token{tIdent, s[i+1 : j]})
 			i = j + 1
@@ -179,7 +190,9 @@ func lex(s string) ([]token, error) {
 					j++
 				}
 			} else {
-				for j < n && (isDigit(s[j]) || s[j] == '.') {
+				dot := false
+				for j < n && (isDigit(s[j]) || (s[j] == '.' && !dot)) {
+					dot = dot || s[j] == '.'
 					j++
 				}
 				j = exponentEnd(s, j)
@@ -199,11 +212,18 @@ func lex(s string) ([]token, error) {
 			}
 			i = j
 		default:
-			return nil, fmt.Errorf("tsql: unexpected character %q", string(c))
+			r, w := utf8.DecodeRuneInString(s[i:])
+			toks = append(toks, token{tBad, string(r)})
+			i += w
 		}
 	}
 	toks = append(toks, token{tEOF, ""})
-	return toks, nil
+	return toks, tail
+}
+
+// unclosed is SQL Server's error 105 for a quote with no closing quote, which names the text after it; the tokens end there.
+func unclosed(text string) error {
+	return &sqlError{105, "Unclosed quotation mark after the character string '" + text + "'."}
 }
 
 // exponentEnd is the end of an exponent (e or E, an optional sign and digits) that starts at j, or j when none does: a name that starts with e after a number is a name.
@@ -231,7 +251,7 @@ func isIdentStart(c byte) bool {
 }
 func isIdentPart(c byte) bool { return isIdentStart(c) || isDigit(c) }
 
-func skipBlockComment(s string, i int) int {
+func skipBlockComment(s string, i int) (int, bool) {
 	depth := 0
 	for i < len(s) {
 		switch {
@@ -242,11 +262,11 @@ func skipBlockComment(s string, i int) int {
 			depth--
 			i += 2
 			if depth == 0 {
-				return i
+				return i, true
 			}
 		default:
 			i++
 		}
 	}
-	return i
+	return i, false
 }

@@ -165,6 +165,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 	if err := windowPlacement(q); err != nil {
 		return err
 	}
+	if err := orderError(q, env, groupErrors(q, env)); err != nil {
+		return err
+	}
 	var walk func(*tds.ValueExpr) error
 	var walkExpr func(*tds.Expr) error
 	walk = func(ve *tds.ValueExpr) error {

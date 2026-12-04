@@ -225,7 +225,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 	case tds.ValCol:
 		i, ok := resolveCol(idx, ve.Col)
 		if !ok {
-			return nil, fmt.Errorf("exec: unknown column %q in expression", ve.Col)
+			return nil, &sqlError{207, "Invalid column name '" + bareName(ve.Col) + "'."}
 		}
 		return row[i], nil
 	case tds.ValBinary:
@@ -486,6 +486,12 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 	case tds.ValLit:
 		if ve.LitType != nil {
 			if name := typeName(*ve.LitType); name != "" {
+				return name
+			}
+		}
+	case tds.ValSubquery:
+		if ve.SubType != nil {
+			if name := typeName(*ve.SubType); name != "" {
 				return name
 			}
 		}
@@ -975,6 +981,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValCol:
 		if i, ok := resolveCol(idx, ve.Col); ok {
 			return cols[i].Type
+		}
+		return types.Type{Kind: types.String, MaxLen: 255}
+	case tds.ValSubquery:
+		if ve.SubType != nil {
+			return *ve.SubType
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValBinary:

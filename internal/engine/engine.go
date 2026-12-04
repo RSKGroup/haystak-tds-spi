@@ -204,7 +204,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		return nil, err
 	}
 	result := combineSetOps(armRows, ops)
-	return exec.Apply(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
+	return exec.ApplySet(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
 }
 
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT
@@ -290,6 +290,11 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	if q.Union != nil {
 		return unionRun(ctx, b, q)
 	}
+	if probing(ctx) && !(q.LimitTop && q.Limit == 0) {
+		c := *q
+		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
+		q = &c
+	}
 	if isTempName(q.Table) && q.FromSub == nil && len(q.Joins) == 0 {
 		if s := tempStoreFrom(ctx); s != nil {
 			return runTempQuery(s, q)
@@ -308,6 +313,9 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			sub.CTEs = q.CTEs
 			q2 := *q
 			q2.FromSub = &sub
+			if q2.FromAlias == "" {
+				q2.FromAlias = q.Table
+			}
 			q2.Table = ""
 			return runParsed(ctx, b, &q2)
 		}
@@ -387,7 +395,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if err != nil {
 			return nil, err
 		}
-		return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+		return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 	}
 
 	if q.FromFunc != nil && len(q.Joins) == 0 {
@@ -395,7 +403,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if err != nil {
 			return nil, err
 		}
-		return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+		return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 	}
 
 	if q.Table == "" && len(q.Joins) == 0 {
@@ -408,11 +416,18 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			return qe.ExecuteQuery(ctx, q)
 		}
 	}
-	if caps.Aggregate && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q) {
+	pushAgg := caps.Aggregate && !probing(ctx) && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q)
+	if pushAgg {
+		var err error
+		if pushAgg, err = exec.PushableOrderBy(q); err != nil {
+			return nil, err
+		}
+	}
+	if pushAgg {
 		if agg, ok := b.(tds.Aggregator); ok {
 			rows, err := agg.Aggregate(ctx, q)
 			if err == nil {
-				return rows, nil
+				return exec.PageRows(rows, q)
 			}
 			if !errors.Is(err, tds.ErrAggregateUnsupported) {
 				return nil, err
@@ -428,11 +443,15 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			if err != nil {
 				return nil, err
 			}
-			cols, data, err := materialize(raw)
-			if err != nil {
+			var cols []catalog.Column
+			var data [][]any
+			if q.LimitTop && q.Limit == 0 {
+				cols = raw.Columns()
+				raw.Close()
+			} else if cols, data, err = materialize(raw); err != nil {
 				return nil, err
 			}
-			return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+			return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 		}
 	}
 	return nil, fmt.Errorf("engine: backend cannot answer query for %q", q.Table)
@@ -516,6 +535,12 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 			env.RoutineDef = exec.RoutineDefs(rts)
 		}
 	}
+	return env
+}
+
+func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec.Env {
+	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, joined))
+	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	return env
 }
 
@@ -613,6 +638,34 @@ func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) ex
 	}
 }
 
+type probeKey struct{}
+
+// probing reports a run that only names the columns and types of a sub-query: every query in it is a TOP 0 and no backend aggregate or join side is read.
+func probing(ctx context.Context) bool {
+	p, _ := ctx.Value(probeKey{}).(bool)
+	return p
+}
+
+// makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.
+func makeSubTypeFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubTypeFn {
+	quals := sourceQuals(q, false)
+	return func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (types.Type, bool) {
+		probe := bindOuter(sub, rowResolver(make([]any, len(cols)), idx, quals, joined), rowTyper(cols, idx, joined))
+		for arm := probe; arm != nil; arm = arm.Union {
+			arm.Limit, arm.LimitTop, arm.LimitPercent, arm.Offset = 0, true, false, 0
+		}
+		out, _, err := runMaterialize(context.WithValue(ctx, probeKey{}, true), b, probe)
+		if err != nil || len(out) == 0 {
+			return types.Type{}, false
+		}
+		t := out[0].Type
+		if t.Kind == types.Unknown {
+			t = types.Type{Kind: types.Int32}
+		}
+		return t, true
+	}
+}
+
 func leftColIndex(cols []catalog.Column) map[string]int {
 	m := make(map[string]int, len(cols))
 	for i, c := range cols {
@@ -640,8 +693,12 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		ve.Kind = tds.ValLit
 		ve.Lit = val
 		ve.Sub = nil
-		if len(cols) > 0 && cols[0].Type.Kind != types.Unknown {
+		if len(cols) > 0 {
 			t := cols[0].Type
+			if t.Kind == types.Unknown {
+				t = types.Type{Kind: types.Int32}
+			}
+			t.Nullable = true
 			ve.LitType = &t
 		}
 		return nil
@@ -802,7 +859,7 @@ func cancelled(ctx context.Context, where string) error {
 }
 
 func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
-	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, true))
+	env := subEnv(ctx, b, q, true)
 	qualifyBareWhere(ctx, b, q)
 	fromAlias := effAlias(q.FromAlias, q.Table)
 	var cols []catalog.Column
@@ -915,6 +972,14 @@ func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.C
 	sc, ok := b.(tds.Scanner)
 	if !ok {
 		return nil, nil, fmt.Errorf("engine: backend cannot scan %q for join", q.Table)
+	}
+	if probing(ctx) {
+		raw, err := sc.Scan(ctx, q)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer raw.Close()
+		return raw.Columns(), nil, nil
 	}
 	return scanTable(ctx, sc, q)
 }

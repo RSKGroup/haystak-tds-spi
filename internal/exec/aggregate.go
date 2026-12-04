@@ -51,7 +51,7 @@ func hasDistinctCall(ve *tds.ValueExpr) bool {
 }
 
 func isAggregate(q *tds.Query) bool {
-	if len(q.GroupBy) > 0 || len(q.GroupingSets) > 0 {
+	if len(q.GroupBy) > 0 || len(q.GroupingSets) > 0 || q.Having != nil {
 		return true
 	}
 	for _, it := range q.Select {
@@ -341,6 +341,18 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		rowsOut = kept
 	}
 
+	if q.Distinct {
+		seen := make(map[string]bool, len(rowsOut))
+		kept := rowsOut[:0]
+		for _, ar := range rowsOut {
+			if k := fold.RowKey(ar.row, nil); !seen[k] {
+				seen[k] = true
+				kept = append(kept, ar)
+			}
+		}
+		rowsOut = kept
+	}
+
 	for _, o := range q.OrderBy {
 		if err := orderPositionError(o, len(outCols)); err != nil {
 			return nil, err
@@ -512,11 +524,12 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		}
 		v = lv
 	} else {
-		i, ok := resolveCol(outIdx, p.Column)
+		scope, row := aggScope(origIdx, group, outIdx, outRow)
+		i, ok := resolveCol(scope, p.Column)
 		if !ok {
 			return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", p.Column)
 		}
-		v = outRow[i]
+		v = row[i]
 	}
 	switch p.Op {
 	case tds.OpIsNull, tds.OpIsNotNull:
@@ -544,11 +557,12 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			rhs = rv
 		case tds.ColRef:
-			j, ok := resolveCol(outIdx, r.Name)
+			scope, row := aggScope(origIdx, group, outIdx, outRow)
+			j, ok := resolveCol(scope, r.Name)
 			if !ok {
 				return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", r.Name)
 			}
-			rhs = outRow[j]
+			rhs = row[j]
 		}
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
@@ -559,9 +573,6 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 	for _, it := range sel {
 		name := it.Alias
 		if _, _, ok := groupingFn(it); ok {
-			if name == "" {
-				name = "grouping"
-			}
 			out = append(out, catalog.Column{Name: name, Type: types.Type{Kind: types.Int64}})
 			continue
 		}
@@ -585,16 +596,10 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			if it.Agg == tds.AggCountBig {
 				typ.Kind = types.Int64
 			}
-			if name == "" {
-				name = "count"
-			}
 		case tds.AggSum, tds.AggAvg, tds.AggStdev, tds.AggStdevp, tds.AggVar, tds.AggVarp:
 			typ = types.Type{Kind: types.Float64}
 			if i, ok := resolveCol(idx, it.Arg); ok && (it.Agg == tds.AggSum || it.Agg == tds.AggAvg) {
 				typ = sumType(it.Agg, cols[i].Type)
-			}
-			if name == "" {
-				name = "agg"
 			}
 		case tds.AggMin, tds.AggMax:
 			if i, ok := resolveCol(idx, it.Arg); ok {
@@ -602,21 +607,12 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			} else {
 				typ = types.Type{Kind: types.Float64}
 			}
-			if name == "" {
-				name = it.Arg
-			}
 		case tds.AggStringAgg:
 			typ = types.Type{Kind: types.String, MaxLen: 4000}
-			if name == "" {
-				name = "agg"
-			}
 		case tds.AggChecksumAgg, tds.AggApproxCountDistinct:
 			typ = types.Type{Kind: types.Int64}
 			if it.Agg == tds.AggChecksumAgg {
 				typ.Kind = types.Int32
-			}
-			if name == "" {
-				name = "agg"
 			}
 		}
 		out = append(out, catalog.Column{Name: name, Type: typ})
