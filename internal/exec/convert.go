@@ -35,6 +35,9 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			style = int(n)
 		}
 	}
+	if ve.Parse {
+		return parseValue(idx, row, ve, v, env)
+	}
 	if t, ok := v.(time.Time); ok && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
 		if style == sqlvalue.NoStyle {

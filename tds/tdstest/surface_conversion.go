@@ -109,4 +109,12 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-date-to-money-is-529", SQL: "SELECT CAST(CAST('2026-03-06' AS date) AS money)", WantError: "Explicit conversion from data type date to money is not allowed."},
 	{Name: "conv/cast-a-dollar-amount-with-commas-to-money", SQL: "SELECT CAST(CAST('$1,234.56785' AS money) AS decimal(19,4))", Check: checks(wantDecimal(19, 4), firstCol("1234.5679"))},
 	{Name: "conv/try-cast-a-text-that-is-no-amount-to-money-is-null", SQL: "SELECT TRY_CAST('abc' AS money)", Want: []any{P(isNull)}},
+	{Name: "conv/parse-a-text-that-is-no-int-is-9819", SQL: "SELECT PARSE('abc' AS int)", WantError: "Error converting string value 'abc' into data type int using culture ''."},
+	{Name: "conv/parse-a-text-that-is-no-decimal-names-numeric", SQL: "SELECT PARSE('abc' AS decimal(10,2))", WantError: "Error converting string value 'abc' into data type numeric using culture ''."},
+	{Name: "conv/try-parse-a-text-that-is-no-int-is-null", SQL: "SELECT TRY_PARSE('abc' AS int)", Want: []any{P(isNull)}},
+	{Name: "conv/parse-an-int-is-8116", SQL: "SELECT PARSE(5 AS int)", WantError: "Argument data type int is invalid for argument 1 of parse function."},
+	{Name: "conv/parse-to-a-bit-is-10761", SQL: "SELECT PARSE('1' AS bit)", WantError: "Invalid data type bit in function PARSE."},
+	{Name: "conv/try-parse-to-a-varchar-is-10761", SQL: "SELECT TRY_PARSE('x' AS varchar(5))", WantError: "Invalid data type varchar in function TRY_PARSE."},
+	{Name: "conv/parse-a-text-int-with-a-thousands-comma", SQL: "SELECT PARSE('1,234' AS int)", Check: checks(wantType(types.Int32, ""), firstCol("1234"))},
+	{Name: "conv/parse-a-month-first-text-to-date", SQL: "SELECT CONVERT(varchar(10), PARSE('03/06/2026' AS date), 121)", Want: []any{"2026-03-06"}},
 }

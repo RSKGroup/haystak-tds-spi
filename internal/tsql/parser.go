@@ -986,7 +986,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		if (strings.EqualFold(t.text, "PARSE") || strings.EqualFold(t.text, "TRY_PARSE")) && p.peekN(1).kind == tLParen {
 			ve, err := p.castExpr() // PARSE(expr AS type) shares CAST's shape
 			if ve != nil {
-				ve.Try = true
+				ve.Parse, ve.Try = true, strings.EqualFold(t.text, "TRY_PARSE")
 			}
 			return ve, err
 		}
