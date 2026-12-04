@@ -129,10 +129,13 @@ func TestAGroupByExpressionOfACorrelatedSubqueryReadsTheOuterRow(t *testing.T) {
 	}
 }
 
-// SQL Server reads a name inside an ORDER BY expression as a source column; the gateway has always read an output alias there first, and keeps doing so.
-func TestAnAliasInAnOrderByExpressionOfAGroupedQueryStillReadsTheOutputColumn(t *testing.T) {
-	sql := "SELECT DATEPART(week, d) AS w, COUNT(*) AS c FROM " + groupDates + " WHERE d IS NOT NULL GROUP BY DATEPART(week, d) ORDER BY w * -1"
-	if got := rowText(qry(t, sql)); got != "3|2 ; 2|3 ; 1|2" {
-		t.Errorf("%s = %s", sql, got)
+// SQL Server reads a name inside an ORDER BY expression as a source column, so an output alias there is Msg 207.
+func TestAnAliasInAnOrderByExpressionOfAGroupedQueryIsMsg207(t *testing.T) {
+	for _, order := range []string{"w * -1", "-c", "w + 'a'"} {
+		sql := "SELECT DATEPART(week, d) AS w, COUNT(*) AS c FROM " + groupDates + " WHERE d IS NOT NULL GROUP BY DATEPART(week, d) ORDER BY " + order
+		_, err := runToError(sql)
+		if err == nil || !strings.Contains(err.Error(), "Invalid column name") {
+			t.Errorf("ORDER BY %s: %v, want Msg 207", order, err)
+		}
 	}
 }

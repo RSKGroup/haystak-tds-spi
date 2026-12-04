@@ -5,10 +5,12 @@ package exec
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 )
 
 // sqlErrorList is the errors SQL Server sends for one statement, in order; the first is the statement's error and the rest follow it on the wire.
@@ -50,6 +52,7 @@ func errNumber(err error) int {
 }
 
 const (
+	msgOrderTwice    = "A column has been specified more than once in the order by list. Columns in the order by list must be unique."
 	msgSetOrder      = "ORDER BY items must appear in the select list if the statement contains a UNION, INTERSECT or EXCEPT operator."
 	msgDistinctOrder = "ORDER BY items must appear in the select list if SELECT DISTINCT is specified."
 )
@@ -150,6 +153,8 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 	idx := indexCols(env.srcCols)
 	outside := false
 	bindFailed := func() bool { return len(c.list) > 0 }
+	var seen []orderKeyed
+	badAt := map[int]bool{}
 	for i, o := range q.OrderBy {
 		if items > 0 {
 			if err := orderPositionError(o, items); err != nil {
@@ -158,8 +163,19 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				if env.setOp {
 					c.add(104, msgSetOrder)
 				}
+				if badAt[o.Ordinal] {
+					c.add(169, msgOrderTwice)
+				}
+				badAt[o.Ordinal] = true
 				continue
 			}
+		}
+		if key, at := orderKey(o, q, env, star, idx); key != nil {
+			if slices.ContainsFunc(seen, func(k orderKeyed) bool { return sameExpr(k.expr, key) && (k.at < 0 || at < 0 || k.at == at) }) {
+				c.add(169, msgOrderTwice)
+				continue
+			}
+			seen = append(seen, orderKeyed{key, at})
 		}
 		switch {
 		case o.Expr != nil:
@@ -174,11 +190,18 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 			}
 			switch {
 			case env.setOp:
-				if n := firstUnknownCol(o.Expr, func(col string) bool { _, ok := resolveCol(idx, col); return ok }); n != "" {
-					c.add(207, "Invalid column name '"+bareName(n)+"'.")
-				}
+				walkCols(o.Expr, func(col string) bool {
+					if !slices.ContainsFunc(env.setSources, func(sc catalog.Column) bool { return sameColumn(sc.Name, col) }) {
+						c.add(207, "Invalid column name '"+bareName(col)+"'.")
+					}
+					return false
+				})
 				c.add(104, msgSetOrder)
 			case agg:
+				if n := firstUnknownCol(o.Expr, func(col string) bool { return anySourceColumn(env, col) }); n != "" {
+					c.addErr(nameError(n))
+					continue
+				}
 				(&groupCheck{q: q, env: env, c: c, grouping: true}).walk(8127, false).value(o.Expr, false)
 				if len(q.GroupExprs) > 0 {
 					continue
@@ -190,17 +213,26 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				}
 			default:
 				if n := firstUnknownCol(o.Expr, func(col string) bool { return anySourceColumn(env, col) }); n != "" {
-					c.add(207, "Invalid column name '"+bareName(n)+"'.")
+					c.addErr(nameError(n))
+					outside = true
+				} else if q.Distinct && !selectsExpr(q.Select, o.Expr) {
 					outside = true
 				}
 			}
 		case o.Column != "" && o.Ordinal <= 0:
 			switch {
 			case env.setOp:
-				if _, ok := resolveCol(idx, o.Column); !ok {
-					c.add(207, "Invalid column name '"+bareName(o.Column)+"'.")
-					c.add(104, msgSetOrder)
+				bad := env.setFirst != nil && unboundQualifier(env.setFirst, &Env{srcCols: env.setSources}, o.Column)
+				if _, ok := resolveCol(idx, o.Column); !bad && (ok || env.setFromFirst(o.Column) >= 0) {
+					break
 				}
+				switch {
+				case bad:
+					c.add(4104, "The multi-part identifier \""+o.Column+"\" could not be bound.")
+				case !slices.ContainsFunc(env.setSources, func(sc catalog.Column) bool { return sameColumn(sc.Name, o.Column) }):
+					c.addErr(nameError(o.Column))
+				}
+				c.add(104, msgSetOrder)
 			case agg:
 				if namedIn(names, o.Column) || groupedColumn(q, o.Column) {
 					continue
@@ -211,8 +243,11 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 			default:
 				switch {
 				case namedIn(names, o.Column):
+				case unboundQualifier(q, env, o.Column):
+					c.add(4104, "The multi-part identifier \""+o.Column+"\" could not be bound.")
+					outside = true
 				case !anySourceColumn(env, o.Column):
-					c.add(207, "Invalid column name '"+bareName(o.Column)+"'.")
+					c.addErr(nameError(o.Column))
 					outside = true
 				case q.Distinct && !star && !selected(q.Select, o.Column):
 					outside = true
@@ -224,6 +259,116 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 		c.add(145, msgDistinctOrder)
 	}
 	return c.result()
+}
+
+type orderKeyed struct {
+	expr *tds.ValueExpr
+	at   int // the select item a position or alias names, or -1
+}
+
+// orderKey is what an ORDER BY term sorts by, as a value two terms can be compared by, and the select item it names; nil where it names nothing the statement has.
+func orderKey(o tds.OrderItem, q *tds.Query, env *Env, star bool, idx map[string]int) (*tds.ValueExpr, int) {
+	known := func(c string) bool { _, ok := resolveCol(idx, c); return ok || anySourceColumn(env, c) }
+	col := func(name string) *tds.ValueExpr {
+		if !known(name) {
+			return nil
+		}
+		return &tds.ValueExpr{Kind: tds.ValCol, Col: name}
+	}
+	item := func(i int) *tds.ValueExpr {
+		if env.setOp || star {
+			if _, proj, err := projectItems(env.srcCols, idx, q.Select); !env.setOp && err == nil && i < len(proj) {
+				return col(env.srcCols[proj[i]].Name)
+			}
+			if env.setOp && i < len(env.srcCols) {
+				return col(env.srcCols[i].Name)
+			}
+			return nil
+		}
+		if i >= len(q.Select) {
+			return nil
+		}
+		it := q.Select[i]
+		switch {
+		case it.Expr != nil:
+			if firstUnknownCol(it.Expr, known) != "" {
+				return nil
+			}
+			return it.Expr
+		case it.Agg == tds.AggNone && it.Window == nil && it.Column != "":
+			return col(it.Column)
+		}
+		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "#item" + strconv.Itoa(i)}
+	}
+	at := func(i int) int {
+		if env.setOp || star {
+			return -1
+		}
+		return i
+	}
+	switch {
+	case o.Expr != nil:
+		if firstUnknownCol(o.Expr, known) != "" || !readsColumnOrCall(o.Expr) {
+			return nil, -1
+		}
+		return o.Expr, -1
+	case o.Ordinal > 0:
+		return item(o.Ordinal - 1), at(o.Ordinal - 1)
+	case o.Column != "":
+		if !env.setOp && !star {
+			for i, it := range q.Select {
+				if (it.Alias != "" && strings.EqualFold(it.Alias, o.Column)) || (it.Alias == "" && it.Agg == tds.AggNone && it.Expr == nil && it.Window == nil && it.Column != "" && strings.EqualFold(bareName(it.Column), o.Column)) {
+					return item(i), i
+				}
+			}
+		}
+		return col(o.Column), -1
+	}
+	return nil, -1
+}
+
+// readsColumnOrCall is whether an expression holds a column or a function call; a variable or an outer column is a literal here, and two of those that read alike are not one term.
+func readsColumnOrCall(ve *tds.ValueExpr) bool {
+	if ve == nil {
+		return false
+	}
+	if ve.Kind == tds.ValCol || ve.Kind == tds.ValFunc {
+		return true
+	}
+	for _, c := range append([]*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else}, ve.Args...) {
+		if readsColumnOrCall(c) {
+			return true
+		}
+	}
+	for _, w := range ve.Whens {
+		if readsColumnOrCall(w.Match) || readsColumnOrCall(w.Result) {
+			return true
+		}
+	}
+	return false
+}
+
+// selectsExpr is whether an item of the select list is the expression e.
+func selectsExpr(sel []tds.SelectItem, e *tds.ValueExpr) bool {
+	for _, it := range sel {
+		if it.Expr != nil && sameExpr(it.Expr, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// setFromFirst is the place in the select list of the first SELECT of a set operation whose item reads the column col, or -1: ORDER BY may name the source of an output column.
+func (e *Env) setFromFirst(col string) int {
+	if e.setFirst == nil {
+		return -1
+	}
+	for i, it := range e.setFirst.Select {
+		if it.Agg == tds.AggNone && it.Expr == nil && it.Window == nil && it.Column != "" && !isStar(it) && sameColumn(it.Column, col) {
+			return i
+		}
+	}
+	return -1
 }
 
 // selected reports whether a plain item of the select list reads col.

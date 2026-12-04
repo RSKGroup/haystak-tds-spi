@@ -4,6 +4,7 @@
 package batch
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -225,5 +226,50 @@ func TestAWithListIsNotEndedByTheParenthesizedQueryThatFollowsIt(t *testing.T) {
 		if strings.Join(got, "|") != strings.Join(c.want, "|") || len(got) != len(c.want) {
 			t.Errorf("Split(%q)\n  = %q\n  want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestResolveWritesAnExpressionOrNegativeValueInParentheses(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"DECLARE @v int = 1 + 2; SELECT @v * 2", "SELECT (1 + 2) * 2"},
+		{"DECLARE @v int = 1 + 2; SELECT 10 - @v", "SELECT 10 - (1 + 2)"},
+		{"DECLARE @v int = -5; SELECT 1-@v", "SELECT 1-(-5)"},
+		{"DECLARE @n int = (SELECT MAX(id) FROM T); SELECT @n + 1", "SELECT (SELECT MAX(id) FROM T) + 1"},
+		{"DECLARE @v int = 7; SELECT @v AS a, @v + 1 AS b", "SELECT 7 AS a, 7 + 1 AS b"},
+		{"DECLARE @n int = 3; SELECT TOP (@n) id FROM T", "SELECT TOP (3) id FROM T"},
+		{"DECLARE @n int = 2 SELECT @n * 3", "SELECT 2 * 3"},
+	}
+	for _, c := range cases {
+		got, err := Resolve(c.in)
+		if err != nil || strings.TrimSpace(got) != c.want {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+}
+
+func TestResolveReadsTheVariablesOfAnInitializerAndASet(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"DECLARE @v int = 5; DECLARE @w int = @v * 2; SELECT @w", "SELECT (5 * 2)"},
+		{"DECLARE @a int = 1; SET @a = @a + 5; SELECT @a", "SELECT (1 + 5)"},
+		{"DECLARE @a int = 1; DECLARE @b int; SET @b = @a + 1; SELECT @b", "SELECT (1 + 1)"},
+		{"DECLARE @a real = 0.1; DECLARE @b real = @a * 2; SELECT CAST(@b AS float)", "SELECT CAST(CAST((CAST((0.1) AS real) * 2) AS real) AS float)"},
+		{"DECLARE @a real = 0.1; SET @a = @a * 2; SELECT CAST(@a AS float)", "SELECT CAST(CAST((CAST((0.1) AS real) * 2) AS real) AS float)"},
+		{"DECLARE @s varchar(5) = 'ab'; DECLARE @t varchar(10) = @s + 'cd'; SELECT @t", "SELECT CAST(('ab' + 'cd') AS varchar(10))"},
+		{"DECLARE @s varchar(5) = 'ab'; SET @s = @s + 'cdefgh'; SELECT @s", "SELECT CAST(('ab' + 'cdefgh') AS varchar(5))"},
+		{"DECLARE @x int = 2; DECLARE @y int = @x * @x * @x; SELECT @y", "SELECT (2 * 2 * 2)"},
+	}
+	for _, c := range cases {
+		got, err := Resolve(c.in)
+		if err != nil || strings.TrimSpace(got) != c.want {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+}
+
+func TestResolveRefusesASetOfAVariableNoDeclareMade(t *testing.T) {
+	_, err := Resolve("SET @z = 1")
+	var n interface{ SQLNumber() int }
+	if err == nil || !errors.As(err, &n) || n.SQLNumber() != 137 || err.Error() != `Must declare the scalar variable "@z".` {
+		t.Errorf("Resolve(SET @z = 1) error = %v, want Msg 137", err)
 	}
 }

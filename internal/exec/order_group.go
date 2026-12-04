@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -80,12 +81,28 @@ func PushableOrderBy(q *tds.Query) (bool, error) {
 		}
 	}
 	names := outputNames(q.Select)
+	named := map[string]bool{}
 	for _, o := range q.OrderBy {
 		if len(q.Select) > 0 {
 			if err := orderPositionError(o, len(q.Select)); err != nil {
 				return false, err
 			}
 		}
+		key := "c:" + strings.ToLower(bareName(o.Column))
+		if o.Ordinal > 0 {
+			key = "p:" + strconv.Itoa(o.Ordinal)
+		} else {
+			for i, it := range q.Select {
+				if (it.Alias != "" && strings.EqualFold(it.Alias, o.Column)) || (it.Alias == "" && it.Column != "" && strings.EqualFold(bareName(it.Column), o.Column)) {
+					key = "p:" + strconv.Itoa(i+1)
+					break
+				}
+			}
+		}
+		if named[key] {
+			return false, nil
+		}
+		named[key] = true
 		switch {
 		case o.Expr != nil:
 			return false, nil

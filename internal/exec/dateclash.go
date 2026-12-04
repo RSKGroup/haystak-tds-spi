@@ -249,6 +249,11 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 		}
+		for _, o := range w.OrderBy {
+			if err := windowOrderConstant(o, env); err != nil {
+				return err
+			}
+		}
 		for _, o := range append(append([]tds.OrderItem(nil), w.OrderBy...), w.WithinGroup...) {
 			if err := walk(o.Expr); err != nil {
 				return err
@@ -272,6 +277,14 @@ func staticChecks(q *tds.Query, env *Env) error {
 		}
 		if err := walkWindow(ve.Window); err != nil {
 			return err
+		}
+		for _, o := range ve.AggOrder {
+			if err := windowOrderConstant(o, env); err != nil {
+				return err
+			}
+			if err := walk(o.Expr); err != nil {
+				return err
+			}
 		}
 		for _, w := range ve.Whens {
 			if err := walk(w.Match); err != nil {
@@ -327,6 +340,14 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := walkWindow(it.Window); err != nil {
 			return err
 		}
+		for _, o := range it.AggOrder {
+			if err := windowOrderConstant(o, env); err != nil {
+				return err
+			}
+			if err := walk(o.Expr); err != nil {
+				return err
+			}
+		}
 	}
 	if err := walkExpr(q.Where); err != nil {
 		return err
@@ -345,4 +366,19 @@ func staticChecks(q *tds.Query, env *Env) error {
 		}
 	}
 	return nil
+}
+
+// windowOrderConstant is Msg 5308 for a window ORDER BY term that is a positive whole number and Msg 5309 for any other constant: a window sorts by an expression of its rows, not by a position or a value.
+func windowOrderConstant(o tds.OrderItem, env *Env) error {
+	if o.Expr == nil || !isConstOrderExpr(o.Expr, env) {
+		return nil
+	}
+	v, err := evalValue(map[string]int{}, nil, o.Expr, env)
+	if err != nil {
+		return nil
+	}
+	if n, ok := v.(int64); ok && n > 0 {
+		return &sqlError{5308, "Windowed functions, aggregates and NEXT VALUE FOR functions do not support integer indices as ORDER BY clause expressions."}
+	}
+	return &sqlError{5309, "Windowed functions, aggregates and NEXT VALUE FOR functions do not support constants as ORDER BY clause expressions."}
 }

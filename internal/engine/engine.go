@@ -244,7 +244,28 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		return nil, err
 	}
 	result := combineSetOps(armRows, ops)
-	return exec.ApplySet(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
+	var sources []catalog.Column
+	if len(order) > 0 {
+		sources = firstArmSources(ctx, b, arms[0], head)
+	}
+	return exec.ApplySetFrom(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset}, arms[0], sources)
+}
+
+// firstArmSources are the columns the first SELECT of a set operation reads from its source, or nil where they cannot be told.
+func firstArmSources(ctx context.Context, b tds.Backend, first, head *tds.Query) []catalog.Column {
+	src := *first
+	src.Union, src.OrderBy, src.Offset = nil, nil, 0
+	src.Select, src.Distinct, src.GroupBy, src.GroupExprs, src.GroupingSets, src.Having = nil, false, nil, nil, nil, nil
+	src.LimitTop, src.Limit, src.LimitPercent = true, 0, false
+	if src.CTEs == nil {
+		src.CTEs = head.CTEs
+	}
+	rs, err := runParsed(context.WithValue(ctx, probeKey{}, true), b, &src)
+	if err != nil {
+		return nil
+	}
+	defer rs.Close()
+	return append([]catalog.Column{}, rs.Columns()...)
 }
 
 func concatenation(ops []tds.SetOp, order []tds.OrderItem, offset, limit int, percent bool) bool {

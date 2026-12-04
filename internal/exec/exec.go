@@ -4,7 +4,6 @@
 package exec
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,6 +28,11 @@ func ApplySet(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, erro
 	return ApplyWith(cols, data, q, &Env{setOp: true})
 }
 
+// ApplySetFrom is ApplySet told the first SELECT of the set and the columns of its source, so an ORDER BY may name a column of that source the first SELECT puts in its list under another name, and one it leaves out is Msg 104 alone.
+func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.Query, sources []catalog.Column) (tds.Rows, error) {
+	return ApplyWith(cols, data, q, &Env{setOp: true, setFirst: first, setSources: sources})
+}
+
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
@@ -49,6 +53,9 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	typeSubSelects(cols, idx, q, env)
 	if err := staticChecks(q, env); err != nil {
 		return nil, err
+	}
+	if env.setOp && env.setFirst != nil {
+		q = setOrderByOutput(q, env, cols)
 	}
 	data = realRows(cols, data)
 
@@ -103,6 +110,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		}
 		if hasOrderExpr(order) {
 			var err error
+			order = evaluateOnce(order, idx, env)
 			cols, filtered, idx, order, err = materializeOrderExprs(cols, idx, filtered, order, env)
 			if err != nil {
 				return nil, err
@@ -199,7 +207,17 @@ func resolveCol(idx map[string]int, name string) (int, bool) {
 			return i, true
 		}
 	}
-	return -1, false
+	// The default collation reads a name without regard to case.
+	at, found := -1, 0
+	for k, i := range idx {
+		if strings.EqualFold(k, name) || strings.EqualFold(k, bareName(name)) {
+			if found == 0 || i < at {
+				at = i
+			}
+			found++
+		}
+	}
+	return at, found > 0
 }
 
 func indexCols(cols []catalog.Column) map[string]int {
@@ -251,7 +269,7 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		}
 		i, ok := resolveCol(idx, it.Column)
 		if !ok {
-			return nil, nil, fmt.Errorf("exec: unknown column %q in SELECT", it.Column)
+			return nil, nil, unknownColumn(idx, it.Column)
 		}
 		c := cols[i]
 		if it.Alias != "" {
@@ -420,6 +438,9 @@ type Env struct {
 	colFrom func(string) (string, string, bool) // the table a source column comes from as the FROM names it and the column's own name, for error 260
 	setOp   bool                                // the rows are the result of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only its select list
 
+	setFirst   *tds.Query       // setOp: the first SELECT of the set
+	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
+
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
 	plans   *typePlans
@@ -460,7 +481,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 	} else {
 		i, ok := resolveCol(idx, p.Column)
 		if !ok {
-			return truthFalse, fmt.Errorf("exec: unknown column %q in WHERE", p.Column)
+			return truthFalse, unknownColumn(idx, p.Column)
 		}
 		v = row[i]
 	}
@@ -513,7 +534,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		case tds.ColRef:
 			j, ok := resolveCol(idx, r.Name)
 			if !ok {
-				return truthFalse, fmt.Errorf("exec: unknown column %q in WHERE", r.Name)
+				return truthFalse, unknownColumn(idx, r.Name)
 			}
 			rhs = row[j]
 		}
@@ -952,3 +973,76 @@ func (r *memRows) Next() bool {
 func (r *memRows) Values() ([]any, error) { return r.data[r.pos-1], nil }
 func (r *memRows) Err() error             { return nil }
 func (r *memRows) Close() error           { return nil }
+
+// unknownColumn is the error for a column the rows do not carry: Msg 4104 for a qualifier no column of a join carries, else Msg 207 for the name.
+func unknownColumn(idx map[string]int, name string) error {
+	if qual := bareName(qualifierOf(name)); qual != "" {
+		qualified, known := false, false
+		for k := range idx {
+			if q := bareName(qualifierOf(k)); q != "" {
+				qualified = true
+				known = known || strings.EqualFold(q, qual)
+			}
+		}
+		if qualified && !known {
+			return &sqlError{4104, "The multi-part identifier \"" + name + "\" could not be bound."}
+		}
+	}
+	return nameError(name)
+}
+
+// nameError is Msg 207 for a column no source has, and Msg 137 for a variable the batch never declared.
+func nameError(name string) error {
+	if strings.HasPrefix(name, "@") {
+		return &sqlError{137, "Must declare the scalar variable \"" + name + "\"."}
+	}
+	return &sqlError{207, "Invalid column name '" + bareName(name) + "'."}
+}
+
+// setOrderByOutput names each ORDER BY term of a set operation that reads a source column of the first SELECT by the output column that carries it.
+func setOrderByOutput(q *tds.Query, env *Env, cols []catalog.Column) *tds.Query {
+	idx := indexCols(cols)
+	var order []tds.OrderItem
+	for i, o := range q.OrderBy {
+		if o.Expr != nil || o.Ordinal > 0 || o.Column == "" {
+			continue
+		}
+		if _, ok := resolveCol(idx, o.Column); ok {
+			continue
+		}
+		if at := env.setFromFirst(o.Column); at >= 0 && at < len(cols) {
+			if order == nil {
+				order = append([]tds.OrderItem(nil), q.OrderBy...)
+			}
+			order[i].Column = cols[at].Name
+		}
+	}
+	if order == nil {
+		return q
+	}
+	out := *q
+	out.OrderBy = order
+	return &out
+}
+
+// evaluateOnce replaces an ORDER BY expression that reads no column by its value, which SQL Server reads once for the statement and not for each row (RAND()).
+func evaluateOnce(order []tds.OrderItem, idx map[string]int, env *Env) []tds.OrderItem {
+	var out []tds.OrderItem
+	for k, o := range order {
+		if o.Expr == nil || containsAggOrSubquery(o.Expr) || walkCols(o.Expr, func(string) bool { return true }) {
+			continue
+		}
+		v, err := evalValue(idx, nil, o.Expr, env)
+		if err != nil {
+			continue
+		}
+		if out == nil {
+			out = append([]tds.OrderItem(nil), order...)
+		}
+		out[k].Expr = &tds.ValueExpr{Kind: tds.ValLit, Lit: v, Bound: true}
+	}
+	if out == nil {
+		return order
+	}
+	return out
+}

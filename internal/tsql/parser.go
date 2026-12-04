@@ -998,6 +998,22 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			return tds.SelectItem{}, p.unclosedCall()
 		}
 		p.next()
+		var aggOrder []tds.OrderItem
+		if p.withinFollows() {
+			if fn != tds.AggStringAgg {
+				if arg == "*" {
+					return tds.SelectItem{}, p.syntaxNear()
+				}
+				if _, err := p.withinGroupOrder(); err != nil {
+					return tds.SelectItem{}, err
+				}
+				return tds.SelectItem{}, &windowError{10757, "The function '" + t.text + "' may not have a WITHIN GROUP clause."}
+			}
+			var err error
+			if aggOrder, err = p.withinGroupOrder(); err != nil {
+				return tds.SelectItem{}, err
+			}
+		}
 		if p.peek().kind == tIdent && strings.EqualFold(p.peek().text, "OVER") {
 			var wargs []*tds.ValueExpr
 			if argExpr != nil {
@@ -1008,14 +1024,20 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			if distinct {
 				p.holdBindErr(&windowError{10759, "Use of DISTINCT is not allowed with the OVER clause."})
 			}
+			if fn == tds.AggStringAgg {
+				return tds.SelectItem{}, &windowError{4113, "The function '" + t.text + "' is not a valid windowing function, and cannot be used with the OVER clause."}
+			}
 			p.windowName = t.text
 			win, err := p.overClause(&tds.ValueExpr{Kind: tds.ValFunc, Func: t.text, Args: wargs})
 			if err != nil {
 				return tds.SelectItem{}, err
 			}
+			if p.withinFollows() {
+				return tds.SelectItem{}, p.syntaxNear()
+			}
 			return tds.SelectItem{Window: win, Alias: aliasOr(leadAlias, p.optAlias())}, nil
 		}
-		return tds.SelectItem{Agg: fn, Arg: arg, ArgExpr: argExpr, Sep: sep, AggDist: distinct, Alias: aliasOr(leadAlias, p.optAlias())}, nil
+		return tds.SelectItem{Agg: fn, Arg: arg, ArgExpr: argExpr, Sep: sep, AggDist: distinct, AggOrder: aggOrder, Alias: aliasOr(leadAlias, p.optAlias())}, nil
 	}
 	ve, err := p.valueExpr()
 	if err != nil {
@@ -1024,7 +1046,7 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 	if ve.Kind == tds.ValWindow {
 		return tds.SelectItem{Window: ve.Window, Alias: aliasOr(leadAlias, p.optAlias())}, nil
 	}
-	if ve.Kind == tds.ValFunc && p.peekIs("WITHIN") {
+	if ve.Kind == tds.ValFunc && p.withinFollows() {
 		win, err := p.withinGroupWindow(ve)
 		if err != nil {
 			return tds.SelectItem{}, err
@@ -1056,22 +1078,14 @@ func (p *parser) aggIsOperand() bool {
 			depth--
 			if depth == 0 {
 				j := i + 1
+				if j+2 < len(p.toks)-1 && p.toks[j].kind == tIdent && strings.EqualFold(p.toks[j].text, "WITHIN") && strings.EqualFold(p.toks[j+1].text, "GROUP") && p.toks[j+2].kind == tLParen {
+					j = p.afterParens(j + 2)
+				}
 				if j < len(p.toks)-1 && p.toks[j].kind == tIdent && strings.EqualFold(p.toks[j].text, "OVER") && p.toks[j+1].kind == tLParen {
-					d := 0
-					for j++; j < len(p.toks)-1; j++ {
-						if p.toks[j].kind == tLParen {
-							d++
-						} else if p.toks[j].kind == tRParen {
-							d--
-							if d == 0 {
-								break
-							}
-						}
-					}
-					j++
-					if j >= len(p.toks) {
-						return false
-					}
+					j = p.afterParens(j + 1)
+				}
+				if j >= len(p.toks) {
+					return false
 				}
 				n := p.toks[j]
 				return n.kind == tStar || (n.kind == tOp && len(n.text) == 1 && strings.Contains("+-/%&|^", n.text))
@@ -1079,6 +1093,23 @@ func (p *parser) aggIsOperand() bool {
 		}
 	}
 	return false
+}
+
+// afterParens is the index of the token after the parenthesis group that opens at toks[open].
+func (p *parser) afterParens(open int) int {
+	d := 0
+	j := open
+	for ; j < len(p.toks)-1; j++ {
+		if p.toks[j].kind == tLParen {
+			d++
+		} else if p.toks[j].kind == tRParen {
+			d--
+			if d == 0 {
+				break
+			}
+		}
+	}
+	return j + 1
 }
 
 // overClause parses OVER (PARTITION BY … ORDER BY …) for a window function call.
@@ -1099,7 +1130,7 @@ func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		if err := p.expectKeyword("BY"); err != nil {
 			return nil, err
 		}
-		cols, err := p.identList()
+		cols, err := p.partitionList()
 		if err != nil {
 			return nil, err
 		}
@@ -1200,20 +1231,36 @@ func (p *parser) frameBound(start bool) (tds.FrameBound, error) {
 	return tds.FrameBound{}, p.syntaxNear()
 }
 
-// withinGroupWindow parses an ordered-set aggregate: FUNC(p) WITHIN GROUP (ORDER BY …) OVER (PARTITION BY …).
-func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
+// withinFollows reports a WITHIN that opens a WITHIN GROUP clause or a WITHIN ( that SQL Server refuses at the token after the parenthesis; any other WITHIN is an alias.
+func (p *parser) withinFollows() bool {
+	if !p.peekIs("WITHIN") {
+		return false
+	}
+	n := p.peekN(1)
+	return n.kind == tLParen || ((n.kind == tIdent || n.kind == tKeyword) && strings.EqualFold(n.text, "GROUP"))
+}
+
+// withinGroupOrder reads WITHIN GROUP (ORDER BY ...) and returns its terms.
+func (p *parser) withinGroupOrder() ([]tds.OrderItem, error) {
 	p.next() // WITHIN
-	if !p.peekIs("GROUP") {
+	if p.peek().kind == tLParen {
+		for p.peek().kind == tLParen {
+			p.next()
+		}
 		return nil, p.syntaxNear()
 	}
-	p.next()
+	p.next() // GROUP
 	if p.peek().kind != tLParen {
 		return nil, p.syntaxNear()
 	}
 	p.next()
-	if err := p.expectKeyword("ORDER"); err != nil {
-		return nil, err
+	if !p.peekIs("ORDER") {
+		if _, err := p.valueExpr(); err != nil {
+			return nil, err
+		}
+		return nil, p.syntaxNear()
 	}
+	p.next()
 	if err := p.expectKeyword("BY"); err != nil {
 		return nil, err
 	}
@@ -1225,8 +1272,24 @@ func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		return nil, p.syntaxNear()
 	}
 	p.next()
+	return order, nil
+}
+
+// withinGroupWindow parses an ordered-set aggregate: FUNC(p) WITHIN GROUP (ORDER BY ...) OVER (PARTITION BY ...).
+func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
+	typed := p.windowName
+	if typed == "" {
+		typed = fn.Func
+	}
+	order, err := p.withinGroupOrder()
+	if err != nil {
+		return nil, err
+	}
+	if up := strings.ToUpper(fn.Func); up != "PERCENTILE_CONT" && up != "PERCENTILE_DISC" {
+		return nil, &windowError{10757, "The function '" + typed + "' may not have a WITHIN GROUP clause."}
+	}
 	if !p.peekIs("OVER") {
-		return nil, p.syntaxNear()
+		return nil, &windowError{10753, "The function '" + typed + "' must have an OVER clause."}
 	}
 	w, err := p.overClause(fn)
 	if err != nil {
@@ -1559,7 +1622,7 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	}
 	p.next()
 	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
-	if p.peekIs("OVER") || p.peekIs("WITHIN") {
+	if p.peekIs("OVER") || p.withinFollows() {
 		p.windowName = typed
 		return p.windowValue(fn)
 	}
@@ -1577,7 +1640,23 @@ func (p *parser) windowValue(fn *tds.ValueExpr) (*tds.ValueExpr, error) {
 	}
 	var win *tds.WindowSpec
 	var err error
-	if p.peekIs("WITHIN") {
+	if p.withinFollows() && strings.EqualFold(fn.Func, "STRING_AGG") {
+		typed := p.windowName
+		if typed == "" {
+			typed = fn.Func
+		}
+		order, oerr := p.withinGroupOrder()
+		if oerr != nil {
+			return nil, oerr
+		}
+		if p.peekIs("OVER") {
+			return nil, &windowError{4113, "The function '" + typed + "' is not a valid windowing function, and cannot be used with the OVER clause."}
+		}
+		p.windowName = ""
+		fn.AggOrder = order
+		return fn, nil
+	}
+	if p.withinFollows() {
 		win, err = p.withinGroupWindow(fn)
 	} else {
 		win, err = p.overClause(fn)
@@ -2429,6 +2508,54 @@ func cubeSets(cols []string) [][]string {
 	return sets
 }
 
+// partitionList reads the PARTITION BY terms of an OVER: columns, and constants, which put every row in one partition and are dropped.
+func (p *parser) partitionList() ([]string, error) {
+	var out []string
+	for {
+		t := p.peek()
+		if t.kind == tNumber || t.kind == tString || (t.kind == tOp && (t.text == "-" || t.text == "+")) || p.isKeyword("NULL") {
+			start := p.pos
+			ve, err := p.valueExpr()
+			if err != nil {
+				return nil, err
+			}
+			if !constantOnly(ve) {
+				p.pos = start
+				return nil, p.syntaxNear()
+			}
+		} else {
+			name, ok := p.qualifiedName()
+			if !ok {
+				return nil, p.syntaxNear()
+			}
+			out = append(out, name)
+		}
+		if p.peek().kind != tComma {
+			return out, nil
+		}
+		p.next()
+	}
+}
+
+// constantOnly is whether an expression is made of literals and operators alone.
+func constantOnly(ve *tds.ValueExpr) bool {
+	if ve == nil {
+		return true
+	}
+	switch ve.Kind {
+	case tds.ValLit:
+		return true
+	case tds.ValBinary, tds.ValCast:
+		for _, c := range append([]*tds.ValueExpr{ve.Left, ve.Right}, ve.Args...) {
+			if !constantOnly(c) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (p *parser) identList() ([]string, error) {
 	var out []string
 	for {
@@ -2971,38 +3098,30 @@ func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 	var out []tds.OrderItem
 	for {
 		var item tds.OrderItem
-		if !statement && p.peek().kind == tNumber {
-			n, err := strconv.Atoi(p.peek().text)
-			if err != nil {
-				return nil, fmt.Errorf("tsql: bad ORDER BY ordinal %q", p.peek().text)
-			}
-			item.Ordinal = n
-			p.next()
-		} else {
-			start := p.pos
-			ve, err := p.valueExpr()
-			if err != nil {
-				return nil, err
-			}
-			written := p.pos - start
-			collate := p.peekIs("COLLATE")
-			cs, err := p.optCollate()
-			if err != nil {
-				return nil, err
-			}
-			item.CaseSensitive = cs
-			switch n, whole := orderPosition(ve); {
-			case ve.Kind == tds.ValCol:
-				item.Column = ve.Col
-			case statement && whole && (!ve.Bound || written == 1): // a bare variable is still the position it names, as before
-				item.Ordinal = n
-				if collate {
-					p.holdBindErr(&windowError{447, "Expression type int is invalid for COLLATE clause."})
-				}
-			default:
-				item.Expr = ve
-			}
+		start := p.pos
+		ve, err := p.valueExpr()
+		if err != nil {
+			return nil, err
 		}
+		written := p.pos - start
+		collate := p.peekIs("COLLATE")
+		cs, err := p.optCollate()
+		if err != nil {
+			return nil, err
+		}
+		item.CaseSensitive = cs
+		switch n, whole := orderPosition(ve); {
+		case ve.Kind == tds.ValCol:
+			item.Column = ve.Col
+		case statement && whole && (!ve.Bound || written == 1): // a bare variable is still the position it names, as before
+			item.Ordinal = n
+			if collate {
+				p.holdBindErr(&windowError{447, "Expression type int is invalid for COLLATE clause."})
+			}
+		default:
+			item.Expr = ve
+		}
+
 		if p.isKeyword("ASC") {
 			p.next()
 		} else if p.isKeyword("DESC") {
