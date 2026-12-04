@@ -22,7 +22,7 @@ var mathCases = []Case{
 	{Element: "func:ATAN", SQL: "SELECT ATAN(0)", Want: []any{approx(0)}},
 	{Element: "func:ATN2", SQL: "SELECT ATN2(0,1)", Want: []any{approx(0)}},
 	{Element: "func:DEGREES", SQL: "SELECT DEGREES(PI())", Want: []any{approx(180)}},
-	{Element: "func:RADIANS", SQL: "SELECT RADIANS(180)", Want: []any{approx(3.141592653589793)}},
+	{Element: "func:RADIANS", SQL: "SELECT RADIANS(CAST(180 AS float))", Want: []any{approx(3.141592653589793)}},
 	{Element: "func:PI", SQL: "SELECT PI()", Want: []any{approx(3.141592653589793)}},
 	{Element: "func:SQUARE", SQL: "SELECT SQUARE(5)", Want: []any{approx(25)}},
 	{Element: "func:POWER", SQL: "SELECT POWER(2,10)", Want: []any{approx(1024)}},

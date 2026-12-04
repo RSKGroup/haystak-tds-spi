@@ -192,6 +192,12 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 		}
+		if err := negateClash(ve, env); err != nil {
+			return err
+		}
+		if err := mathArgClash(ve, env); err != nil {
+			return err
+		}
 		if err := dateClash(ve, env); err != nil {
 			return err
 		}

@@ -74,16 +74,26 @@ func castWhole(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 		}
 		return q.Int64(), true, nil
 	case float64:
-		t := math.Trunc(x)
-		if math.IsNaN(x) || t < float64(bounds[0]) || t >= float64(bounds[1])+1 {
-			if name == "bigint" {
-				return nil, true, overflowExpression(name)
-			}
-			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
+		n, err := wholeOfFloat(x, name)
+		if err != nil {
+			return nil, true, err
 		}
-		return int64(t), true, nil
+		return n, true, nil
 	}
 	return nil, false, nil
+}
+
+// wholeOfFloat is a float cut toward zero to the whole number type name: error 232 for a value past the type (8115 for a bigint).
+func wholeOfFloat(x float64, name string) (int64, error) {
+	bounds := castBounds[name]
+	t := math.Trunc(x)
+	if math.IsNaN(x) || t < float64(bounds[0]) || t >= float64(bounds[1])+1 {
+		if name == "bigint" {
+			return 0, overflowExpression(name)
+		}
+		return 0, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
+	}
+	return int64(t), nil
 }
 
 // castFloat is v as a float or a real: a text is read as a number, and a real keeps the value of a double unless it is past the range of a real (error 232) or so small a real reads it as 0.

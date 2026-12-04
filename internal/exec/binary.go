@@ -835,15 +835,7 @@ func dataLength(arg *tds.ValueExpr, v any, env *Env) any {
 		case "smallmoney":
 			return int64(4)
 		}
-		switch p := x.Precision(); {
-		case p > 28:
-			return int64(17)
-		case p > 19:
-			return int64(13)
-		case p > 9:
-			return int64(9)
-		}
-		return int64(5)
+		return int64(1 + max(4, (len(new(big.Int).Abs(x.Unscaled()).Bytes())+3)/4*4))
 	case time.Time:
 		name, scale := temporalType(arg, env)
 		return timeBytes(name, scale)

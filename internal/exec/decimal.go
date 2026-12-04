@@ -212,6 +212,11 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		if m, isMoney := moneyBinaryType(ve.Op, moneySide(ve.Left, t(ve.Left)), moneySide(ve.Right, t(ve.Right))); isMoney {
 			return m.Precision, m.Scale, true, true
 		}
+		if ve.Unary {
+			if nt, ok := negateType(t(ve.Right)); ok {
+				return typeDigits(nt)
+			}
+		}
 		lp, ls, ld, lok := decimalDigits(ve.Left, t)
 		rp, rs, rd, rok := decimalDigits(ve.Right, t)
 		if !lok && rok && rd && t(ve.Left).Kind == types.String {
@@ -240,17 +245,8 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		if m, isMoney := moneyFunctionType(ve.Func, t(ve.Args[0])); isMoney {
 			return m.Precision, m.Scale, true, true
 		}
-		p, s, d, ok := decimalDigits(ve.Args[0], t)
-		if !ok || !d {
-			return 0, 0, false, false
-		}
-		switch ve.Func {
-		case "ROUND", "ABS":
-			return p, s, true, true
-		case "SIGN":
-			return max(p, s+1), s, true, true
-		case "POWER":
-			return sqlvalue.MaxPrecision, s, true, true
+		if rt, ok := mathFuncType(ve.Func, t(ve.Args[0])); ok && rt.Kind == types.Decimal {
+			return rt.Precision, rt.Scale, true, true
 		}
 	}
 	return 0, 0, false, false

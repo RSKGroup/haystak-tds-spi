@@ -907,7 +907,7 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 			}
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg}, nil
 		}
-		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
+		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Unary: true, Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
 	}
 	return p.primaryValue()
 }

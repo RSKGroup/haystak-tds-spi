@@ -10,6 +10,7 @@ func init() {
 	formatCases = append(formatCases, formatSurfaceCases...)
 	conversionCases = append(conversionCases, parseSurfaceCases...)
 	conversionCases = append(conversionCases, guidSurfaceCases...)
+	mathCases = append(mathCases, mathSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -125,4 +126,46 @@ var guidSurfaceCases = []Case{
 	{Name: "uniqueidentifier/plus-an-int-is-206", SQL: "SELECT ref + 1 FROM items", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
 	{Name: "uniqueidentifier/plus-a-text-is-402", SQL: "SELECT ref + 'x' FROM items", WantError: "The data types uniqueidentifier and varchar are incompatible in the add operator."},
 	{Name: "uniqueidentifier/times-a-date-is-8117", SQL: "SELECT CAST('2026-03-06' AS date) * ref FROM items", WantError: "Operand data type date is invalid for multiply operator."},
+}
+
+// The result types a BI client reads from the wire for the unary minus and the math, length and counting functions, and the values and errors that go with them, each read from SQL Server 2022.
+var mathSurfaceCases = []Case{
+	{Name: "minus/a-tinyint-is-a-smallint", SQL: "SELECT -CAST(5 AS tinyint)", Check: wantType(types.Int16, ""), Want: []any{-5}},
+	{Name: "minus/a-decimal-keeps-its-digits", SQL: "SELECT -CAST(5.25 AS decimal(10,2))", Check: wantDecimal(10, 2), Want: []any{"-5.25"}},
+	{Name: "minus/a-stored-decimal-keeps-its-digits", SQL: "SELECT -price FROM items", Check: wantDecimal(10, 2), Want: []any{"-19.99"}},
+	{Name: "minus/a-real-is-a-real", SQL: "SELECT -CAST(5.25 AS real)", Check: wantType(types.Float64, "real"), Want: []any{-5.25}},
+	{Name: "minus/a-written-zero-minus-a-tinyint-is-an-int", SQL: "SELECT 0 - CAST(5 AS tinyint)", Check: wantType(types.Int32, ""), Want: []any{-5}},
+	{Name: "minus/the-smallest-smallint-is-8115", SQL: "SELECT -CAST(-32768 AS smallint)", WantError: "Arithmetic overflow error converting expression to data type smallint."},
+	{Name: "minus/a-bit-is-8117", SQL: "SELECT -CAST(1 AS bit)", WantError: "Operand data type bit is invalid for minus operator."},
+	{Name: "minus/a-text-constant-is-403", SQL: "SELECT -'4'", WantError: "Invalid operator for data type. Operator equals minus, type equals varchar."},
+	{Name: "minus/a-date-is-8117", SQL: "SELECT -CAST('2026-03-06' AS date)", WantError: "Operand data type date is invalid for minus operator."},
+	{Name: "minus/a-stored-uniqueidentifier-is-8117", SQL: "SELECT -ref FROM items", WantError: "Operand data type uniqueidentifier is invalid for minus operator."},
+	{Name: "minus/a-stored-binary-is-8117", SQL: "SELECT -data FROM items", WantError: "Operand data type varbinary is invalid for minus operator."},
+	{Element: "func:SIGN", Name: "SIGN/a-tinyint-is-an-int", SQL: "SELECT SIGN(CAST(5 AS tinyint))", Check: wantType(types.Int32, ""), Want: []any{1}},
+	{Element: "func:SIGN", Name: "SIGN/a-stored-bigint-is-a-bigint", SQL: "SELECT SIGN(id) FROM items", Check: wantType(types.Int64, ""), Want: []any{1}},
+	{Element: "func:ABS", Name: "ABS/a-smallint-is-an-int", SQL: "SELECT ABS(CAST(-5 AS smallint))", Check: wantType(types.Int32, ""), Want: []any{5}},
+	{Element: "func:ABS", Name: "ABS/a-real-is-a-float", SQL: "SELECT ABS(CAST(5.25 AS real))", Check: wantType(types.Float64, ""), Want: []any{5.25}},
+	{Element: "func:ABS", Name: "ABS/a-text-is-a-float", SQL: "SELECT ABS('4')", Check: wantType(types.Float64, ""), Want: []any{4}},
+	{Element: "func:ABS", Name: "ABS/a-date-is-206", SQL: "SELECT ABS(CAST('2026-03-06' AS date))", WantError: "Operand type clash: date is incompatible with float"},
+	{Element: "func:CEILING", Name: "CEILING/a-decimal-drops-its-scale", SQL: "SELECT CEILING(CAST(5.25 AS decimal(10,2)))", Check: wantDecimal(10, 0), Want: []any{"6"}},
+	{Element: "func:FLOOR", Name: "FLOOR/a-stored-decimal-drops-its-scale", SQL: "SELECT FLOOR(price) FROM items", Check: wantDecimal(10, 0), Want: []any{"19"}},
+	{Element: "func:ROUND", Name: "ROUND/an-int-to-tens-is-an-int", SQL: "SELECT ROUND(CAST(15 AS int), -1)", Check: wantType(types.Int32, ""), Want: []any{20}},
+	{Element: "func:ROUND", Name: "ROUND/a-text-length-is-8116", SQL: "SELECT ROUND(CAST(15 AS int), 'x')", WantError: "Argument data type varchar is invalid for argument 2 of round function."},
+	{Element: "func:POWER", Name: "POWER/two-ints-are-an-int", SQL: "SELECT POWER(2, 3)", Check: wantType(types.Int32, ""), Want: []any{8}},
+	{Element: "func:POWER", Name: "POWER/past-an-int-is-232", SQL: "SELECT POWER(2, 31)", WantError: "Arithmetic overflow error for type int, value = 2147483648.000000."},
+	{Element: "func:POWER", Name: "POWER/a-bigint-is-a-bigint", SQL: "SELECT POWER(CAST(2 AS bigint), 3)", Check: wantType(types.Int64, ""), Want: []any{8}},
+	{Element: "func:POWER", Name: "POWER/a-decimal-widens-to-38-digits", SQL: "SELECT POWER(CAST(2 AS decimal(10,2)), 3)", Check: wantDecimal(38, 2), Want: []any{"8.00"}},
+	{Element: "func:DEGREES", Name: "DEGREES/an-int-is-an-int", SQL: "SELECT DEGREES(CAST(10 AS int))", Check: wantType(types.Int32, ""), Want: []any{572}},
+	{Element: "func:DEGREES", Name: "DEGREES/a-decimal-is-38-digits-and-18-places", SQL: "SELECT DEGREES(CAST(5.25 AS decimal(10,2)))", Check: wantDecimal(38, 18), Want: []any{"300.802842443682209250"}},
+	{Element: "func:RADIANS", Name: "RADIANS/an-int-is-an-int", SQL: "SELECT RADIANS(180)", Check: wantType(types.Int32, ""), Want: []any{3}},
+	{Element: "func:SQRT", Name: "SQRT/a-text-is-read-as-a-float", SQL: "SELECT SQRT('4')", Check: wantType(types.Float64, ""), Want: []any{2}},
+	{Element: "func:LEN", Name: "LEN/is-an-int", SQL: "SELECT LEN('abc')", Check: wantType(types.Int32, ""), Want: []any{3}},
+	{Element: "func:LEN", Name: "LEN/of-a-varchar-max-is-a-bigint", SQL: "SELECT LEN(CAST('abc' AS varchar(max)))", Check: wantType(types.Int64, ""), Want: []any{3}},
+	{Element: "func:LEN", Name: "LEN/beside-a-decimal-is-numeric-13-1", SQL: "SELECT 1.5 * LEN('abc')", Check: wantDecimal(13, 1), Want: []any{"4.5"}},
+	{Element: "func:YEAR", Name: "YEAR/is-an-int", SQL: "SELECT YEAR('2026-03-06')", Check: wantType(types.Int32, ""), Want: []any{2026}},
+	{Element: "func:DATEDIFF", Name: "DATEDIFF/past-an-int-is-535", SQL: "SELECT DATEDIFF(second, '1900-01-01', '2026-03-06')", WantError: "The datediff function resulted in an overflow. The number of dateparts separating two date/time instances is too large. Try to use datediff with a less precise datepart."},
+	{Element: "func:DATEDIFF_BIG", Name: "DATEDIFF_BIG/past-an-int-is-a-bigint", SQL: "SELECT DATEDIFF_BIG(second, '1900-01-01', '2026-03-06')", Check: wantType(types.Int64, ""), Want: []any{3981744000}},
+	{Element: "func:CHARINDEX", Name: "CHARINDEX/is-an-int", SQL: "SELECT CHARINDEX('a', 'banana')", Check: wantType(types.Int32, ""), Want: []any{2}},
+	{Element: "func:DATALENGTH", Name: "DATALENGTH/a-decimal-by-the-bytes-of-its-value", SQL: "SELECT DATALENGTH(CAST(1234567890 AS decimal(38,0)))", Want: []any{5}},
+	{Element: "func:DATALENGTH", Name: "DATALENGTH/a-varchar-max-is-a-bigint", SQL: "SELECT DATALENGTH(CAST('abc' AS varchar(max)))", Check: wantType(types.Int64, ""), Want: []any{3}},
 }

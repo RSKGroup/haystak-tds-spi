@@ -26,6 +26,7 @@ type typePlans struct {
 	m     sync.Map // a CASE, COALESCE or ISNULL by expression: its type
 	ops   sync.Map // an operand of whole-number arithmetic by expression: its class
 	money sync.Map // an operation with a money side by expression: the money it answers
+	math  sync.Map // a math function by expression: the type of its first argument and the type it answers
 }
 
 type plannedType struct {

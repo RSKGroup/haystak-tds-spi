@@ -45,8 +45,8 @@ func init() {
 	register("ASIN", func(a []any) any { return mathFn1(a, math.Asin) })
 	register("ACOS", func(a []any) any { return mathFn1(a, math.Acos) })
 	register("ATAN", func(a []any) any { return mathFn1(a, math.Atan) })
-	register("DEGREES", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * 180 / math.Pi }) })
-	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * math.Pi / 180 }) })
+	register("DEGREES", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (180 / math.Pi) }) })
+	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (math.Pi / 180) }) })
 	register("SQUARE", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * x }) })
 	register("PI", func([]any) any { return math.Pi })
 	register("POWER", func(a []any) any {
