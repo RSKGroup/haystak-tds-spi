@@ -46,7 +46,7 @@ func TestDatetimePlusANumberIsNullWhereSQLServerHasNoDate(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT made + NULL FROM items",
 		"SELECT CAST('9999-12-31' AS datetime) + 1",
-		"SELECT CAST('0001-01-01' AS datetime) - 1",
+		"SELECT made - 800000 FROM items",
 		"SELECT made + 1000000000000 FROM items",
 	} {
 		if rows := qry(t, sql); rows[0][0] != nil {

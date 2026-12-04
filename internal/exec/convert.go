@@ -62,6 +62,16 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 		return out, nil
 	}
+	if v != nil && dateTarget(ve.Cast) {
+		out, err := castDate(ve, v, style, env)
+		if err != nil {
+			if ve.Try && !isNotAllowed(err) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		return out, nil
+	}
 	return convertValue(v, ve.Cast, ve.CastLen, style), nil
 }
 

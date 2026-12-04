@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -484,6 +485,163 @@ func TestAFloatPastAWholeTypeIsWrittenWith17Digits(t *testing.T) {
 	} {
 		if got := floatText(c.x); got != c.want {
 			t.Errorf("%v is written %s, want %s", c.x, got, c.want)
+		}
+	}
+}
+
+func dateOf(target string, left *tds.ValueExpr) *tds.ValueExpr {
+	return &tds.ValueExpr{Kind: tds.ValCast, Cast: target, Left: left, CastLen: 7}
+}
+
+func TestACastToADateTypeRaisesAsSQLServerDoes(t *testing.T) {
+	dec := func(s string, p, sc int) *tds.ValueExpr {
+		d, _ := sqlvalue.DecimalOf(s, p, sc)
+		return &tds.ValueExpr{Kind: tds.ValLit, Lit: d}
+	}
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	const (
+		bad241 = "Conversion failed when converting date and/or time from character string."
+		bad295 = "Conversion failed when converting character string to smalldatetime data type."
+	)
+	out := func(name, src string) string {
+		return "The conversion of a " + src + " data type to a " + name + " data type resulted in an out-of-range value."
+	}
+	not := func(src, target string) string {
+		return "Explicit conversion from data type " + src + " to " + target + " is not allowed."
+	}
+	cases := []struct {
+		name    string
+		target  string
+		left    *tds.ValueExpr
+		row     []any
+		errNum  int
+		errText string
+	}{
+		{"a text that is no date", "DATE", colOf("t"), row(0, "abc"), 241, bad241},
+		{"the 30th of February", "DATE", colOf("t"), row(0, "2026-02-30"), 241, bad241},
+		{"hour 25", "TIME", colOf("t"), row(0, "25:00:00"), 241, bad241},
+		{"a text that is no date for a datetime2", "DATETIME2", colOf("t"), row(0, "abc"), 241, bad241},
+		{"a text that is no date for a datetimeoffset", "DATETIMEOFFSET", colOf("t"), row(0, "abc"), 241, bad241},
+		{"a text that is no date for a datetime", "DATETIME", colOf("t"), row(0, "abc"), 241, bad241},
+		{"the 30th of February for a datetime", "DATETIME", colOf("t"), row(0, "2026-02-30"), 242, out("datetime", "varchar")},
+		{"the 30th of February for an nvarchar datetime", "DATETIME", colOf("n"), row(1, "2026-02-30"), 242, out("datetime", "nvarchar")},
+		{"a time of no hour for a datetime", "DATETIME", colOf("t"), row(0, "25:00:00"), 242, out("datetime", "varchar")},
+		{"five fraction digits for a datetime", "DATETIME", colOf("t"), row(0, "2026-03-06 10:30:15.12345"), 241, bad241},
+		{"a text before 1753", "DATETIME", colOf("t"), row(0, "1752-12-31"), 242, out("datetime", "varchar")},
+		{"a text that rounds past 9999", "DATETIME", colOf("t"), row(0, "9999-12-31 23:59:59.999"), 242, out("datetime", "varchar")},
+		{"a text that is no date for a smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "abc"), 295, bad295},
+		{"five fraction digits for a smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "2026-03-06 10:30:15.12345"), 295, bad295},
+		{"a text before 1753 in an nvarchar", "DATETIME", colOf("n"), row(1, "1752-12-31"), 242, out("datetime", "nvarchar")},
+		{"a text before 1900 in an nvarchar for a smalldatetime", "SMALLDATETIME", colOf("n"), row(1, "1899-12-31"), 242, out("smalldatetime", "nvarchar")},
+		{"a real for a date", "DATE", castOf("REAL", wholeLit(5)), nil, 529, not("real", "date")},
+		{"an nvarchar that is no date for a smalldatetime", "SMALLDATETIME", colOf("n"), row(1, "abc"), 295, bad295},
+		{"the 30th of February for a smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "2026-02-30"), 242, out("smalldatetime", "varchar")},
+		{"a text before 1900 for a smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "1899-12-31"), 242, out("smalldatetime", "varchar")},
+		{"a text past 2079-06-06 for a smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "2079-06-07"), 242, out("smalldatetime", "varchar")},
+		{"half a minute past the last smalldatetime", "SMALLDATETIME", colOf("t"), row(0, "2079-06-06 23:59:30"), 242, out("smalldatetime", "varchar")},
+		{"an int for a date", "DATE", colOf("i"), row(3, int64(5)), 529, not("int", "date")},
+		{"a smallint for a date", "DATE", colOf("s"), row(2, int64(5)), 529, not("smallint", "date")},
+		{"a tinyint for a time", "TIME", colOf("y"), row(5, int64(5)), 529, not("tinyint", "time")},
+		{"a bigint for a datetime2", "DATETIME2", colOf("g"), row(4, int64(5)), 529, not("bigint", "datetime2")},
+		{"an int for a datetimeoffset", "DATETIMEOFFSET", colOf("i"), row(3, int64(5)), 529, not("int", "datetimeoffset")},
+		{"a decimal for a date", "DATE", dec("5.50", 10, 2), nil, 529, not("decimal", "date")},
+		{"a float for a time", "TIME", flt(5.5), nil, 529, not("float", "time")},
+		{"a bit for a date", "DATE", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, 529, not("bit", "date")},
+		{"a number past a datetime", "DATETIME", wholeLit(3000000), nil, 8115, "Arithmetic overflow error converting expression to data type datetime."},
+		{"a number before a datetime", "DATETIME", wholeLit(-53691), nil, 8115, "Arithmetic overflow error converting expression to data type datetime."},
+		{"a number past a smalldatetime", "SMALLDATETIME", wholeLit(100000), nil, 8115, "Arithmetic overflow error converting expression to data type smalldatetime."},
+		{"a negative number for a smalldatetime", "SMALLDATETIME", wholeLit(-1), nil, 8115, "Arithmetic overflow error converting expression to data type smalldatetime."},
+		{"a float past a datetime", "DATETIME", flt(1e300), nil, 8115, "Arithmetic overflow error converting expression to data type datetime."},
+	}
+	for _, c := range cases {
+		ve := dateOf(c.target, c.left)
+		got, err := castRun(ve, c.row)
+		if sqlNumber(err) != c.errNum || err == nil || err.Error() != c.errText {
+			t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+		}
+		ve.Try = true
+		got, err = castRun(ve, c.row)
+		if c.errNum == 529 {
+			if sqlNumber(err) != 529 {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want Msg 529 still", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != nil {
+			t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+		}
+	}
+}
+
+func TestACastToADateTypeReadsWhatSQLServerReads(t *testing.T) {
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	utc := func(y int, m time.Month, d, h, mi, s, ns int) time.Time {
+		return time.Date(y, m, d, h, mi, s, ns, time.UTC)
+	}
+	cases := []struct {
+		name   string
+		target string
+		left   *tds.ValueExpr
+		row    []any
+		want   time.Time
+	}{
+		{"an empty text for a date", "DATE", colOf("t"), row(0, ""), utc(1900, 1, 1, 0, 0, 0, 0)},
+		{"a space for a datetime", "DATETIME", colOf("t"), row(0, " "), utc(1900, 1, 1, 0, 0, 0, 0)},
+		{"the first day of 1753", "DATETIME", colOf("t"), row(0, "1753-01-01"), utc(1753, 1, 1, 0, 0, 0, 0)},
+		{"the last smalldatetime second", "SMALLDATETIME", colOf("t"), row(0, "2079-06-06 23:59:29"), utc(2079, 6, 6, 23, 59, 0, 0)},
+		{"a second that rounds into 1900", "SMALLDATETIME", colOf("t"), row(0, "1899-12-31 23:59:59"), utc(1900, 1, 1, 0, 0, 0, 0)},
+		{"an int days past 1900", "DATETIME", wholeLit(5), nil, utc(1900, 1, 6, 0, 0, 0, 0)},
+		{"a float with a fraction", "DATETIME", flt(5.5), nil, utc(1900, 1, 6, 12, 0, 0, 0)},
+		{"a tiny fraction rounds to 1/300 second", "DATETIME", flt(0.00001), nil, utc(1900, 1, 1, 0, 0, 0, 863000000)},
+		{"a bit", "DATETIME", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, utc(1900, 1, 2, 0, 0, 0, 0)},
+		{"the last day of 9999", "DATETIME", wholeLit(2958463), nil, utc(9999, 12, 31, 0, 0, 0, 0)},
+		{"the first day of 1753 by its number", "DATETIME", wholeLit(-53690), nil, utc(1753, 1, 1, 0, 0, 0, 0)},
+		{"a half day for a smalldatetime", "SMALLDATETIME", flt(41820.5), nil, utc(2014, 7, 2, 12, 0, 0, 0)},
+	}
+	for _, c := range cases {
+		got, err := castRun(dateOf(c.target, c.left), c.row)
+		tm, ok := got.(time.Time)
+		if err != nil || !ok || !tm.Equal(c.want) {
+			t.Errorf("%s: got %#v, %v; want %s", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestADateAndATimeAreNotConvertedToOneAnother(t *testing.T) {
+	env := envOver([]catalog.Column{
+		{Name: "d", Type: types.Type{Kind: types.Time, Name: "date"}},
+		{Name: "tm", Type: types.Type{Kind: types.Time, Name: "time", Scale: 7, ScaleDeclared: true}},
+		{Name: "dt", Type: types.Type{Kind: types.Time, Name: "datetime"}},
+	})
+	idx := map[string]int{"d": 0, "tm": 1, "dt": 2}
+	cols := map[string]types.Type{"d": {Kind: types.Time, Name: "date"}, "tm": {Kind: types.Time, Name: "time", Scale: 7, ScaleDeclared: true}, "dt": {Kind: types.Time, Name: "datetime"}}
+	env.colType = func(name string) (types.Type, bool) { t, ok := cols[name]; return t, ok }
+	now := time.Date(2026, 3, 6, 10, 30, 0, 0, time.UTC)
+	row := []any{now, now, now}
+	for _, c := range []struct {
+		col, target, text string
+	}{
+		{"d", "TIME", "Explicit conversion from data type date to time is not allowed."},
+		{"tm", "DATE", "Explicit conversion from data type time to date is not allowed."},
+	} {
+		_, err := evalValue(idx, row, dateOf(c.target, colOf(c.col)), env)
+		if sqlNumber(err) != 529 || err.Error() != c.text {
+			t.Errorf("%s as %s: %v; want Msg 529 %s", c.col, c.target, err, c.text)
+		}
+	}
+	for _, c := range []struct{ col, target string }{{"dt", "TIME"}, {"dt", "DATE"}, {"d", "DATETIME"}, {"tm", "DATETIME"}} {
+		if got, err := evalValue(idx, row, dateOf(c.target, colOf(c.col)), env); err != nil || got == nil {
+			t.Errorf("%s as %s: %v, %v; want a value", c.col, c.target, got, err)
 		}
 	}
 }
