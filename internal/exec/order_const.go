@@ -12,12 +12,12 @@ import (
 // constOrderFuncs are the scalar functions SQL Server folds when every argument is a constant, read from SQL Server 2022; UPPER, LOWER, ISNULL and the functions of the clock, a seed or a session are not folded and so order by something.
 var constOrderFuncs = map[string]bool{
 	"ABS": true, "ASCII": true, "CEILING": true, "CHAR": true, "CHARINDEX": true, "COALESCE": true, "CONCAT": true,
-	"DATEADD": true, "DATEDIFF": true, "DATEFROMPARTS": true, "DATENAME": true, "DATEPART": true, "DATETRUNC": true,
+	"DATEADD": true, "DATEDIFF": true, "DATEFROMPARTS": true, "DATETIME2FROMPARTS": true, "DATETIMEFROMPARTS": true, "DATETIMEOFFSETFROMPARTS": true, "DATENAME": true, "DATEPART": true, "DATETRUNC": true,
 	"DAY": true, "DEGREES": true, "EOMONTH": true, "EXP": true, "FLOOR": true, "GREATEST": true, "IIF": true,
 	"ISNUMERIC": true, "LEAST": true, "LEFT": true, "LEN": true, "LOG": true, "LTRIM": true, "MONTH": true,
 	"NCHAR": true, "NULLIF": true, "PATINDEX": true, "PI": true, "POWER": true, "REPLACE": true, "REPLICATE": true,
 	"REVERSE": true, "RIGHT": true, "ROUND": true, "RTRIM": true, "SIGN": true, "SPACE": true, "SQRT": true,
-	"SQUARE": true, "STR": true, "STUFF": true, "SUBSTRING": true, "TRIM": true, "UNICODE": true, "YEAR": true,
+	"SMALLDATETIMEFROMPARTS": true, "SQUARE": true, "TIMEFROMPARTS": true, "STR": true, "STUFF": true, "SUBSTRING": true, "TRIM": true, "UNICODE": true, "YEAR": true,
 }
 
 // isConstOrderExpr reports whether SQL Server calls ve a constant expression in an ORDER BY (Msg 408): literals joined by operators, casts, CASE and the functions above, with no column, sub-query, variable or outer column part. A CASE is folded to the branch a constant condition picks, and an expression that fails when it is folded (1/0) is left to be read per row.

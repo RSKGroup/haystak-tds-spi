@@ -14,7 +14,7 @@ import (
 
 // SQL Server sends one ERROR token for each error of a statement and a single DONE with the error bit after the last.
 func TestBuildErrorsWritesATokenForEachErrorAndOneDone(t *testing.T) {
-	out := BuildErrors([]ErrorToken{{108, "first"}, {104, "second"}, {207, "third"}})
+	out := BuildErrors([]ErrorToken{{Number: 108, Msg: "first"}, {Number: 104, Msg: "second"}, {Number: 207, Msg: "third"}})
 	var numbers []uint32
 	for len(out) > 0 && out[0] == tokenError {
 		size := int(binary.LittleEndian.Uint16(out[1:3]))
@@ -33,7 +33,7 @@ func TestBuildErrorsWritesATokenForEachErrorAndOneDone(t *testing.T) {
 }
 
 func TestBuildErrorNumberIsOneTokenOfBuildErrors(t *testing.T) {
-	if !bytes.Equal(BuildErrorNumber(206, "x"), BuildErrors([]ErrorToken{{206, "x"}})) {
+	if !bytes.Equal(BuildErrorNumber(206, "x"), BuildErrors([]ErrorToken{{Number: 206, Msg: "x"}})) {
 		t.Error("BuildErrorNumber differs from BuildErrors with one error")
 	}
 }

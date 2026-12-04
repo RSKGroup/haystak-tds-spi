@@ -387,8 +387,10 @@ func errorTokens(err error) []wire.ErrorToken {
 
 func errorToken(err error) wire.ErrorToken {
 	var numbered interface{ SQLNumber() int }
+	msg := err.Error()
 	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 {
-		return wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: err.Error()}
+		class, state := classState(err, numbered.SQLNumber(), msg)
+		return wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: msg, Class: class, State: state}
 	}
-	return wire.ErrorToken{Msg: err.Error()}
+	return wire.ErrorToken{Msg: msg}
 }

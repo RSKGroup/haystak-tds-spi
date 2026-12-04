@@ -48,13 +48,13 @@ func moneyToWhole(d sqlvalue.Decimal, from, to string) (any, error) {
 	case from == "smallmoney" && to == "tinyint":
 		return nil, overflowExpression(to)
 	case from == "smallmoney":
-		return nil, &sqlError{220, "Arithmetic overflow error for data type " + to + ", value = " + n.String() + "."}
+		return nil, withState(&sqlError{220, "Arithmetic overflow error for data type " + to + ", value = " + n.String() + "."}, 5)
 	case !units.IsInt64() || units.Int64() < math.MinInt32 || units.Int64() > math.MaxInt32:
 		return nil, &sqlError{237, "There is insufficient result space to convert a money value to " + to + "."}
 	case to == "tinyint":
-		return nil, &sqlError{232, "Arithmetic overflow error for type tinyint, value = " + floatText(d.Float64()) + "."}
+		return nil, withState(&sqlError{232, "Arithmetic overflow error for type tinyint, value = " + floatText(d.Float64()) + "."}, 11)
 	}
-	return nil, &sqlError{220, "Arithmetic overflow error for data type " + to + ", value = " + units.String() + "."}
+	return nil, withState(&sqlError{220, "Arithmetic overflow error for data type " + to + ", value = " + units.String() + "."}, 7)
 }
 
 // moneyToText is a money or a smallmoney written as CONVERT writes it: style 0 (and none) with 2 decimals and no commas, style 2 and 126 with 4 decimals and no commas, any other style with commas and 2 decimals; a char or nchar is right-justified to its length, and a text too short for it is error 234.

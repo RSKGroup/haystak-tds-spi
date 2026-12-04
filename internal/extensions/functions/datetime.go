@@ -28,29 +28,8 @@ func init() {
 	register("EOMONTH", eomonth)
 	register("ISDATE", isDate)
 	register("DATETRUNC", dateTrunc)
-	register("DATEDIFF_BIG", dateDiff) // same boundary count; bigint return
-	register("DATEFROMPARTS", func(a []any) any {
-		y, ok1 := argInt(a, 0)
-		m, ok2 := argInt(a, 1)
-		d, ok3 := argInt(a, 2)
-		if !ok1 || !ok2 || !ok3 {
-			return nil
-		}
-		return time.Date(int(y), time.Month(m), int(d), 0, 0, 0, 0, time.UTC)
-	})
-	register("DATETIMEFROMPARTS", func(a []any) any {
-		if len(a) < 7 {
-			return nil
-		}
-		y, _ := argInt(a, 0)
-		m, _ := argInt(a, 1)
-		d, _ := argInt(a, 2)
-		h, _ := argInt(a, 3)
-		mi, _ := argInt(a, 4)
-		s, _ := argInt(a, 5)
-		ms, _ := argInt(a, 6)
-		return time.Date(int(y), time.Month(m), int(d), int(h), int(mi), int(s), int(ms)*1e6, time.UTC)
-	})
+	register("DATEDIFF_BIG", dateDiff) // the same boundary count; bigint is the type
+
 	register("SWITCHOFFSET", func(a []any) any { // same instant, new displayed offset
 		t, ok := offsetArg(a)
 		off, ok2 := parseTZOffset(argStr(a, 1))

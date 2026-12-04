@@ -80,13 +80,15 @@ func BuildError(msg string) []byte { return BuildErrorNumber(0, msg) }
 
 // BuildErrorNumber is BuildError with the error number SQL Server gives the failure (8169 for a text no uniqueidentifier reads).
 func BuildErrorNumber(number uint32, msg string) []byte {
-	return BuildErrors([]ErrorToken{{number, msg}})
+	return BuildErrors([]ErrorToken{{Number: number, Msg: msg}})
 }
 
-// ErrorToken is one error SQL Server sends for a statement.
+// ErrorToken is one error SQL Server sends for a statement; a Class of 0 is class 16 and state 1, and any other Class is sent with its State.
 type ErrorToken struct {
 	Number uint32
 	Msg    string
+	Class  uint8
+	State  uint8
 }
 
 // BuildRowsThenErrors is a result set whose rows SQL Server sent before it raised the errors: COLMETADATA, the ROWs, an ERROR token for each error, and a DONE(error) that counts the rows.
@@ -104,8 +106,12 @@ func BuildErrors(errs []ErrorToken) []byte {
 	for _, e := range errs {
 		var data []byte
 		data = binary.LittleEndian.AppendUint32(data, e.Number)
-		data = append(data, 1)  // state
-		data = append(data, 16) // severity/class
+		class, state := e.Class, e.State
+		if class == 0 {
+			class, state = 16, 1
+		}
+		data = append(data, state)
+		data = append(data, class)
 		data = append(data, usVarchar(e.Msg)...)
 		data = append(data, bVarchar("haystak")...) // server name
 		data = append(data, bVarchar("")...)        // proc name

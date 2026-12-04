@@ -192,6 +192,9 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 	if err := dateAddClash(ve); err != nil {
 		return err
 	}
+	if err := fromPartsClash(ve, env); err != nil {
+		return err
+	}
 	if err := nullOnlyClash(ve); err != nil {
 		return err
 	}

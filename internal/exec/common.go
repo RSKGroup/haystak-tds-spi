@@ -375,6 +375,15 @@ func overflow(from string) error {
 	return &sqlError{8115, "Arithmetic overflow error converting " + from + " to data type numeric."}
 }
 
+// numericOverflow is error 8115 for a decimal that does not fit a scale; SQL Server sends state 6 where the value read at the new scale passes 38 digits.
+func numericOverflow(d sqlvalue.Decimal, scale int) error {
+	err := overflow("numeric")
+	if len(new(big.Int).Abs(d.Unscaled()).String())-d.Scale()+scale > 38 {
+		return withState(err, 6)
+	}
+	return err
+}
+
 func toDecimalType(v any, typ types.Type, src string, national bool) (any, error) {
 	switch x := v.(type) {
 	case sqlvalue.Decimal:
@@ -383,7 +392,7 @@ func toDecimalType(v any, typ types.Type, src string, national bool) (any, error
 		}
 		d, err := x.Cast(typ.Precision, typ.Scale)
 		if err != nil {
-			return nil, overflow("numeric")
+			return nil, numericOverflow(x, typ.Scale)
 		}
 		return d, nil
 	case int64:

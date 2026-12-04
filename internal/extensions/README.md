@@ -83,8 +83,12 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `DATEDIFF_BIG` | `internal/extensions/functions/datetime.go` | Y |
 | `DATEPART` | `internal/extensions/functions/datetime.go` | Y |
 | `DATENAME` | `internal/extensions/functions/datetime.go` | Y |
-| `DATEFROMPARTS` | `internal/extensions/functions/datetime.go` | Y |
-| `DATETIMEFROMPARTS` | `internal/extensions/functions/datetime.go` | Y |
+| `DATEFROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
+| `DATETIMEFROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
+| `DATETIME2FROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
+| `SMALLDATETIMEFROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
+| `DATETIMEOFFSETFROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
+| `TIMEFROMPARTS` | `internal/extensions/functions/dateparts_build.go` | Y |
 | `EOMONTH` | `internal/extensions/functions/datetime.go` | Y |
 | `SWITCHOFFSET` | `internal/extensions/functions/datetime.go` | Y |
 | `TODATETIMEOFFSET` | `internal/extensions/functions/datetime.go` | Y |
