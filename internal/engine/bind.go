@@ -25,7 +25,7 @@ func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(str
 func isCorrelated(sub *tds.Query, quals map[string]bool) bool {
 	found := false
 	bindOuter(sub, func(col string) (any, bool) {
-		if quals[strings.ToLower(qualifierOf(col))] {
+		if q := qualifierOf(col); q == "" || quals[strings.ToLower(q)] {
 			found = true
 		}
 		return nil, false
@@ -70,17 +70,25 @@ func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 	return m
 }
 
+// fromless marks, in the names a query keeps, that it reads no source of its own, so that a bare name in it can only be a column of the enclosing query.
+const fromless = "\x00"
+
 func withSources(local map[string]bool, q *tds.Query) map[string]bool {
 	out := sourceQuals(q, true)
 	for k := range local {
-		out[k] = true
+		if k != fromless {
+			out[k] = true
+		}
+	}
+	if q.Table == "" && q.FromSub == nil && q.FromFunc == nil {
+		out[fromless] = true
 	}
 	return out
 }
 
 func (b binder) lookup(col string, local map[string]bool) (any, bool) {
 	q := qualifierOf(col)
-	if q == "" || local[strings.ToLower(q)] {
+	if q == "" && !local[fromless] || q != "" && local[strings.ToLower(q)] {
 		return nil, false
 	}
 	return b.resolve(col)
@@ -266,7 +274,13 @@ func (b binder) exprs(in []*tds.Expr, local map[string]bool) []*tds.Expr {
 func rowResolver(row []any, idx map[string]int, quals map[string]bool, joined bool) func(string) (any, bool) {
 	return func(col string) (any, bool) {
 		q := qualifierOf(col)
-		if q == "" || !quals[strings.ToLower(q)] {
+		if q == "" {
+			if i, ok := bareIndex(idx, col); ok {
+				return row[i], true
+			}
+			return nil, false
+		}
+		if !quals[strings.ToLower(q)] {
 			return nil, false
 		}
 		if !joined {
@@ -283,12 +297,11 @@ func rowResolver(row []any, idx map[string]int, quals map[string]bool, joined bo
 func rowTyper(cols []catalog.Column, idx map[string]int, joined bool) func(string) (types.Type, bool) {
 	return func(col string) (types.Type, bool) {
 		q := qualifierOf(col)
-		if q == "" {
-			return types.Type{}, false
-		}
 		var i int
 		var ok bool
-		if joined {
+		if q == "" {
+			i, ok = bareIndex(idx, col)
+		} else if joined {
 			i, ok = colIndex(idx, col)
 		} else {
 			i, ok = idx[col[len(q)+1:]]
@@ -334,6 +347,20 @@ func colValue(row []any, idx map[string]int, col string) (any, bool) {
 		return row[i], true
 	}
 	return nil, false
+}
+
+// bareIndex finds the one column a bare name stands for in an outer row, whether its names are bare or alias.col; a name two sources carry stands for none.
+func bareIndex(idx map[string]int, col string) (int, bool) {
+	found, at := 0, 0
+	for name, i := range idx {
+		if strings.EqualFold(name, col) || len(name) > len(col) && strings.EqualFold(name[len(name)-len(col)-1:], "."+col) {
+			if found > 0 && i != at {
+				return 0, false
+			}
+			found, at = found+1, i
+		}
+	}
+	return at, found > 0
 }
 
 // colIndex finds a qualified column of a joined row, matching the name case-insensitively as T-SQL does.
