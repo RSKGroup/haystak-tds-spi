@@ -63,7 +63,7 @@ func TestAnOrderByConstantExpressionStaysAnExpression(t *testing.T) {
 	}
 }
 
-func TestAnOrderByNameStaysAColumnAndAWindowListKeepsItsBareNumber(t *testing.T) {
+func TestAnOrderByNameStaysAColumnAndAWindowListReadsANumberAsAnExpression(t *testing.T) {
 	q, err := Parse("SELECT a FROM t ORDER BY a DESC, t.b")
 	if err != nil {
 		t.Fatal(err)
@@ -81,8 +81,8 @@ func TestAnOrderByNameStaysAColumnAndAWindowListKeepsItsBareNumber(t *testing.T)
 			w = it.Window
 		}
 	}
-	if w == nil || len(w.OrderBy) != 1 || w.OrderBy[0].Ordinal != 2 {
-		t.Errorf("window order = %+v, want position 2", w)
+	if w == nil || len(w.OrderBy) != 1 || w.OrderBy[0].Ordinal != 0 || w.OrderBy[0].Expr == nil {
+		t.Errorf("window order = %+v, want an expression", w)
 	}
 }
 
