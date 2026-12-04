@@ -1443,4 +1443,11 @@ var valueCases = []Case{
 	{"u4 text a trailing NBSP as bit", "CAST('1.5\u00a0' AS bit)", "ERROR Conversion failed when converting the varchar value '1.5\u00a0' to data type bit."},
 	{"u4 text two leading spaces as decimal(5,2)", "CAST('  1.5' AS decimal(5,2))", "1.50"},
 	{"u4 text two leading spaces as float", "CAST('  1.5' AS float)", "1.5"},
+	{"u4 case of a time and a datetime takes the datetime (1)", "CONVERT(varchar(40), CASE WHEN 1 = 1 THEN CAST('10:30:15.1234567' AS time) ELSE CAST('2026-03-07 10:30:40.123' AS datetime) END, 121)", "1900-01-01 10:30:15.123"},
+	{"u4 case of a time and a datetime takes the datetime (2)", "CONVERT(varchar(40), CASE WHEN 2 = 1 THEN CAST('10:30:15.1234567' AS time) ELSE CAST('2026-03-07 10:30:40.123' AS datetime) END, 121)", "2026-03-07 10:30:40.123"},
+	{"u4 case of a time and a smalldatetime takes the smalldatetime (2)", "CONVERT(varchar(40), CASE WHEN 2 = 1 THEN CAST('10:30:15.1234567' AS time) ELSE CAST('2026-03-07 10:30:40' AS smalldatetime) END, 121)", "2026-03-07 10:31:00.000"},
+	{"u4 case of a date and a datetime takes the datetime (1)", "CONVERT(varchar(40), CASE WHEN 1 = 1 THEN CAST('2026-03-06' AS date) ELSE CAST('2026-03-07 10:30:40.123' AS datetime) END, 121)", "2026-03-06 00:00:00.000"},
+	{"u4 case of a date and a datetime takes the datetime (2)", "CONVERT(varchar(40), CASE WHEN 2 = 1 THEN CAST('2026-03-06' AS date) ELSE CAST('2026-03-07 10:30:40.123' AS datetime) END, 121)", "2026-03-07 10:30:40.123"},
+	{"u4 case of a date and a smalldatetime takes the smalldatetime (1)", "CONVERT(varchar(40), CASE WHEN 1 = 1 THEN CAST('2026-03-06' AS date) ELSE CAST('2026-03-07 10:30:40' AS smalldatetime) END, 121)", "2026-03-06 00:00:00.000"},
+	{"u4 case of a date and a smalldatetime takes the smalldatetime (2)", "CONVERT(varchar(40), CASE WHEN 2 = 1 THEN CAST('2026-03-06' AS date) ELSE CAST('2026-03-07 10:30:40' AS smalldatetime) END, 121)", "2026-03-07 10:31:00.000"},
 }
