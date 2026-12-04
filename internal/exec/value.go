@@ -313,6 +313,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := binaryFunc(ve, args, env); ok {
 			return out, err
 		}
+		if out, ok, err := guidNullif(ve, args, env); ok {
+			return out, err
+		}
 		if out, ok, err := moneyFunc(ve, args, env); ok {
 			return out, err
 		}

@@ -422,6 +422,9 @@ func mathArgClash(ve *tds.ValueExpr, env *Env) error {
 			return &sqlError{8116, "Argument data type " + name + " is invalid for argument " + strconv.Itoa(i+1) + " of round function."}
 		case numeric:
 		case name == "datetime" || name == "smalldatetime":
+			if table, col, ok := columnTable(a, name, env); ok {
+				return &sqlError{260, "Disallowed implicit conversion from data type " + name + " to data type float, table '" + table + "', column '" + col + "'. Use the CONVERT function to run this query."}
+			}
 			return &sqlError{257, "Implicit conversion from data type " + name + " to float is not allowed. Use the CONVERT function to run this query."}
 		default:
 			return &sqlError{206, "Operand type clash: " + name + " is incompatible with float"}
