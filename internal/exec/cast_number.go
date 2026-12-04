@@ -19,6 +19,10 @@ func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err 
 	switch ve.Cast {
 	case "INT":
 		return castWhole(ve, v, "int", env)
+	case "SMALLINT":
+		return castWhole(ve, v, "smallint", env)
+	case "TINYINT":
+		return castWhole(ve, v, "tinyint", env)
 	}
 	return nil, false, nil
 }

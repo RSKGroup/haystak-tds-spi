@@ -53,4 +53,13 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-decimal-to-int-is-cut", SQL: "SELECT CAST(CAST(300.7 AS decimal(10,2)) AS int)", Check: checks(wantType(types.Int32, ""), firstCol("300"))},
 	{Name: "conv/try-cast-a-text-that-is-no-number-to-int-is-null", SQL: "SELECT TRY_CAST('abc' AS int)", Want: []any{P(isNull)}},
 	{Name: "conv/try-cast-past-an-int-to-int-is-null", SQL: "SELECT TRY_CAST(3000000000 AS int)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-a-text-to-smallint-is-a-smallint", SQL: "SELECT CAST(' 12 ' AS smallint)", Check: checks(wantType(types.Int16, ""), firstCol("12"))},
+	{Name: "conv/cast-a-text-to-tinyint-is-a-tinyint", SQL: "SELECT CAST('200' AS tinyint)", Check: checks(wantType(types.Int8, ""), firstCol("200"))},
+	{Name: "conv/cast-an-int-past-a-tinyint-is-220", SQL: "SELECT CAST(300 AS tinyint)", WantError: "Arithmetic overflow error for data type tinyint, value = 300."},
+	{Name: "conv/cast-an-int-past-a-smallint-is-220", SQL: "SELECT CAST(70000 AS smallint)", WantError: "Arithmetic overflow error for data type smallint, value = 70000."},
+	{Name: "conv/cast-a-bigint-past-a-smallint-is-8115", SQL: "SELECT CAST(CAST(70000 AS bigint) AS smallint)", WantError: "Arithmetic overflow error converting expression to data type smallint."},
+	{Name: "conv/cast-a-float-past-a-tinyint-is-232", SQL: "SELECT CAST(300.5e0 AS tinyint)", WantError: "Arithmetic overflow error for type tinyint, value = 300.500000."},
+	{Name: "conv/cast-a-text-past-a-tinyint-is-244", SQL: "SELECT CAST('300' AS tinyint)", WantError: "The conversion of the varchar value '300' overflowed an INT1 column. Use a larger integer column."},
+	{Name: "conv/cast-a-text-that-is-no-number-to-smallint-is-245", SQL: "SELECT CAST('abc' AS smallint)", WantError: "Conversion failed when converting the varchar value 'abc' to data type smallint."},
+	{Name: "conv/try-cast-past-a-tinyint-is-null", SQL: "SELECT TRY_CAST(300 AS tinyint)", Want: []any{P(isNull)}},
 }

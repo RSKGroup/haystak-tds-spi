@@ -1046,7 +1046,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Int64}
 		case "ABS":
 			if len(ve.Args) == 1 {
-				return exprType(ve.Args[0], cols, idx)
+				t := exprType(ve.Args[0], cols, idx)
+				if t.Kind == types.Int8 || t.Kind == types.Int16 {
+					return types.Type{Kind: types.Int32}
+				}
+				return t
 			}
 		case "ROUND", "SIGN", "POWER":
 			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
@@ -1082,8 +1086,12 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCast:
 		switch ve.Cast {
-		case "INT", "SMALLINT", "TINYINT":
+		case "INT":
 			return types.Type{Kind: types.Int32}
+		case "SMALLINT":
+			return types.Type{Kind: types.Int16}
+		case "TINYINT":
+			return types.Type{Kind: types.Int8}
 		case "BIT":
 			return types.Type{Kind: types.Bool}
 		case "BIGINT":

@@ -145,6 +145,7 @@ func TestAMinusWrittenOutHasTheTypeSQLServerGivesIt(t *testing.T) {
 		{"SELECT 0 - x AS a FROM (VALUES (CAST(5000000000 AS bigint))) v(x)", types.Int64, 0, 0},
 		{"SELECT ABS(CAST(-9223372036854775807 AS bigint))", types.Int64, 0, 0},
 		{"SELECT ABS(CAST(-32768 AS smallint))", types.Int32, 0, 0},
+		{"SELECT ABS(CAST(5 AS tinyint))", types.Int32, 0, 0},
 		{"SELECT ABS(-5000000000)", types.Decimal, 10, 0},
 		{"SELECT ABS(-9223372036854775808)", types.Decimal, 19, 0},
 	}

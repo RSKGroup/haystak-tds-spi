@@ -269,7 +269,7 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string, national b
 			return textnum.Float(x, national)
 		}
 	case types.Int8, types.Int16, types.Int32, types.Int64:
-		return toWholeType(v, typ, narrowing, national)
+		return toWholeType(v, typ, narrowing, src, national)
 	case types.Bool:
 		switch x := v.(type) {
 		case int64:
@@ -333,7 +333,7 @@ func wholeName(n int64) string {
 	return "bigint"
 }
 
-func toWholeType(v any, typ types.Type, narrowing, national bool) (any, error) {
+func toWholeType(v any, typ types.Type, narrowing bool, src string, national bool) (any, error) {
 	name := map[types.Kind]string{types.Int8: "tinyint", types.Int16: "smallint", types.Int32: "int", types.Int64: "bigint"}[typ.Kind]
 	var n int64
 	switch x := v.(type) {
@@ -355,14 +355,17 @@ func toWholeType(v any, typ types.Type, narrowing, national bool) (any, error) {
 			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
 		}
 		n = int64(x)
-		if typ.Kind == types.Int32 && (n > math.MaxInt32 || n < math.MinInt32) {
+		if b := castBounds[name]; typ.Kind != types.Int64 && (n < b[0] || n > b[1]) {
 			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
 		}
 	default:
 		return v, nil
 	}
-	if narrowing && typ.Kind == types.Int32 && (n > math.MaxInt32 || n < math.MinInt32) {
-		return nil, &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
+	if b := castBounds[name]; narrowing && typ.Kind != types.Int64 && (n < b[0] || n > b[1]) {
+		if src == "int" {
+			return nil, &sqlError{220, "Arithmetic overflow error for data type " + name + ", value = " + strconv.FormatInt(n, 10) + "."}
+		}
+		return nil, overflowExpression(name)
 	}
 	return n, nil
 }
@@ -382,5 +385,5 @@ func chooseIndex(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 		national := env != nil && nationalText([]*tds.ValueExpr{ve}, func(b *tds.ValueExpr) types.Type { return exprType(b, env.srcCols, env.srcIdx) })
 		return textnum.Whole(x, "int", national)
 	}
-	return toWholeType(v, types.Type{Kind: types.Int32}, true, false)
+	return toWholeType(v, types.Type{Kind: types.Int32}, true, "", false)
 }

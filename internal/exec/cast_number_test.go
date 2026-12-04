@@ -23,11 +23,12 @@ func castEnv() *Env {
 		{Name: "s", Type: types.Type{Kind: types.Int16}},
 		{Name: "i", Type: types.Type{Kind: types.Int32}},
 		{Name: "g", Type: types.Type{Kind: types.Int64}},
+		{Name: "y", Type: types.Type{Kind: types.Int8}},
 	})
 }
 
 func castRun(ve *tds.ValueExpr, row []any) (any, error) {
-	idx := map[string]int{"t": 0, "n": 1, "s": 2, "i": 3, "g": 4}
+	idx := map[string]int{"t": 0, "n": 1, "s": 2, "i": 3, "g": 4, "y": 5}
 	return evalValue(idx, row, ve, castEnv())
 }
 
@@ -87,6 +88,149 @@ func TestATryCastToIntIsNullWhereACastRaises(t *testing.T) {
 		ve.Try = true
 		if got, err := castRun(ve, nil); err != nil || got != nil {
 			t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", name, got, err)
+		}
+	}
+}
+
+func TestACastToSmallintOrTinyintRaisesAsSQLServerDoes(t *testing.T) {
+	dec := func(s string) any { d, _ := sqlvalue.DecimalOf(s, 20, 2); return d }
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	decLit := func(s string) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: dec(s)} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	over := func(name string, n string) string {
+		return "Arithmetic overflow error for data type " + name + ", value = " + n + "."
+	}
+	expr := func(name string) string {
+		return "Arithmetic overflow error converting expression to data type " + name + "."
+	}
+	cases := []struct {
+		name    string
+		target  string
+		left    *tds.ValueExpr
+		row     []any
+		want    any
+		errNum  int
+		errText string
+	}{
+		{"an int past a tinyint", "TINYINT", colOf("i"), row(3, int64(300)), nil, 220, over("tinyint", "300")},
+		{"an int under a tinyint", "TINYINT", colOf("i"), row(3, int64(-1)), nil, 220, over("tinyint", "-1")},
+		{"the tinyint maximum", "TINYINT", colOf("i"), row(3, int64(255)), int64(255), 0, ""},
+		{"one past the tinyint maximum", "TINYINT", colOf("i"), row(3, int64(256)), nil, 220, over("tinyint", "256")},
+		{"the tinyint minimum", "TINYINT", colOf("i"), row(3, int64(0)), int64(0), 0, ""},
+		{"a smallint past a tinyint", "TINYINT", colOf("s"), row(2, int64(300)), nil, 220, over("tinyint", "300")},
+		{"a tinyint to a tinyint", "TINYINT", colOf("y"), row(5, int64(200)), int64(200), 0, ""},
+		{"a tinyint to a smallint", "SMALLINT", colOf("y"), row(5, int64(200)), int64(200), 0, ""},
+		{"a bigint past a tinyint", "TINYINT", colOf("g"), row(4, int64(300)), nil, 8115, expr("tinyint")},
+		{"a bigint past a smallint", "SMALLINT", colOf("g"), row(4, int64(70000)), nil, 8115, expr("smallint")},
+		{"an int past a smallint", "SMALLINT", colOf("i"), row(3, int64(70000)), nil, 220, over("smallint", "70000")},
+		{"the smallint maximum", "SMALLINT", colOf("i"), row(3, int64(32767)), int64(32767), 0, ""},
+		{"one past the smallint maximum", "SMALLINT", colOf("i"), row(3, int64(32768)), nil, 220, over("smallint", "32768")},
+		{"the smallint minimum", "SMALLINT", colOf("i"), row(3, int64(-32768)), int64(-32768), 0, ""},
+		{"one under the smallint minimum", "SMALLINT", colOf("i"), row(3, int64(-32769)), nil, 220, over("smallint", "-32769")},
+		{"a numeric literal past a smallint", "SMALLINT", wholeLit(3000000000), nil, nil, 8115, expr("smallint")},
+		{"an int literal past a smallint", "SMALLINT", wholeLit(70000), nil, nil, 220, over("smallint", "70000")},
+		{"a decimal past a tinyint", "TINYINT", decLit("300.70"), nil, nil, 8115, expr("tinyint")},
+		{"a decimal under a tinyint", "TINYINT", decLit("-1.00"), nil, nil, 8115, expr("tinyint")},
+		{"a decimal cut toward zero", "TINYINT", decLit("255.90"), nil, int64(255), 0, ""},
+		{"a negative decimal under one", "TINYINT", decLit("-0.90"), nil, int64(0), 0, ""},
+		{"a decimal past a smallint", "SMALLINT", decLit("32768.10"), nil, nil, 8115, expr("smallint")},
+		{"a float past a tinyint", "TINYINT", flt(300.5), nil, nil, 232, "Arithmetic overflow error for type tinyint, value = 300.500000."},
+		{"a float under a tinyint", "TINYINT", flt(-256.5), nil, nil, 232, "Arithmetic overflow error for type tinyint, value = -256.500000."},
+		{"a float cut toward zero", "TINYINT", flt(255.9), nil, int64(255), 0, ""},
+		{"a small negative float", "TINYINT", flt(-0.5), nil, int64(0), 0, ""},
+		{"a float past a smallint", "SMALLINT", flt(32768.1), nil, nil, 232, "Arithmetic overflow error for type smallint, value = 32768.100000."},
+		{"a float under a smallint", "SMALLINT", flt(-32769.5), nil, nil, 232, "Arithmetic overflow error for type smallint, value = -32769.500000."},
+		{"the smallint minimum as a float", "SMALLINT", flt(-32768.5), nil, int64(-32768), 0, ""},
+		{"a text", "TINYINT", colOf("t"), row(0, " 200 "), int64(200), 0, ""},
+		{"an empty text", "SMALLINT", colOf("t"), row(0, ""), int64(0), 0, ""},
+		{"a text past a tinyint", "TINYINT", colOf("t"), row(0, "300"), nil, 244, "The conversion of the varchar value '300' overflowed an INT1 column. Use a larger integer column."},
+		{"a negative text for a tinyint", "TINYINT", colOf("t"), row(0, "-1"), nil, 244, "The conversion of the varchar value '-1' overflowed an INT1 column. Use a larger integer column."},
+		{"a text past a smallint", "SMALLINT", colOf("t"), row(0, "40000"), nil, 244, "The conversion of the varchar value '40000' overflowed an INT2 column. Use a larger integer column."},
+		{"a text that is no number for a smallint", "SMALLINT", colOf("t"), row(0, "abc"), nil, 245, "Conversion failed when converting the varchar value 'abc' to data type smallint."},
+		{"an nvarchar that is no number for a tinyint", "TINYINT", colOf("n"), row(1, "abc"), nil, 245, "Conversion failed when converting the nvarchar value 'abc' to data type tinyint."},
+		{"an nvarchar past a tinyint", "TINYINT", colOf("n"), row(1, "300"), nil, 244, "The conversion of the nvarchar value '300' overflowed an INT1 column. Use a larger integer column."},
+		{"a bit", "TINYINT", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, int64(1), 0, ""},
+	}
+	for _, c := range cases {
+		ve := castOf(c.target, c.left)
+		got, err := castRun(ve, c.row)
+		if c.errNum != 0 {
+			if sqlNumber(err) != c.errNum || err.Error() != c.errText {
+				t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+			}
+			ve.Try = true
+			if got, err := castRun(ve, c.row); err != nil || got != nil {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestACastToSmallintOrTinyintIsTypedAsOne(t *testing.T) {
+	for target, want := range map[string]types.Kind{"INT": types.Int32, "SMALLINT": types.Int16, "TINYINT": types.Int8} {
+		if got := castEnv().typeOf(castOf(target, textLit("5"))).Kind; got != want {
+			t.Errorf("CAST AS %s is typed %v, want %v", target, got, want)
+		}
+	}
+}
+
+func TestAnIsnullOfASmallintOrTinyintRaisesWhereItsReplacementDoesNotFit(t *testing.T) {
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	cases := []struct {
+		name    string
+		ve      *tds.ValueExpr
+		row     []any
+		want    any
+		errNum  int
+		errText string
+	}{
+		{"an int literal past a tinyint", funcOf("ISNULL", colOf("y"), wholeLit(300)), nil, nil, 220, "Arithmetic overflow error for data type tinyint, value = 300."},
+		{"a negative int literal for a tinyint", funcOf("ISNULL", colOf("y"), wholeLit(-1)), nil, nil, 220, "Arithmetic overflow error for data type tinyint, value = -1."},
+		{"an int literal that fits a tinyint", funcOf("ISNULL", colOf("y"), wholeLit(255)), nil, int64(255), 0, ""},
+		{"an int literal past a smallint", funcOf("ISNULL", colOf("s"), wholeLit(40000)), nil, nil, 220, "Arithmetic overflow error for data type smallint, value = 40000."},
+		{"an int column past a smallint", funcOf("ISNULL", colOf("s"), colOf("i")), row(3, int64(40000)), nil, 220, "Arithmetic overflow error for data type smallint, value = 40000."},
+		{"a bigint past a smallint", funcOf("ISNULL", colOf("s"), colOf("g")), row(4, int64(40000)), nil, 8115, "Arithmetic overflow error converting expression to data type smallint."},
+		{"a bigint past a tinyint", funcOf("ISNULL", colOf("y"), colOf("g")), row(4, int64(300)), nil, 8115, "Arithmetic overflow error converting expression to data type tinyint."},
+		{"a numeric literal past a smallint", funcOf("ISNULL", colOf("s"), wholeLit(3000000000)), nil, nil, 8115, "Arithmetic overflow error converting expression to data type smallint."},
+		{"a float past a smallint", funcOf("ISNULL", colOf("s"), flt(40000.5)), nil, nil, 232, "Arithmetic overflow error for type smallint, value = 40000.500000."},
+		{"a float past a tinyint", funcOf("ISNULL", colOf("y"), flt(-1.5)), nil, nil, 232, "Arithmetic overflow error for type tinyint, value = -1.500000."},
+		{"an int literal one past a tinyint", funcOf("ISNULL", colOf("y"), wholeLit(256)), nil, nil, 220, "Arithmetic overflow error for data type tinyint, value = 256."},
+		{"an int literal one past a smallint", funcOf("ISNULL", colOf("s"), wholeLit(32768)), nil, nil, 220, "Arithmetic overflow error for data type smallint, value = 32768."},
+		{"an int literal at the smallint minimum", funcOf("ISNULL", colOf("s"), wholeLit(-32768)), nil, int64(-32768), 0, ""},
+		{"an int literal one under the smallint minimum", funcOf("ISNULL", colOf("s"), wholeLit(-32769)), nil, nil, 220, "Arithmetic overflow error for data type smallint, value = -32769."},
+		{"a float one past a tinyint", funcOf("ISNULL", colOf("y"), flt(256.5)), nil, nil, 232, "Arithmetic overflow error for type tinyint, value = 256.500000."},
+		{"a float cut to the tinyint minimum", funcOf("ISNULL", colOf("y"), flt(0.5)), nil, int64(0), 0, ""},
+		{"a float cut to the smallint minimum", funcOf("ISNULL", colOf("s"), flt(-32768.5)), nil, int64(-32768), 0, ""},
+		{"a float cut to the smallint maximum", funcOf("ISNULL", colOf("s"), flt(32767.9)), nil, int64(32767), 0, ""},
+		{"a float one past a smallint", funcOf("ISNULL", colOf("s"), flt(32768.5)), nil, nil, 232, "Arithmetic overflow error for type smallint, value = 32768.500000."},
+		{"a smallint that is not NULL", funcOf("ISNULL", colOf("s"), wholeLit(40000)), row(2, int64(7)), int64(7), 0, ""},
+	}
+	for _, c := range cases {
+		if c.row == nil {
+			c.row = make([]any, 6)
+		}
+		got, err := castRun(c.ve, c.row)
+		if c.errNum != 0 {
+			if sqlNumber(err) != c.errNum || err.Error() != c.errText {
+				t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
 		}
 	}
 }
