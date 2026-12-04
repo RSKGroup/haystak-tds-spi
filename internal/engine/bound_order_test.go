@@ -54,6 +54,12 @@ var boundOrderAnswers = []struct{ sql, want string }{
 	{"DECLARE @n int = 2; SELECT id FROM W ORDER BY id OFFSET @n ROWS FETCH NEXT @n ROWS ONLY", "3 ; 4"},
 	{"DECLARE @n int = 2; SELECT TOP (@n) id FROM W ORDER BY id", "1 ; 2"},
 	{"DECLARE @n int = 2; SELECT id FROM W ORDER BY id + @n DESC", "7 ; 6 ; 5 ; 4 ; 3 ; 2 ; 1"},
+	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T ORDER BY T.x + @v), @v + 1", sevenIDs},
+	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T WHERE T.id = W.id ORDER BY T.x + @v), @v + 1, id", "6 ; 5 ; 1 ; 7 ; 2 ; 3 ; 4"},
+	{"DECLARE @v int = 0; SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T WHERE T.id = W.id ORDER BY T.x + @v), -@v, id", "6 ; 5 ; 1 ; 7 ; 2 ; 3 ; 4"},
+	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY id, (SELECT TOP 1 T.x FROM T ORDER BY T.x + @v), @v + 1", sevenIDs},
+	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T ORDER BY T.x + @v), (SELECT TOP 1 T.x FROM T ORDER BY T.x - @v), @v + 1", sevenIDs},
+	{"DECLARE @v int = 1; IF 1 = 1 SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T ORDER BY T.x + @v), @v + 1", sevenIDs},
 }
 
 var boundOrderErrors = []struct {
@@ -69,6 +75,7 @@ var boundOrderErrors = []struct {
 	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY 1 + 1", 408, "A constant expression was encountered in the ORDER BY list, position 1."},
 	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY -1", 108, "The ORDER BY position number -1 is out of range of the number of items in the select list."},
 	{"DECLARE @v int = 1; IF 1 = 1 SELECT id FROM W ORDER BY 1 + 1", 408, "A constant expression was encountered in the ORDER BY list, position 1."},
+	{"DECLARE @v int = 1; SELECT id FROM W ORDER BY (SELECT TOP 1 T.x FROM T ORDER BY T.x + @v), 1 + 1", 408, "A constant expression was encountered in the ORDER BY list, position 2."},
 }
 
 func TestAnOrderByOfAVariableOrAnOuterColumnIsSortedNotRefusedAsAConstant(t *testing.T) {
