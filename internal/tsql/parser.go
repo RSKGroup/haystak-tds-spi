@@ -50,6 +50,12 @@ func Parse(sql string) (*tds.Query, error) {
 	if p.peek().kind != tEOF {
 		return nil, fmt.Errorf("tsql: unexpected %q after query", p.peek().text)
 	}
+	if p.bindErr != nil {
+		return nil, p.bindErr
+	}
+	if p.frameErr != nil {
+		return nil, p.frameErr
+	}
 	return q, nil
 }
 
@@ -136,6 +142,12 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 type parser struct {
 	toks []token
 	pos  int
+
+	callName   string // the function name as the statement wrote it, set where a call is read
+	windowName string // callName of the call whose OVER is read next, which the window's error messages repeat
+
+	bindErr  error // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
+	frameErr error // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
 
 	castPrec, castScale int // the precision and scale castType read for the last DECIMAL or NUMERIC
 }
@@ -687,6 +699,10 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			} else if arg != "" && arg != "*" {
 				wargs = []*tds.ValueExpr{{Kind: tds.ValCol, Col: arg}}
 			}
+			if distinct {
+				p.holdBindErr(&windowError{10759, "Use of DISTINCT is not allowed with the OVER clause."})
+			}
+			p.windowName = t.text
 			win, err := p.overClause(&tds.ValueExpr{Kind: tds.ValFunc, Func: t.text, Args: wargs})
 			if err != nil {
 				return tds.SelectItem{}, err
@@ -767,6 +783,11 @@ func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 	}
 	p.next()
 	w := &tds.WindowSpec{Func: strings.ToUpper(fn.Func), Args: fn.Args}
+	typed := p.windowName
+	if typed == "" {
+		typed = fn.Func
+	}
+	p.windowName = ""
 	if p.peek().kind == tIdent && strings.EqualFold(p.peek().text, "PARTITION") {
 		p.next()
 		if err := p.expectKeyword("BY"); err != nil {
@@ -789,11 +810,88 @@ func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		}
 		w.OrderBy = items
 	}
+	if (len(w.PartitionBy) > 0 || len(w.OrderBy) > 0) && (p.peekIs("ROWS") || p.peekIs("RANGE")) {
+		f, err := p.frameClause()
+		if err != nil {
+			return nil, err
+		}
+		w.Frame = f
+	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after OVER clause, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
+	p.checkWindow(typed, w)
 	return w, nil
+}
+
+// frameClause reads the ROWS or RANGE clause of an OVER: BETWEEN start AND end, or a start alone (the end is then CURRENT ROW). A bound the grammar does not take is a syntax error at its token, as SQL Server finds it.
+func (p *parser) frameClause() (*tds.WindowFrame, error) {
+	f := &tds.WindowFrame{Rows: p.peekIs("ROWS")}
+	p.next()
+	if p.isKeyword("BETWEEN") {
+		p.next()
+		start, err := p.frameBound(true)
+		if err != nil {
+			return nil, err
+		}
+		if !p.isKeyword("AND") {
+			return nil, p.syntaxNear()
+		}
+		p.next()
+		end, err := p.frameBound(false)
+		if err != nil {
+			return nil, err
+		}
+		f.Start, f.End = start, end
+		return f, nil
+	}
+	start, err := p.frameBound(true)
+	if err != nil {
+		return nil, err
+	}
+	f.Start, f.End = start, tds.FrameBound{Kind: tds.FrameCurrentRow}
+	return f, nil
+}
+
+// frameBound reads one bound: UNBOUNDED PRECEDING (a start) or UNBOUNDED FOLLOWING (an end), CURRENT ROW, or a whole number of rows PRECEDING or FOLLOWING.
+func (p *parser) frameBound(start bool) (tds.FrameBound, error) {
+	t := p.peek()
+	switch {
+	case p.peekIs("UNBOUNDED"):
+		p.next()
+		want, kind := "FOLLOWING", tds.FrameUnboundedFollowing
+		if start {
+			want, kind = "PRECEDING", tds.FrameUnboundedPreceding
+		}
+		if !p.peekIs(want) {
+			return tds.FrameBound{}, p.syntaxNear()
+		}
+		p.next()
+		return tds.FrameBound{Kind: kind}, nil
+	case p.peekIs("CURRENT"):
+		p.next()
+		if !p.peekIs("ROW") {
+			return tds.FrameBound{}, p.syntaxNear()
+		}
+		p.next()
+		return tds.FrameBound{Kind: tds.FrameCurrentRow}, nil
+	case t.kind == tNumber:
+		n, err := strconv.ParseInt(t.text, 10, 32)
+		if err != nil || n < 0 {
+			return tds.FrameBound{}, p.syntaxNear()
+		}
+		p.next()
+		switch {
+		case p.peekIs("PRECEDING"):
+			p.next()
+			return tds.FrameBound{Kind: tds.FramePreceding, N: n}, nil
+		case p.peekIs("FOLLOWING"):
+			p.next()
+			return tds.FrameBound{Kind: tds.FrameFollowing, N: n}, nil
+		}
+	}
+	return tds.FrameBound{}, p.syntaxNear()
 }
 
 // withinGroupWindow parses an ordered-set aggregate: FUNC(p) WITHIN GROUP (ORDER BY …) OVER (PARTITION BY …).
@@ -1016,6 +1114,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			if i := strings.LastIndexByte(fn, '.'); i >= 0 {
 				fn = fn[i+1:]
 			}
+			p.callName = fn
 			return p.funcArgs(strings.ToUpper(fn))
 		}
 		return &tds.ValueExpr{Kind: tds.ValCol, Col: name}, nil
@@ -1081,12 +1180,13 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 
 // funcCall parses NAME(args), including reserved-keyword names like LEFT/RIGHT.
 func (p *parser) funcCall(name string) (*tds.ValueExpr, error) {
-	p.next() // name
+	p.callName = p.next().text
 	return p.funcArgs(name)
 }
 
 // funcArgs parses ( args ) starting at the '(' (the function name is already consumed).
 func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
+	typed := p.callName
 	p.next() // (
 	var args []*tds.ValueExpr
 	distinct := isAggName(name) && p.isKeyword("DISTINCT")
@@ -1130,6 +1230,7 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	p.next()
 	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
 	if p.peekIs("OVER") || p.peekIs("WITHIN") {
+		p.windowName = typed
 		return p.windowValue(fn)
 	}
 	return fn, nil
@@ -1138,7 +1239,8 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 // windowValue reads the OVER clause (and the WITHIN GROUP of an ordered-set aggregate) after a function call, so a window function is a value that arithmetic, CAST and CASE can wrap.
 func (p *parser) windowValue(fn *tds.ValueExpr) (*tds.ValueExpr, error) {
 	if fn.AggDist {
-		return nil, fmt.Errorf("tsql: use of DISTINCT is not allowed with the OVER clause")
+		p.holdBindErr(&windowError{10759, "Use of DISTINCT is not allowed with the OVER clause."})
+		fn.AggDist = false
 	}
 	if len(fn.Args) == 1 && fn.Args[0].Kind == tds.ValCol && fn.Args[0].Col == "*" {
 		fn = &tds.ValueExpr{Kind: tds.ValFunc, Func: fn.Func}

@@ -285,19 +285,28 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 			left--
 		}
 	case "FIRST_VALUE", "LAST_VALUE":
-		if len(members) == 0 {
-			return nil
-		}
-		target := members[0]
-		if w.Func == "LAST_VALUE" {
-			target = members[len(members)-1]
-		}
-		v, err := evalValue(idx, rows[target], w.Args[0], env)
+		first, last, err := frames(w, members, rows, idx, env)
 		if err != nil {
 			return err
 		}
-		for _, m := range members {
-			out[m] = v
+		cells, read := make([]any, len(members)), make([]bool, len(members))
+		for i, m := range members {
+			at := first[i]
+			if w.Func == "LAST_VALUE" {
+				at = last[i]
+			}
+			if first[i] > last[i] {
+				out[m] = nil
+				continue
+			}
+			if !read[at] {
+				v, err := evalValue(idx, rows[members[at]], w.Args[0], env)
+				if err != nil {
+					return err
+				}
+				cells[at], read[at] = v, true
+			}
+			out[m] = cells[at]
 		}
 	case "LAG", "LEAD":
 		offset := 1
@@ -335,35 +344,11 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 	return nil
 }
 
-// aggWindow computes a windowed aggregate: whole partition with no ORDER BY, else cumulative to peers.
+// aggWindow computes a windowed aggregate over the frame of each row: the rows up to the last peer with an ORDER BY and no frame clause, the whole partition without an ORDER BY, else the frame the clause names.
 func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int, env *Env, out []any) error {
-	ends := make([]int, len(members))
-	if len(w.OrderBy) == 0 {
-		for i := range ends {
-			ends[i] = len(members) - 1
-		}
-	} else {
-		for i := 0; i < len(members); {
-			j := i
-			for j+1 < len(members) {
-				ka, err := windowOrderKey(rows[members[j]], idx, w.OrderBy, env)
-				if err != nil {
-					return err
-				}
-				kb, err := windowOrderKey(rows[members[j+1]], idx, w.OrderBy, env)
-				if err != nil {
-					return err
-				}
-				if !keysEqual(ka, kb, w.OrderBy) {
-					break
-				}
-				j++
-			}
-			for t := i; t <= j; t++ {
-				ends[t] = j
-			}
-			i = j + 1
-		}
+	first, last, err := frames(w, members, rows, idx, env)
+	if err != nil {
+		return err
 	}
 	countStar := len(w.Args) == 0
 	vals := make([]any, len(members))
@@ -376,56 +361,32 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 			vals[i] = v
 		}
 	}
-	if (w.Func == "SUM" || w.Func == "AVG") && decimalCells(vals) {
-		fn := tds.AggSum
-		if w.Func == "AVG" {
-			fn = tds.AggAvg
-		}
-		var acc decSum
+	fn := tds.AggSum
+	if w.Func == "AVG" {
+		fn = tds.AggAvg
+	}
+	var newAcc func() frameAcc
+	switch class := windowSumClass(w, vals, env); {
+	case (w.Func == "SUM" || w.Func == "AVG") && decimalCells(vals):
+		money := ""
 		if len(w.Args) == 1 && env != nil && env.plans != nil {
-			acc.money = moneyName(exprType(w.Args[0], env.srcCols, env.srcIdx))
+			money = moneyName(exprType(w.Args[0], env.srcCols, env.srcIdx))
 		}
-		next := 0
-		for p, m := range members {
-			for ; next <= ends[p]; next++ {
-				if d, ok := vals[next].(sqlvalue.Decimal); ok {
-					acc.add(d)
-				}
-			}
-			if acc.n == 0 {
-				continue
-			}
-			v, err := acc.result(fn)
-			if err != nil {
-				return err
-			}
-			out[m] = v
+		newAcc = func() frameAcc {
+			a := &decimalFrame{fn: fn}
+			a.sum.money = money
+			return a
 		}
-		return nil
+	case class != 0:
+		newAcc = func() frameAcc { return &wholeFrame{acc: wholeAcc{class: class}, fn: fn} }
+	case w.Func == "COUNT" || w.Func == "COUNT_BIG":
+		newAcc = func() frameAcc { return &countFrame{star: countStar} }
+	case w.Func == "SUM" || w.Func == "AVG":
+		newAcc = func() frameAcc { return &floatFrame{avg: w.Func == "AVG"} }
+	default:
+		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN"} }
 	}
-	if class := windowSumClass(w, vals, env); class != 0 {
-		fn := tds.AggSum
-		if w.Func == "AVG" {
-			fn = tds.AggAvg
-		}
-		acc := wholeAcc{class: class}
-		next := 0
-		for p, m := range members {
-			for ; next <= ends[p]; next++ {
-				if _, err := acc.add(vals[next]); err != nil {
-					return err
-				}
-			}
-			if acc.n > 0 {
-				out[m] = acc.result(fn)
-			}
-		}
-		return nil
-	}
-	for p, m := range members {
-		out[m] = aggregateOver(w.Func, vals[:ends[p]+1], countStar)
-	}
-	return nil
+	return runFrames(first, last, vals, newAcc, out, members)
 }
 
 // windowSumClass is the class a SUM or AVG window sums its whole-number argument in, by the argument's static type; 0 for any other call, a count, or a cell that is no whole number.
@@ -458,53 +419,6 @@ func decimalCells(vals []any) bool {
 		}
 	}
 	return found
-}
-
-func aggregateOver(fn string, vals []any, countStar bool) any {
-	switch fn {
-	case "COUNT", "COUNT_BIG":
-		n := int64(0)
-		for _, v := range vals {
-			if countStar || v != nil {
-				n++
-			}
-		}
-		return n
-	case "SUM", "AVG":
-		sum, n := float64(0), int64(0)
-		for _, v := range vals {
-			if f, ok := toFloatOk(v); ok {
-				sum += f
-				n++
-			}
-		}
-		if n == 0 {
-			return nil
-		}
-		if fn == "AVG" {
-			return sum / float64(n)
-		}
-		return sum
-	default: // MIN, MAX
-		var best any
-		for _, v := range vals {
-			if v == nil {
-				continue
-			}
-			if best == nil {
-				best = v
-				continue
-			}
-			c, ok := compare(v, best)
-			if !ok {
-				continue
-			}
-			if (fn == "MIN" && c < 0) || (fn == "MAX" && c > 0) {
-				best = v
-			}
-		}
-		return best
-	}
 }
 
 // percentileWindow computes PERCENTILE_CONT/DISC over a partition and assigns the one result to every row.

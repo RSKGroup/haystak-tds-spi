@@ -62,10 +62,11 @@ func TestWindowNtile(t *testing.T) {
 	}
 }
 
+// With an ORDER BY and no frame clause SQL Server's frame ends at the last peer of the row, so LAST_VALUE over a unique key is the row's own value.
 func TestWindowFirstLastValue(t *testing.T) {
 	for _, r := range qry(t, "SELECT id, FIRST_VALUE(id) OVER (ORDER BY id) AS fv, LAST_VALUE(id) OVER (ORDER BY id) AS lv FROM emps") {
-		if cell(r[1]) != "10" || cell(r[2]) != "12" {
-			t.Errorf("id %v first/last = %v/%v, want 10/12", r[0], r[1], r[2])
+		if cell(r[1]) != "10" || cell(r[2]) != cell(r[0]) {
+			t.Errorf("id %v first/last = %v/%v, want 10/%v", r[0], r[1], r[2], r[0])
 		}
 	}
 }

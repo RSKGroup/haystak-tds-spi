@@ -95,8 +95,33 @@ type WindowSpec struct {
 	Args        []*ValueExpr
 	PartitionBy []string
 	OrderBy     []OrderItem
-	WithinGroup []OrderItem // PERCENTILE_CONT/DISC ordered-set aggregate: WITHIN GROUP (ORDER BY …)
+	WithinGroup []OrderItem  // PERCENTILE_CONT/DISC ordered-set aggregate: WITHIN GROUP (ORDER BY …)
+	Frame       *WindowFrame // the ROWS or RANGE clause of the OVER; nil is SQL Server's default frame
 }
+
+// WindowFrame is the ROWS or RANGE clause of an OVER: the rows of a partition a window aggregate reads, from Start to End.
+type WindowFrame struct {
+	Rows  bool       // ROWS (the physical rows); false is RANGE (the rows that tie with the bounds on the ORDER BY key)
+	Start FrameBound // the first row of the frame
+	End   FrameBound // the last row of the frame; CURRENT ROW where the clause names only a start
+}
+
+// FrameBound is one end of a window frame.
+type FrameBound struct {
+	Kind FrameBoundKind
+	N    int64 // FramePreceding and FrameFollowing: the number of rows
+}
+
+// FrameBoundKind says where a frame bound lies.
+type FrameBoundKind int
+
+const (
+	FrameUnboundedPreceding FrameBoundKind = iota // UNBOUNDED PRECEDING: the first row of the partition
+	FramePreceding                                // N PRECEDING
+	FrameCurrentRow                               // CURRENT ROW
+	FrameFollowing                                // N FOLLOWING
+	FrameUnboundedFollowing                       // UNBOUNDED FOLLOWING: the last row of the partition
+)
 
 // ValueKind tags the variant of a ValueExpr scalar expression.
 type ValueKind int
