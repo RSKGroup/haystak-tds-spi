@@ -146,6 +146,9 @@ func toFloat(v any) float64 {
 }
 
 func effLimit(q *tds.Query, total int) int {
+	if q.LimitTop && q.Limit == 0 {
+		return -1
+	}
 	if q.LimitPercent && q.Limit > 0 {
 		return (q.Limit*total + 99) / 100
 	}
@@ -153,6 +156,9 @@ func effLimit(q *tds.Query, total int) int {
 }
 
 func paginate(out [][]any, offset, limit int) [][]any {
+	if limit < 0 {
+		return nil
+	}
 	if offset > 0 {
 		if offset >= len(out) {
 			return nil
@@ -792,6 +798,26 @@ func cmpFloat(a, b float64) int {
 	default:
 		return 0
 	}
+}
+
+// PageRows applies the TOP and the OFFSET ... FETCH of q to rows a backend answered without them.
+func PageRows(rows tds.Rows, q *tds.Query) (tds.Rows, error) {
+	if !q.LimitTop && q.Limit == 0 && q.Offset == 0 {
+		return rows, nil
+	}
+	defer rows.Close()
+	var data [][]any
+	for rows.Next() {
+		v, err := rows.Values()
+		if err != nil {
+			return nil, err
+		}
+		data = append(data, append([]any(nil), v...))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &memRows{cols: rows.Columns(), data: paginate(data, q.Offset, effLimit(q, len(data)))}, nil
 }
 
 type memRows struct {

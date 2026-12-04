@@ -422,7 +422,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if agg, ok := b.(tds.Aggregator); ok {
 			rows, err := agg.Aggregate(ctx, q)
 			if err == nil {
-				return rows, nil
+				return exec.PageRows(rows, q)
 			}
 			if !errors.Is(err, tds.ErrAggregateUnsupported) {
 				return nil, err
@@ -438,8 +438,12 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			if err != nil {
 				return nil, err
 			}
-			cols, data, err := materialize(raw)
-			if err != nil {
+			var cols []catalog.Column
+			var data [][]any
+			if q.LimitTop && q.Limit == 0 {
+				cols = raw.Columns()
+				raw.Close()
+			} else if cols, data, err = materialize(raw); err != nil {
 				return nil, err
 			}
 			return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
