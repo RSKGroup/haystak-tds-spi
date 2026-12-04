@@ -348,11 +348,11 @@ func TestADatetimeBesideADatetimeAndANumberMinusADatetimeAnswerAsSQLServerDoes(t
 }
 
 // The column types are SQL Server 2022's describe of the same expression.
-// A text column with no declared name is an nvarchar, as the wire says; the oracle's nvarchar cast case names it the same.
-func TestADateBesideATextColumnNamesItNvarchar(t *testing.T) {
+// A text column with no declared name is a varchar in every message, as a text of a VALUES list is and as a conversion error names it.
+func TestADateBesideATextColumnNamesItVarchar(t *testing.T) {
 	_, err := runToError("SELECT CAST('2026-03-01' AS date) + name FROM users")
-	if err == nil || err.Error() != "The data types date and nvarchar are incompatible in the add operator." {
-		t.Errorf("error %v, want Msg 402 date and nvarchar", err)
+	if err == nil || err.Error() != "The data types date and varchar are incompatible in the add operator." {
+		t.Errorf("error %v, want Msg 402 date and varchar", err)
 	}
 }
 

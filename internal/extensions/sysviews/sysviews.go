@@ -994,6 +994,10 @@ func sysTypeIDByName(decl string) int64 {
 		return 61
 	case "datetime2":
 		return 42
+	case "smalldatetime":
+		return 58
+	case "datetimeoffset":
+		return 43
 	case "char":
 		return 175
 	case "varchar":

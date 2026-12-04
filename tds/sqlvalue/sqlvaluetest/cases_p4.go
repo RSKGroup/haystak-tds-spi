@@ -1645,4 +1645,10 @@ var finalCases = []Case{
 	{"f guid cmp: G BETWEEN guid", "CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) BETWEEN CAST('11111111-2222-3333-4444-555555555555' AS uniqueidentifier) AND CAST('11111111-2222-3333-4444-555555555555' AS uniqueidentifier) THEN 1 ELSE 0 END", "0"},
 	{"f guid cmp: NULLIF(G, guid)", "CONVERT(varchar(40), NULLIF(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), CAST('11111111-2222-3333-4444-555555555555' AS uniqueidentifier)))", "6F9619FF-8B86-D011-B42D-00C04FC964FF"},
 	{"f guid cmp: NULLIF(guid, G)", "CONVERT(varchar(40), NULLIF(CAST('11111111-2222-3333-4444-555555555555' AS uniqueidentifier), CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier)))", "11111111-2222-3333-4444-555555555555"},
+	{"f typename: TYPE_NAME(58)", "TYPE_NAME(58)", "smalldatetime"},
+	{"f typename: TYPE_NAME(43)", "TYPE_NAME(43)", "datetimeoffset"},
+	{"f typename: TYPE_NAME(61)", "TYPE_NAME(61)", "datetime"},
+	{"f typename: TYPE_ID(smalldatetime)", "TYPE_ID('smalldatetime')", "58"},
+	{"f typename: TYPE_ID(datetimeoffset)", "TYPE_ID('datetimeoffset')", "43"},
+	{"f typename: TYPE_ID(datetime)", "TYPE_ID('datetime')", "61"},
 }
