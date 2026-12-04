@@ -45,8 +45,8 @@ var columnListAnswers = []struct{ sql, want string }{
 	{"SELECT a, b FROM (SELECT id, x FROM W) AS t (a, b) WHERE a < 3", "1|10 ; 2|20"},
 	{"SELECT t.a FROM (SELECT id, x FROM W) AS t (a, b) WHERE t.b > 15 ORDER BY t.a", "2 ; 3 ; 4"},
 	{"SELECT * FROM (SELECT id, id FROM W) AS t (a, b) WHERE a < 2", "1|1"},
-	{"SELECT T.id, t.b FROM T JOIN (SELECT id AS i, x FROM W) AS t (a, b) ON T.id = t.a WHERE T.id < 3", "1|10 ; 2|20"},
-	{"SELECT t.a FROM T CROSS APPLY (SELECT T.id, T.x) AS t (a, b) WHERE T.id < 3", "1 ; 2"},
+	{"SELECT T.id, z.b FROM T JOIN (SELECT id AS i, x FROM W) AS z (a, b) ON T.id = z.a WHERE T.id < 3", "1|10 ; 2|20"},
+	{"SELECT z.a FROM T CROSS APPLY (SELECT T.id, T.x) AS z (a, b) WHERE T.id < 3", "1 ; 2"},
 	{"SELECT (SELECT t.a FROM (SELECT 1) AS t (a)) AS s", "1"},
 }
 

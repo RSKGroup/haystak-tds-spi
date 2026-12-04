@@ -160,3 +160,48 @@ func TestSplitAfterUpdateAndMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestAParenthesizedQueryAfterAnOperandStartsAStatement(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"SELECT 1 (SELECT 2)", []string{"SELECT 1", "(SELECT 2)"}},
+		{"SELECT id FROM T WHERE id = 1 (SELECT 2)", []string{"SELECT id FROM T WHERE id = 1", "(SELECT 2)"}},
+		{"(SELECT 1) SELECT 2", []string{"(SELECT 1)", "SELECT 2"}},
+		{"(SELECT 1) (SELECT 2) (SELECT 3)", []string{"(SELECT 1)", "(SELECT 2)", "(SELECT 3)"}},
+		{"SELECT 1 AS a 1 (SELECT 2) 3", []string{"SELECT 1 AS a 1", "(SELECT 2) 3"}},
+		{"WITH c AS (SELECT 1 AS a) SELECT 1 (SELECT 2)", []string{"WITH c AS (SELECT 1 AS a) SELECT 1", "(SELECT 2)"}},
+		{"SELECT a FROM t UNION (SELECT b FROM u)", []string{"SELECT a FROM t UNION (SELECT b FROM u)"}},
+		{"SELECT * FROM T WHERE id IN ((SELECT 1))", []string{"SELECT * FROM T WHERE id IN ((SELECT 1))"}},
+		{"INSERT INTO t (a) (SELECT b FROM u)", []string{"INSERT INTO t (a) (SELECT b FROM u)"}},
+		{"SELECT 1; SELECT 2 (SELECT 3)", []string{"SELECT 1", "SELECT 2", "(SELECT 3)"}},
+		{"SELECT 1 SELECT 2 (SELECT 3)", []string{"SELECT 1", "SELECT 2", "(SELECT 3)"}},
+		{"SELECT 1 AS \"1 (SELECT 2)\" FROM T", []string{"SELECT 1 AS \"1 (SELECT 2)\" FROM T"}},
+	}
+	for _, c := range cases {
+		got := Split(c.in)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") || len(got) != len(c.want) {
+			t.Errorf("Split(%q)\n  = %q\n  want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestAWithListIsNotEndedByTheParenthesizedQueryThatFollowsIt(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"WITH c AS (SELECT 1 AS a) (SELECT * FROM c)", []string{"WITH c AS (SELECT 1 AS a) (SELECT * FROM c)"}},
+		{"WITH c AS (SELECT 1 AS a), d AS (SELECT 2 AS b) (SELECT * FROM c)", []string{"WITH c AS (SELECT 1 AS a), d AS (SELECT 2 AS b) (SELECT * FROM c)"}},
+		{"WITH c (a) AS (SELECT 1 AS a), d (b) AS (SELECT 2 AS b) (SELECT * FROM c)", []string{"WITH c (a) AS (SELECT 1 AS a), d (b) AS (SELECT 2 AS b) (SELECT * FROM c)"}},
+		{"WITH c AS (SELECT 1 AS a) (SELECT 1) UNION (SELECT 2)", []string{"WITH c AS (SELECT 1 AS a) (SELECT 1) UNION (SELECT 2)"}},
+		{"WITH c AS (SELECT 1 AS a) (SELECT 1) (SELECT 2)", []string{"WITH c AS (SELECT 1 AS a) (SELECT 1)", "(SELECT 2)"}},
+	}
+	for _, c := range cases {
+		got := Split(c.in)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") || len(got) != len(c.want) {
+			t.Errorf("Split(%q)\n  = %q\n  want %q", c.in, got, c.want)
+		}
+	}
+}
