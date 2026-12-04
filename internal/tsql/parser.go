@@ -33,10 +33,79 @@ func Parse(sql string) (*tds.Query, error) {
 			err = &errorList{list: append([]error{se}, rest...)}
 		}
 	}
-	if err = withTail(err, tail); err != nil {
+	err = withTail(err, tail)
+	if empty := p.emptyNames(); len(empty) > 0 {
+		return nil, p.withEmptyNames(empty, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return q, nil
+}
+
+// emptyNames is the token position of each [] and "" SQL Server reads as a name, and of the first empty string used as an alias when no empty name comes before it: each is a Msg 1038.
+func (p *parser) emptyNames() []int {
+	var out []int
+	for i, t := range p.toks {
+		if t.quoted && t.text == "" && (t.kind == tIdent || t.kind == tOpenText) {
+			out = append(out, i)
+		}
+	}
+	if p.emptyStrAt > 0 && (len(out) == 0 || p.emptyStrAt-1 < out[0]) {
+		out = append([]int{p.emptyStrAt - 1}, out...)
+	}
+	return out
+}
+
+// withEmptyNames puts each 1038 where the text puts it, among the other errors; an empty alias ends the parse, so no syntax error follows it.
+func (p *parser) withEmptyNames(empty []int, err error) error {
+	rest := flatten(err)
+	if p.emptyAlias {
+		rest = slices.DeleteFunc(rest, func(e error) bool { _, syntax := e.(*syntaxError); return syntax })
+	}
+	var list []error
+	for _, e := range rest {
+		at := 0
+		switch se := e.(type) {
+		case *syntaxError:
+			at = se.pos
+		default:
+			at = p.tailAt()
+		}
+		for len(empty) > 0 && empty[0] <= at {
+			list = append(list, errEmptyName())
+			empty = empty[1:]
+		}
+		list = append(list, e)
+	}
+	for range empty {
+		list = append(list, errEmptyName())
+	}
+	return &errorList{list: list}
+}
+
+// tailAt is the token position of the text the lexer could not read to the end.
+func (p *parser) tailAt() int {
+	for i, t := range p.toks {
+		if t.kind == tOpenText {
+			return i
+		}
+	}
+	return len(p.toks)
+}
+
+func errEmptyName() error {
+	return &sqlError{1038, "An object or column name is missing or empty. For SELECT INTO statements, verify each column has a name. For other statements, look for empty alias names. Aliases defined as \"\" or [] are not allowed. Change the alias to a valid name."}
+}
+
+func flatten(err error) []error {
+	switch e := err.(type) {
+	case nil:
+		return nil
+	case *errorList:
+		return e.list
+	}
+	return []error{err}
 }
 
 func (p *parser) query() (*tds.Query, error) {
@@ -312,8 +381,10 @@ type parser struct {
 	pos  int
 	tail error // what the lexer could not read to the end, which SQL Server raises with the statement's own error
 
-	dangling bool  // the last qualifiedName ended in a '.' with no name after it
-	aliasErr error // the first AS with no name after it, which comes before any error the rest of the statement has
+	dangling   bool  // the last qualifiedName ended in a '.' with no name after it
+	aliasErr   error // the first AS with no name after it, which comes before any error the rest of the statement has
+	emptyAlias bool  // an alias written as an empty name or an empty string, which SQL Server answers with Msg 1038 and no syntax error
+	emptyStrAt int   // the position of the first empty string used as an alias, or 0 when there is none
 
 	callName   string // the function name as the statement wrote it, set where a call is read
 	windowName string // callName of the call whose OVER is read next, which the window's error messages repeat
@@ -389,6 +460,9 @@ func (p *parser) optTableAlias() string {
 		return ""
 	}
 	if t.kind == tIdent || (p.identLike() && (as || !tableClauseWord(t.text))) {
+		if t.quoted && t.text == "" {
+			p.emptyAlias = true
+		}
 		p.next()
 		return t.text
 	}
@@ -1870,19 +1944,27 @@ func (p *parser) optAlias() string {
 	if p.isKeyword("AS") {
 		p.next()
 		if p.identLike() || p.peek().kind == tString { // FIRST, NEXT, ROWS ... are reserved only inside their clauses
-			a := p.peek().text
-			p.next()
-			return a
+			return p.takeAlias()
 		}
 		p.holdAliasErr()
 		return ""
 	}
-	if p.identLike() && !p.peekIs("OPTION") { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints
-		a := p.peek().text
-		p.next()
-		return a
+	if (p.identLike() && !p.peekIs("OPTION")) || p.peek().kind == tString || p.peek().kind == tOpenText { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints; a string is an alias in a select list
+		return p.takeAlias()
 	}
 	return ""
+}
+
+func (p *parser) takeAlias() string {
+	t := p.peek()
+	if t.text == "" && (t.kind == tString || t.quoted) {
+		p.emptyAlias = true
+		if t.kind == tString && p.emptyStrAt == 0 {
+			p.emptyStrAt = p.pos + 1
+		}
+	}
+	p.next()
+	return t.text
 }
 
 func isAggName(s string) bool {

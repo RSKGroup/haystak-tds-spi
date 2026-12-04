@@ -34,6 +34,7 @@ type token struct {
 	text     string
 	bound    bool // the token lies between the markers the batch layer writes round the value of a variable
 	national bool // tString: written N'...'
+	quoted   bool // tIdent or tOpenText: written [...] or "..."
 }
 
 var keywords = map[string]bool{
@@ -174,9 +175,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:], quoted: true}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j], quoted: true})
 			i = j + 1
 		case c == '"':
 			j := i + 1
@@ -184,9 +185,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:], quoted: true}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j], quoted: true})
 			i = j + 1
 		case c == '@': // @@global
 			j := i + 1
