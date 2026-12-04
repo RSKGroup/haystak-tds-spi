@@ -37,6 +37,11 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			style = int(n)
 		}
 	}
+	if s, ok := v.(string); ok && textType(ve.Cast) && env != nil && env.plans != nil && env.typeOf(ve.Left).Kind == types.UUID {
+		if g, ok := readGUID(s); ok {
+			v = g
+		}
+	}
 	if t, ok := v.(time.Time); ok && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
 		if style == sqlvalue.NoStyle {

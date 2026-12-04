@@ -9,6 +9,7 @@ func init() {
 	conversionCases = append(conversionCases, valueSurfaceCases...)
 	formatCases = append(formatCases, formatSurfaceCases...)
 	conversionCases = append(conversionCases, parseSurfaceCases...)
+	conversionCases = append(conversionCases, guidSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -104,4 +105,24 @@ var parseSurfaceCases = []Case{
 	{Element: "parser:CAST", Name: "CAST/an-ISO-datetime-with-a-Z-keeps-its-time", SQL: "SELECT CONVERT(varchar(30), CAST('2026-03-06T10:00:00Z' AS datetime), 121)", Want: []any{"2026-03-06 10:00:00.000"}},
 	{Element: "parser:CAST", Name: "CAST/a-datetime-text-with-an-offset-is-241", SQL: "SELECT CAST('2026-03-06T10:00:00+02:00' AS datetime)", WantError: "Conversion failed when converting date and/or time from character string."},
 	{Element: "parser:CAST", Name: "CAST/an-ISO-datetime-with-no-seconds-and-a-Z-is-241", SQL: "SELECT CAST('2026-03-06T10:00Z' AS datetime2)", WantError: "Conversion failed when converting date and/or time from character string."},
+}
+
+var guidSurfaceCases = []Case{
+	{Element: "parser:CAST", Name: "CAST/a-text-as-uniqueidentifier-is-typed", SQL: "SELECT CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier)", Check: wantType(types.UUID, "")},
+	{Element: "parser:CAST", Name: "CAST/a-text-as-uniqueidentifier-is-read-upper-case", SQL: "SELECT CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier)", Want: []any{"6F9619FF-8B86-D011-B42D-00C04FC964FF"}},
+	{Element: "parser:CAST", Name: "CAST/uniqueidentifier-keeps-its-type-through-a-derived-table", SQL: "SELECT g FROM (SELECT CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier) AS g) AS t", Check: wantType(types.UUID, "")},
+	{Element: "parser:CAST", Name: "CAST/uniqueidentifier-to-int-is-529", SQL: "SELECT CAST(CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier) AS int)", WantError: "Explicit conversion from data type uniqueidentifier to int is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/uniqueidentifier-to-datetime2-is-529", SQL: "SELECT CAST(CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier) AS datetime2(3))", WantError: "Explicit conversion from data type uniqueidentifier to datetime2 is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/NULL-uniqueidentifier-to-float-is-529", SQL: "SELECT CAST(CAST(NULL AS uniqueidentifier) AS float)", WantError: "Explicit conversion from data type uniqueidentifier to float is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/NULL-int-to-uniqueidentifier-is-529", SQL: "SELECT CAST(CAST(NULL AS int) AS uniqueidentifier)", WantError: "Explicit conversion from data type int to uniqueidentifier is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/stored-uniqueidentifier-to-int-is-529", SQL: "SELECT CAST(ref AS int) FROM items", WantError: "Explicit conversion from data type uniqueidentifier to int is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/stored-uniqueidentifier-to-int-is-529-with-no-rows", SQL: "SELECT CAST(ref AS int) FROM items WHERE 1 = 0", WantError: "Explicit conversion from data type uniqueidentifier to int is not allowed."},
+	{Element: "parser:TRY_CAST", Name: "TRY_CAST/stored-uniqueidentifier-to-bigint-is-still-529", SQL: "SELECT TRY_CAST(ref AS bigint) FROM items", WantError: "Explicit conversion from data type uniqueidentifier to bigint is not allowed."},
+	{Element: "parser:CONVERT", Name: "CONVERT/stored-uniqueidentifier-to-date-is-529", SQL: "SELECT CONVERT(date, ref) FROM items", WantError: "Explicit conversion from data type uniqueidentifier to date is not allowed."},
+	{Element: "parser:CAST", Name: "CAST/stored-uniqueidentifier-to-varchar-fits", SQL: "SELECT CAST(ref AS varchar(36)) FROM items", Want: []any{"12345678-1234-1234-1234-123456789ABC"}},
+	{Element: "parser:CAST", Name: "CAST/stored-uniqueidentifier-to-varchar-10-is-8170", SQL: "SELECT CAST(ref AS varchar(10)) FROM items", WantError: "Insufficient result space to convert uniqueidentifier value to char."},
+	{Element: "parser:CAST", Name: "CAST/stored-uniqueidentifier-to-nvarchar-10-is-8115", SQL: "SELECT CAST(ref AS nvarchar(10)) FROM items", WantError: "Arithmetic overflow error converting expression to data type nvarchar."},
+	{Name: "uniqueidentifier/plus-an-int-is-206", SQL: "SELECT ref + 1 FROM items", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+	{Name: "uniqueidentifier/plus-a-text-is-402", SQL: "SELECT ref + 'x' FROM items", WantError: "The data types uniqueidentifier and varchar are incompatible in the add operator."},
+	{Name: "uniqueidentifier/times-a-date-is-8117", SQL: "SELECT CAST('2026-03-06' AS date) * ref FROM items", WantError: "Operand data type date is invalid for multiply operator."},
 }

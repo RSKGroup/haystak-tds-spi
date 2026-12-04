@@ -1205,6 +1205,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast), Scale: ve.CastLen}
 		case "VARBINARY", "BINARY":
 			return binaryCastType(ve)
+		case "UNIQUEIDENTIFIER":
+			return types.Type{Kind: types.UUID}
 		}
 		if ve.CastLen > 0 {
 			return types.Type{Kind: types.String, MaxLen: ve.CastLen}

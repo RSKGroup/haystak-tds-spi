@@ -8,9 +8,10 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-// A number cast to a character type too short for it is error 8115 for a numeric, 232 for a float and, for a whole number, error 8115 into an nvarchar or nchar; a whole number into a varchar or char is the single *.
+// A number cast to a character type too short for it is error 8115 for a numeric, 232 for a float and, for a whole number, error 8115 into an nvarchar or nchar; a whole number into a varchar or char is the single *; a uniqueidentifier into a varchar or char of fewer than 36 is error 8170 and into an nvarchar or nchar error 8115.
 
 func castTextOverflow(ve *tds.ValueExpr, v any, env *Env) error {
 	if ve.CastLen <= 0 || !textType(ve.Cast) {
@@ -27,6 +28,11 @@ func castTextOverflow(ve *tds.ValueExpr, v any, env *Env) error {
 		full = floatText(x)
 	case int64:
 		full = convertValueText(v)
+	case string:
+		if env == nil || env.typeOf(ve.Left).Kind != types.UUID {
+			return nil
+		}
+		full = x
 	default:
 		return nil
 	}
@@ -46,6 +52,9 @@ func castTextOverflow(ve *tds.ValueExpr, v any, env *Env) error {
 	}
 	if national {
 		return &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
+	}
+	if _, ok := v.(string); ok {
+		return &sqlError{8170, "Insufficient result space to convert uniqueidentifier value to char."}
 	}
 	return nil
 }

@@ -201,6 +201,12 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := castTimeClash(ve, env); err != nil {
 			return err
 		}
+		if err := castGUIDClash(ve, env); err != nil {
+			return err
+		}
+		if err := guidArithClash(ve, env); err != nil {
+			return err
+		}
 		if err := formatClash(ve, env); err != nil {
 			return err
 		}
