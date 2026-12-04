@@ -212,10 +212,10 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 			rp, rs, rd, rok = lp, ls, true, true
 		}
 		if !lok {
-			lp, ls, ld, lok = typeDigits(t(ve.Left)) // an expression of a number type is read as its type
+			lp, ls, ld, lok = operandDigits(ve.Op, t(ve.Left)) // an expression of a number type is read as its type
 		}
 		if !rok {
-			rp, rs, rd, rok = typeDigits(t(ve.Right))
+			rp, rs, rd, rok = operandDigits(ve.Op, t(ve.Right))
 		}
 		if !lok || !rok {
 			return 0, 0, false, false
@@ -246,6 +246,14 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		}
 	}
 	return 0, 0, false, false
+}
+
+// operandDigits is typeDigits, and a bit beside a decimal under % reads as an int.
+func operandDigits(op string, t types.Type) (prec, scale int, decimal, ok bool) {
+	if op == "%" && t.Kind == types.Bool {
+		return 10, 0, false, true
+	}
+	return typeDigits(t)
 }
 
 func typeDigits(t types.Type) (prec, scale int, decimal, ok bool) {
