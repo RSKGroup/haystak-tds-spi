@@ -341,6 +341,18 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		rowsOut = kept
 	}
 
+	if q.Distinct {
+		seen := make(map[string]bool, len(rowsOut))
+		kept := rowsOut[:0]
+		for _, ar := range rowsOut {
+			if k := fold.RowKey(ar.row, nil); !seen[k] {
+				seen[k] = true
+				kept = append(kept, ar)
+			}
+		}
+		rowsOut = kept
+	}
+
 	for _, o := range q.OrderBy {
 		if err := orderPositionError(o, len(outCols)); err != nil {
 			return nil, err

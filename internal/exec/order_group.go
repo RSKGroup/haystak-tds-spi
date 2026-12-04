@@ -66,7 +66,7 @@ func groupedColumn(q *tds.Query, col string) bool {
 
 // PushableOrderBy reports whether a backend may answer the aggregate q itself; a position past the select list is Msg 108 here, any other bad term is left to the executor.
 func PushableOrderBy(q *tds.Query) (bool, error) {
-	if q.Having != nil {
+	if q.Having != nil || q.Distinct {
 		return false, nil
 	}
 	for _, it := range q.Select {

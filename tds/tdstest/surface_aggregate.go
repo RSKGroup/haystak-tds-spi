@@ -66,6 +66,7 @@ var aggregateCases = []Case{
 	{Name: "agg/a-window-over-an-aggregate-is-read", SQL: "SELECT TOP 1 n, SUM(SUM(m)) OVER () FROM (VALUES (1, 5), (2, 6)) v(n, m) GROUP BY n ORDER BY n", Want: []any{1, 11}},
 	{Name: "agg/having-without-group-by-reads-the-whole-table", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2)) v(n) HAVING COUNT(*) > 1", Want: []any{2}},
 	{Name: "agg/having-a-group-column-the-select-list-leaves-out", SQL: "SELECT SUM(m) FROM (VALUES ('a', 5), ('b', 6)) v(g, m) GROUP BY g HAVING g > 'a'", Want: []any{6}},
+	{Name: "agg/distinct-over-a-group-by-drops-the-repeated-rows", SQL: "SELECT COUNT(*) FROM (SELECT DISTINCT COUNT(*) AS c FROM (VALUES (1, 'a'), (2, 'a'), (3, 'b')) v(n, g) GROUP BY g, n) d", Want: []any{1}},
 	{Name: "agg/an-unaliased-count-has-no-name", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2)) v(n)", Check: wantNames("")},
 	{Name: "agg/an-unaliased-sum-and-max-have-no-name", SQL: "SELECT n, SUM(m), MAX(m) FROM (VALUES (1, 5), (2, 6)) v(n, m) GROUP BY n", Check: wantNames("n", "", "")},
 	{Name: "agg/an-alias-beside-an-unaliased-aggregate", SQL: "SELECT COUNT(*) AS c, MAX(n) FROM (VALUES (1), (2)) v(n)", Check: wantNames("c", "")},
