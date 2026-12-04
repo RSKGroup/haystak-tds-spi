@@ -257,4 +257,9 @@ var bitTextSurfaceCases = []Case{
 	{Name: "bit-text/a-stored-bit-plus-a-bit-is-402", SQL: "SELECT in_stock + in_stock FROM products", WantError: "The data types bit and bit are incompatible in the add operator."},
 	{Name: "bit-text/a-stored-text-times-a-stored-text-is-8117", SQL: "SELECT sku * name FROM products", WantError: "Operand data type nvarchar is invalid for multiply operator."},
 	{Name: "bit-text/a-stored-bit-minus-a-stored-text-is-402", SQL: "SELECT in_stock - sku FROM products", WantError: "The data types bit and nvarchar are incompatible in the subtract operator."},
+	{Name: "bit-text/a-float-parameter-is-a-float", SQL: "EXEC sp_executesql N'SELECT @p + 1', N'@p float', @p = 1234.5678", Want: []any{1235.5678}},
+	{Name: "bit-text/a-decimal-parameter-is-a-decimal", SQL: "EXEC sp_executesql N'SELECT @p + 1', N'@p decimal(10,2)', @p = 5.25", Want: []any{"6.25"}},
+	{Name: "bit-text/a-real-parameter-is-a-real", SQL: "EXEC sp_executesql N'SELECT CAST(@p AS float)', N'@p real', @p = 0.1", Want: []any{0.10000000149011612}},
+	{Name: "bit-text/a-varchar-parameter-beside-an-int", SQL: "EXEC sp_executesql N'SELECT @p + 1', N'@p varchar(10)', @p = '5'", Want: []any{6}},
+	{Name: "bit-text/two-declared-parameters", SQL: "EXEC sp_executesql N'SELECT @p * @q', N'@p decimal(10,2), @q float', @p = 5.25, @q = 2", Want: []any{10.5}},
 }

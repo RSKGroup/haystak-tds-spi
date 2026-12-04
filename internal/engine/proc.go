@@ -108,9 +108,10 @@ func spExecuteSQL(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows,
 	}
 	type binding struct{ name, lit string }
 	var subs []binding
+	declared := paramTypes(arg(args, "@params", 1))
 	for _, a := range args {
 		if a.name != "" {
-			subs = append(subs, binding{a.name, sqlLiteral(a.val)})
+			subs = append(subs, binding{a.name, paramLiteral(a.val, declared[strings.ToLower(a.name)])})
 		}
 	}
 	sort.Slice(subs, func(i, j int) bool { return len(subs[i].name) > len(subs[j].name) })
@@ -119,6 +120,59 @@ func spExecuteSQL(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows,
 	}
 	rs, _, err := queryOne(ctx, b, stmt)
 	return rs, true, err
+}
+
+// paramTypes is the type each parameter of an sp_executesql declaration list is declared with, by lower-case name.
+func paramTypes(decls string) map[string]string {
+	out := map[string]string{}
+	depth, start := 0, 0
+	add := func(part string) {
+		part = strings.TrimSpace(part)
+		if i := strings.IndexAny(part, " \t\r\n"); i > 0 && strings.HasPrefix(part, "@") {
+			typ := strings.TrimSpace(part[i:])
+			if eq := strings.Index(typ, "="); eq >= 0 {
+				typ = typ[:eq]
+			}
+			typ = strings.TrimSpace(typ)
+			for _, suffix := range []string{" OUTPUT", " OUT"} {
+				if len(typ) > len(suffix) && strings.EqualFold(typ[len(typ)-len(suffix):], suffix) {
+					typ = strings.TrimSpace(typ[:len(typ)-len(suffix)])
+				}
+			}
+			out[strings.ToLower(part[:i])] = typ
+		}
+	}
+	for i := 0; i < len(decls); i++ {
+		switch decls[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				add(decls[start:i])
+				start = i + 1
+			}
+		}
+	}
+	add(decls[start:])
+	return out
+}
+
+// paramLiteral is a parameter as a literal of its declared type where that type is a decimal, a float, a real or a money, so a number the batch spelled as text or as a whole number is read as the type it was declared with.
+func paramLiteral(v any, declared string) string {
+	switch v.(type) {
+	case string, int64:
+		base := strings.ToLower(declared)
+		if i := strings.Index(base, "("); i >= 0 {
+			base = strings.TrimSpace(base[:i])
+		}
+		switch base {
+		case "float", "real", "decimal", "numeric", "money", "smallmoney":
+			return "CAST(" + sqlLiteral(v) + " AS " + declared + ")"
+		}
+	}
+	return sqlLiteral(v)
 }
 
 func sqlLiteral(v any) string {
