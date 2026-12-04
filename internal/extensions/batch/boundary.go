@@ -149,7 +149,7 @@ func statementEnd(s string) int {
 
 func setOpWord(s string) bool {
 	switch strings.ToUpper(s) {
-	case "UNION", "ALL", "EXCEPT", "INTERSECT":
+	case "UNION", "ALL", "ANY", "SOME", "EXCEPT", "INTERSECT":
 		return true
 	}
 	return false
