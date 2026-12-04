@@ -267,6 +267,12 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				return nil, err
 			}
 		}
+		if ve.Func == "CHOOSE" && len(args) > 0 {
+			var err error
+			if args[0], err = chooseIndex(ve.Args[0], args[0], env); err != nil {
+				return nil, err
+			}
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			textArgs(ve.Args, args, pos, env)
 		}
@@ -277,7 +283,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err := floatFuncError(ve.Func, args, out); err != nil {
 			return nil, err
 		}
-		if ve.Func == "ISNULL" || ve.Func == "COALESCE" {
+		if ve.Func == "ISNULL" || ve.Func == "COALESCE" || ve.Func == "CHOOSE" {
 			return env.chosen(ve, out)
 		}
 		return out, nil
@@ -1046,13 +1052,13 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
 				return decimalType(p, s)
 			}
-		case "ISNULL", "COALESCE":
+		case "ISNULL", "COALESCE", "CHOOSE":
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
-			if len(ve.Args) > 0 {
-				t := exprType(ve.Args[0], cols, idx)
-				for _, a := range ve.Args[1:] {
+			if branches := branchesOf(ve); len(branches) > 0 {
+				t := exprType(branches[0], cols, idx)
+				for _, a := range branches[1:] {
 					t = widerType(t, exprType(a, cols, idx))
 				}
 				return t

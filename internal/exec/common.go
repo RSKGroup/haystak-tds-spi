@@ -8,8 +8,11 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
@@ -25,8 +28,9 @@ type typePlans struct {
 }
 
 type plannedType struct {
-	typ types.Type
-	ok  bool
+	typ      types.Type
+	national bool
+	ok       bool
 }
 
 // srcTypes tells the evaluator the columns an expression reads, which it needs to type the branches that are not chosen.
@@ -34,17 +38,17 @@ func (e *Env) srcTypes(cols []catalog.Column, idx map[string]int) {
 	e.srcCols, e.srcIdx, e.plans = cols, idx, &typePlans{}
 }
 
-// resultType is the type a CASE, a COALESCE or an ISNULL answers; false where a branch is not a number, which keeps the answer as it was.
-func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool) {
+// resultType is the type a CASE, a COALESCE, an ISNULL or a CHOOSE answers, and whether the text beside its numbers is an nvarchar; false where a branch is not a number or a text, which keeps the answer as it was.
+func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool, bool) {
 	if e == nil || e.plans == nil {
-		return types.Type{}, false
+		return types.Type{}, false, false
 	}
 	if p, ok := e.plans.m.Load(ve); ok {
-		return p.(plannedType).typ, p.(plannedType).ok
+		return p.(plannedType).typ, p.(plannedType).national, p.(plannedType).ok
 	}
-	typ, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, e.srcCols, e.srcIdx) })
-	e.plans.m.Store(ve, plannedType{typ, ok})
-	return typ, ok
+	typ, national, ok := numericPlan(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, e.srcCols, e.srcIdx) })
+	e.plans.m.Store(ve, plannedType{typ, national, ok})
+	return typ, national, ok
 }
 
 // chosen converts the value a CASE, COALESCE or ISNULL answers to its type.
@@ -52,14 +56,14 @@ func (e *Env) chosen(ve *tds.ValueExpr, v any) (any, error) {
 	if v == nil {
 		return nil, nil
 	}
-	typ, ok := e.resultType(ve)
+	typ, national, ok := e.resultType(ve)
 	if !ok {
 		return v, nil
 	}
 	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
-		return convertNumber(v, typ, true, e.replacementName(ve))
+		return convertNumber(v, typ, true, e.replacementName(ve), national)
 	}
-	return convertNumber(v, typ, false, "")
+	return convertNumber(v, typ, false, "", national)
 }
 
 // replacementName is the name SQL Server gives the type of an ISNULL's replacement in a conversion error: a literal past the range of an int is a numeric.
@@ -87,7 +91,7 @@ func (e *Env) replacementName(ve *tds.ValueExpr) string {
 	return ""
 }
 
-// branchesOf are the expressions a CASE, COALESCE or ISNULL answers one of.
+// branchesOf are the expressions a CASE, COALESCE, ISNULL or CHOOSE answers one of.
 func branchesOf(ve *tds.ValueExpr) []*tds.ValueExpr {
 	switch ve.Kind {
 	case tds.ValCase:
@@ -100,6 +104,9 @@ func branchesOf(ve *tds.ValueExpr) []*tds.ValueExpr {
 		}
 		return out
 	case tds.ValFunc:
+		if ve.Func == "CHOOSE" && len(ve.Args) > 0 {
+			return ve.Args[1:]
+		}
 		return ve.Args
 	}
 	return nil
@@ -109,12 +116,19 @@ func isNullLit(ve *tds.ValueExpr) bool {
 	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil && ve.LitType == nil
 }
 
-// numericResult is the type of a CASE, a COALESCE (every branch) or an ISNULL (its first argument, or the replacement where the first is the NULL itself) when every branch is a number the engine can type.
+// numericResult is the type of a CASE, a COALESCE or a CHOOSE (every branch) or an ISNULL (its first argument, or the replacement where the first is the NULL itself) when every branch is a number the engine can type, or a text, which a number outranks.
 func numericResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Type, bool) {
+	typ, _, ok := numericPlan(ve, t)
+	return typ, ok
+}
+
+// numericPlan is numericResult and whether the texts among the branches are nvarchar.
+func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Type, bool, bool) {
 	branches := branchesOf(ve)
+	national := nationalText(branches, t)
 	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
 		if len(branches) != 2 {
-			return types.Type{}, false
+			return types.Type{}, false, false
 		}
 		switch {
 		case !isNullLit(branches[0]):
@@ -136,7 +150,10 @@ func numericResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.
 		}
 		kind, prec, scale, ok := numberOf(b, t)
 		if !ok {
-			return types.Type{}, false
+			if isText(b, t(b)) {
+				continue
+			}
+			return types.Type{}, false, false
 		}
 		counted++
 		switch kind {
@@ -156,14 +173,44 @@ func numericResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.
 	}
 	switch {
 	case counted == 0, bit && (decimal || float): // SQL Server counts a bit beside a decimal by rules of its own, which this does not model
-		return types.Type{}, false
+		return types.Type{}, false, false
 	case float:
-		return types.Type{Kind: types.Float64}, true
+		return types.Type{Kind: types.Float64}, national, true
 	case decimal:
 		prec := min(maxWhole+maxScale, sqlvalue.MaxPrecision)
-		return decimalType(prec, min(maxScale, sqlvalue.MaxPrecision-maxWhole)), true
+		return decimalType(prec, min(maxScale, sqlvalue.MaxPrecision-maxWhole)), national, true
 	}
-	return types.Type{Kind: whole}, true
+	return types.Type{Kind: whole}, national, true
+}
+
+// isText says a branch is a text the engine can be sure of: a literal, a column or a CAST of a character type, not a function whose type it only guesses.
+func isText(ve *tds.ValueExpr, ty types.Type) bool {
+	if ty.Kind != types.String {
+		return false
+	}
+	switch ve.Kind {
+	case tds.ValLit, tds.ValCol, tds.ValCast:
+		return true
+	}
+	return false
+}
+
+// nationalText says every text among the branches is an nvarchar, nchar or ntext, and that there is one.
+func nationalText(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) bool {
+	texts := 0
+	for _, b := range branches {
+		ty := t(b)
+		if !isText(b, ty) {
+			continue
+		}
+		switch strings.ToLower(ty.Name) {
+		case "nvarchar", "nchar", "ntext":
+			texts++
+		default:
+			return false
+		}
+	}
+	return texts > 0
 }
 
 func wholeRank(k types.Kind) int {
@@ -206,7 +253,7 @@ func numberOf(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (kind types.
 }
 
 // convertNumber is v converted to the number type typ the way SQL Server converts it, a decimal rounded half away from zero and a whole number cut toward zero; a value that does not fit is error 8115. ISNULL is the one place a wider value is cut to a narrower type, so it alone raises for a whole number.
-func convertNumber(v any, typ types.Type, narrowing bool, src string) (any, error) {
+func convertNumber(v any, typ types.Type, narrowing bool, src string, national bool) (any, error) {
 	switch typ.Kind {
 	case types.Decimal:
 		return toDecimalType(v, typ, src)
@@ -218,9 +265,11 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string) (any, erro
 			return float64(x), nil
 		case bool:
 			return float64(boolToInt(x)), nil
+		case string:
+			return textnum.Float(x, national)
 		}
 	case types.Int8, types.Int16, types.Int32, types.Int64:
-		return toWholeType(v, typ, narrowing)
+		return toWholeType(v, typ, narrowing, national)
 	case types.Bool:
 		switch x := v.(type) {
 		case int64:
@@ -229,6 +278,9 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string) (any, erro
 			return x.Sign() != 0, nil
 		case float64:
 			return x != 0, nil
+		case string:
+			n, err := textnum.Whole(x, "bit", national)
+			return n != 0, err
 		}
 	}
 	return v, nil
@@ -281,12 +333,14 @@ func wholeName(n int64) string {
 	return "bigint"
 }
 
-func toWholeType(v any, typ types.Type, narrowing bool) (any, error) {
+func toWholeType(v any, typ types.Type, narrowing, national bool) (any, error) {
 	name := map[types.Kind]string{types.Int8: "tinyint", types.Int16: "smallint", types.Int32: "int", types.Int64: "bigint"}[typ.Kind]
 	var n int64
 	switch x := v.(type) {
 	case bool:
 		return boolToInt(x), nil
+	case string:
+		return textnum.Whole(x, name, national)
 	case int64:
 		n = x
 	case sqlvalue.Decimal:
@@ -311,4 +365,22 @@ func toWholeType(v any, typ types.Type, narrowing bool) (any, error) {
 		return nil, &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
 	}
 	return n, nil
+}
+
+// chooseIndex is the index of a CHOOSE read as an int, the way SQL Server converts it: a text is read as a number, a decimal or float is cut toward zero, a whole number or decimal past an int is error 8115, a float past one 232, and a date, time or datetime2 is the type clash of error 206 and a datetime error 257.
+func chooseIndex(ve *tds.ValueExpr, v any, env *Env) (any, error) {
+	switch x := v.(type) {
+	case nil:
+		return nil, nil
+	case time.Time:
+		name, _ := temporalType(ve, env)
+		if name == "datetime" || name == "smalldatetime" {
+			return nil, &sqlError{257, "Implicit conversion from data type " + name + " to int is not allowed. Use the CONVERT function to run this query."}
+		}
+		return nil, &sqlError{206, "Operand type clash: " + name + " is incompatible with int"}
+	case string:
+		national := env != nil && nationalText([]*tds.ValueExpr{ve}, func(b *tds.ValueExpr) types.Type { return exprType(b, env.srcCols, env.srcIdx) })
+		return textnum.Whole(x, "int", national)
+	}
+	return toWholeType(v, types.Type{Kind: types.Int32}, true, false)
 }

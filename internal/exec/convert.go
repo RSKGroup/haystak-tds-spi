@@ -79,6 +79,9 @@ func convertValue(v any, typ string, length, style int) any {
 	}
 	if textType(typ) {
 		s := toStr(v)
+		if b, ok := v.(bool); ok {
+			s = strconv.FormatInt(boolToInt(b), 10)
+		}
 		if t, ok := v.(time.Time); ok && style != sqlvalue.NoStyle {
 			if f, ok := sqlvalue.FormatDate(t, style); ok {
 				s = f

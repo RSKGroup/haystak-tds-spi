@@ -34,10 +34,10 @@ func envOver(cols []catalog.Column) *Env {
 func TestAColumnThatDeclaresNoDigitsIsNotTypedAsADecimal(t *testing.T) {
 	cols := []catalog.Column{{Name: "x", Type: types.Type{Kind: types.Decimal}}, {Name: "y", Type: types.Type{Kind: types.Decimal, Precision: 10, Scale: 2}}}
 	env := envOver(cols)
-	if typ, ok := env.resultType(caseOf(colOf("x"), wholeLit(0))); ok {
+	if typ, _, ok := env.resultType(caseOf(colOf("x"), wholeLit(0))); ok {
 		t.Errorf("a decimal with no digits beside 0 is typed %+v, want untyped", typ)
 	}
-	if typ, ok := env.resultType(caseOf(colOf("y"), wholeLit(0))); !ok || typ.Kind != types.Decimal || typ.Precision != 10 || typ.Scale != 2 {
+	if typ, _, ok := env.resultType(caseOf(colOf("y"), wholeLit(0))); !ok || typ.Kind != types.Decimal || typ.Precision != 10 || typ.Scale != 2 {
 		t.Errorf("a decimal(10,2) beside 0 is typed %+v %v, want decimal(10,2)", typ, ok)
 	}
 }
@@ -67,11 +67,13 @@ func TestABitBesideADecimalIsNotTypedAndBesideWholeNumbersIsTheWidest(t *testing
 		{"bigint beside an int", caseOf(colOf("g"), colOf("i")), types.Int64, true},
 		{"a float beside a decimal", caseOf(colOf("f"), colOf("d")), types.Float64, true},
 		{"a decimal beside a float", caseOf(colOf("d"), colOf("f")), types.Float64, true},
-		{"a text beside an int", caseOf(&tds.ValueExpr{Kind: tds.ValLit, Lit: "a"}, colOf("i")), 0, false},
+		{"a text beside an int", caseOf(&tds.ValueExpr{Kind: tds.ValLit, Lit: "a"}, colOf("i")), types.Int32, true},
+		{"a text beside a text", caseOf(&tds.ValueExpr{Kind: tds.ValLit, Lit: "a"}, &tds.ValueExpr{Kind: tds.ValLit, Lit: "b"}), 0, false},
+		{"a text beside a NULL", caseOf(&tds.ValueExpr{Kind: tds.ValLit, Lit: "a"}, &tds.ValueExpr{Kind: tds.ValLit}), 0, false},
 		{"only NULLs", caseOf(&tds.ValueExpr{Kind: tds.ValLit}, &tds.ValueExpr{Kind: tds.ValLit}), 0, false},
 	}
 	for _, c := range cases {
-		typ, ok := env.resultType(c.ve)
+		typ, _, ok := env.resultType(c.ve)
 		if ok != c.ok || (ok && typ.Kind != c.kind) {
 			t.Errorf("%s: typed %+v %v, want kind %v %v", c.name, typ, ok, c.kind, c.ok)
 		}
@@ -111,7 +113,7 @@ func TestResultTypeIsSafeForManyRows(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
-				if typ, ok := env.resultType(ve); !ok || typ.Scale != 2 {
+				if typ, _, ok := env.resultType(ve); !ok || typ.Scale != 2 {
 					t.Errorf("typed %+v %v", typ, ok)
 					return
 				}
