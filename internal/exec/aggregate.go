@@ -51,7 +51,7 @@ func hasDistinctCall(ve *tds.ValueExpr) bool {
 }
 
 func isAggregate(q *tds.Query) bool {
-	if len(q.GroupBy) > 0 || len(q.GroupingSets) > 0 {
+	if len(q.GroupBy) > 0 || len(q.GroupingSets) > 0 || q.Having != nil {
 		return true
 	}
 	for _, it := range q.Select {
@@ -512,11 +512,12 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		}
 		v = lv
 	} else {
-		i, ok := resolveCol(outIdx, p.Column)
+		scope, row := aggScope(origIdx, group, outIdx, outRow)
+		i, ok := resolveCol(scope, p.Column)
 		if !ok {
 			return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", p.Column)
 		}
-		v = outRow[i]
+		v = row[i]
 	}
 	switch p.Op {
 	case tds.OpIsNull, tds.OpIsNotNull:
@@ -544,11 +545,12 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			rhs = rv
 		case tds.ColRef:
-			j, ok := resolveCol(outIdx, r.Name)
+			scope, row := aggScope(origIdx, group, outIdx, outRow)
+			j, ok := resolveCol(scope, r.Name)
 			if !ok {
 				return truthFalse, fmt.Errorf("exec: unknown column %q in HAVING", r.Name)
 			}
-			rhs = outRow[j]
+			rhs = row[j]
 		}
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}

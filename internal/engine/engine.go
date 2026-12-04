@@ -308,6 +308,9 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			sub.CTEs = q.CTEs
 			q2 := *q
 			q2.FromSub = &sub
+			if q2.FromAlias == "" {
+				q2.FromAlias = q.Table
+			}
 			q2.Table = ""
 			return runParsed(ctx, b, &q2)
 		}

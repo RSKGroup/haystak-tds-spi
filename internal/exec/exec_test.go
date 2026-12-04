@@ -177,7 +177,7 @@ func TestHaving(t *testing.T) {
 	q := &tds.Query{
 		Select:  []tds.SelectItem{{Column: "name"}, {Agg: tds.AggCount, Arg: "*", Alias: "n"}},
 		GroupBy: []string{"name"},
-		Having:  &tds.Expr{Pred: &tds.Predicate{Column: "n", Op: tds.OpGt, Value: int64(1)}},
+		Having:  &tds.Expr{Pred: &tds.Predicate{LeftExpr: &tds.ValueExpr{Kind: tds.ValFunc, Func: "COUNT", Args: []*tds.ValueExpr{{Kind: tds.ValCol, Col: "*"}}}, Op: tds.OpGt, Value: int64(1)}},
 	}
 	rs, err := Apply(cols(), d, q)
 	if err != nil {

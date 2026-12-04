@@ -130,9 +130,9 @@ func selectHasStar(sel []tds.SelectItem) bool {
 }
 
 // orderError is what SQL Server says of an ORDER BY before it reads a row, term by term in the order written: a position outside the select list (108), a name nothing carries (207, 209), a column outside the GROUP BY (8127, only while no earlier term failed), a constant expression (408, which ends the list when it is the first failure and is skipped after one). Over a UNION every term that is not a select-list name or a position in range is followed by Msg 104; under SELECT DISTINCT a term outside the select list adds one Msg 145 at the end.
-func orderError(q *tds.Query, env *Env) error {
+func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 	if len(q.OrderBy) == 0 {
-		return nil
+		return c.result()
 	}
 	agg := isAggregate(q) && !env.setOp
 	items := len(q.Select)
@@ -148,7 +148,6 @@ func orderError(q *tds.Query, env *Env) error {
 	names := outputNames(q.Select)
 	star := len(q.Select) == 0 || selectHasStar(q.Select)
 	idx := indexCols(env.srcCols)
-	var c orderErrors
 	outside := false
 	bindFailed := func() bool { return len(c.list) > 0 }
 	for i, o := range q.OrderBy {
@@ -180,6 +179,7 @@ func orderError(q *tds.Query, env *Env) error {
 				}
 				c.add(104, msgSetOrder)
 			case agg:
+				(&groupCheck{q: q, env: env, c: c, grouping: true}).walk(8127, false).value(o.Expr, false)
 				if len(q.GroupExprs) > 0 {
 					continue
 				}

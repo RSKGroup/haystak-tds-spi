@@ -64,8 +64,21 @@ func groupedColumn(q *tds.Query, col string) bool {
 	return false
 }
 
-// PushableOrderBy reports whether a backend may answer the aggregate q itself: its ORDER BY holds only positions, select-list names and GROUP BY columns. A position outside the select list is Msg 108, raised before the backend is asked; any other term is left to the executor, which raises SQL Server's error for it.
+// PushableOrderBy reports whether a backend may answer the aggregate q itself; a position past the select list is Msg 108 here, any other bad term is left to the executor.
 func PushableOrderBy(q *tds.Query) (bool, error) {
+	if q.Having != nil {
+		return false, nil
+	}
+	for _, it := range q.Select {
+		switch {
+		case it.Agg == tds.AggNone:
+			if it.Column == "" || it.Column == "*" || strings.HasSuffix(it.Column, ".*") || !groupedColumn(q, it.Column) {
+				return false, nil
+			}
+		case (it.Agg != tds.AggCount && it.Agg != tds.AggCountBig) || it.ArgExpr != nil:
+			return false, nil
+		}
+	}
 	names := outputNames(q.Select)
 	for _, o := range q.OrderBy {
 		if len(q.Select) > 0 {
@@ -86,6 +99,11 @@ func PushableOrderBy(q *tds.Query) (bool, error) {
 }
 
 func orderColumnError(q *tds.Query, env *Env, col string) error {
+	return outsideGroupError(q, env, col, 8127)
+}
+
+// outsideGroupError is SQL Server's error for a column outside an aggregate and the GROUP BY: 8120, 8121, 8127.
+func outsideGroupError(q *tds.Query, env *Env, col string, number int) error {
 	var hits []string
 	for _, c := range env.srcCols {
 		if sameColumn(c.Name, col) {
@@ -105,6 +123,12 @@ func orderColumnError(q *tds.Query, env *Env, col string) error {
 			if qual != "" {
 				name = qual + "." + name
 			}
+		}
+		switch number {
+		case 8120:
+			return &sqlError{8120, "Column '" + name + "' is invalid in the select list because it is not contained in either an aggregate function or the GROUP BY clause."}
+		case 8121:
+			return &sqlError{8121, "Column '" + name + "' is invalid in the HAVING clause because it is not contained in either an aggregate function or the GROUP BY clause."}
 		}
 		return &sqlError{8127, "Column \"" + name + "\" is invalid in the ORDER BY clause because it is not contained in either an aggregate function or the GROUP BY clause."}
 	}
