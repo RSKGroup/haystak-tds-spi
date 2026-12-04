@@ -77,6 +77,9 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 	if v == nil {
 		return nil, nil
 	}
+	if branch != nil && e.plans != nil && e.typeOf(ve).Kind == types.UUID && e.typeOf(branch).Kind != types.UUID {
+		return guidChoice(v)
+	}
 	if out, handled, err := e.chosenTime(ve, v, branch); handled {
 		return out, err
 	}

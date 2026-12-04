@@ -201,6 +201,9 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 	if err := guidFuncClash(ve, env); err != nil {
 		return err
 	}
+	if err := guidBranchClash(ve, env); err != nil {
+		return err
+	}
 	if err := nullOnlyClash(ve); err != nil {
 		return err
 	}
