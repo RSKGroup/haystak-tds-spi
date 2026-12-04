@@ -4,6 +4,8 @@
 package exec
 
 import (
+	"strings"
+
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
@@ -41,7 +43,7 @@ func guidSourceName(ve *tds.ValueExpr, env *Env) string {
 		if name := moneyName(t); name != "" {
 			return name
 		}
-		if ve.Kind == tds.ValLit {
+		if ve.Kind == tds.ValLit || ve.Kind == tds.ValCast && strings.EqualFold(ve.Cast, "NUMERIC") || strings.EqualFold(t.Name, "numeric") {
 			return "numeric"
 		}
 		return "decimal"

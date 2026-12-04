@@ -993,6 +993,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if ve.LitType != nil {
 			return *ve.LitType
 		}
+		if ve.National {
+			return nationalText255
+		}
 		switch n := ve.Lit.(type) {
 		case nil:
 			return types.Type{Kind: types.Unknown, Nullable: true} // untyped NULL — ISNULL/COALESCE takes the other arg's type
@@ -1036,6 +1039,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return decimalType(p, s)
 		}
 		if ve.Op == "+" && lt.Kind == types.String {
+			if isNationalType(lt) || rt.Kind == types.String && isNationalType(rt) {
+				return nationalText255
+			}
 			return types.Type{Kind: types.String, MaxLen: 255}
 		}
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
@@ -1081,6 +1087,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 					return binarySubstringType(at, ve.Args[2])
 				}
 			}
+			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+				return nationalText255
+			}
 		case "HASHBYTES":
 			return binaryOf("varbinary", maxBinary)
 		case "COMPRESS", "DECOMPRESS":
@@ -1097,6 +1106,18 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Int32}
 		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY":
 			return types.Type{Kind: types.Int32}
+		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
+			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+				return nationalText255
+			}
+		case "CONCAT", "CONCAT_WS":
+			for _, a := range ve.Args {
+				if isNationalType(exprType(a, cols, idx)) {
+					return nationalText255
+				}
+			}
+		case "NCHAR", "FORMAT":
+			return nationalText255
 		case "DATALEN":
 			return types.Type{Kind: types.Int64}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
@@ -1170,6 +1191,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				for _, a := range branches[1:] {
 					t = widerType(t, exprType(a, cols, idx))
 				}
+				if ve.Func != "ISNULL" && t.Kind == types.String && nationalBranch(branches, cols, idx) {
+					return nationalText255
+				}
 				return t
 			}
 		case "NULLIF":
@@ -1186,7 +1210,10 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return t
 		}
 		if len(ve.Whens) > 0 {
-			return exprType(ve.Whens[0].Result, cols, idx)
+			if t := exprType(ve.Whens[0].Result, cols, idx); t.Kind != types.String || !nationalBranch(branchesOf(ve), cols, idx) {
+				return t
+			}
+			return nationalText255
 		}
 		if ve.Else != nil {
 			return exprType(ve.Else, cols, idx)
@@ -1223,10 +1250,15 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case "UNIQUEIDENTIFIER":
 			return types.Type{Kind: types.UUID}
 		}
-		if ve.CastLen > 0 {
-			return types.Type{Kind: types.String, MaxLen: ve.CastLen}
+		name := ""
+		switch ve.Cast {
+		case "NVARCHAR", "NCHAR", "NTEXT":
+			name = strings.ToLower(ve.Cast)
 		}
-		return types.Type{Kind: types.String, MaxLen: 255}
+		if ve.CastLen > 0 {
+			return types.Type{Kind: types.String, MaxLen: ve.CastLen, Name: name}
+		}
+		return types.Type{Kind: types.String, MaxLen: 255, Name: name}
 	}
 	return types.Type{Kind: types.String, MaxLen: 255}
 }
@@ -1344,6 +1376,16 @@ func timeScale(t types.Type) int {
 		return t.Scale
 	}
 	return 7
+}
+
+// nationalBranch says a branch of a CASE, COALESCE or CHOOSE is an nvarchar, an nchar or an ntext, which outranks a varchar branch.
+func nationalBranch(branches []*tds.ValueExpr, cols []catalog.Column, idx map[string]int) bool {
+	for _, b := range branches {
+		if t := exprType(b, cols, idx); t.Kind == types.String && isNationalType(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // widerType returns the higher-precedence type for ISNULL/COALESCE, following SQL numeric promotion

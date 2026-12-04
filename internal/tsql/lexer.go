@@ -26,8 +26,9 @@ const (
 )
 
 type token struct {
-	kind tokKind
-	text string
+	kind     tokKind
+	text     string
+	national bool // tString: written N'...'
 }
 
 var keywords = map[string]bool{
@@ -67,10 +68,10 @@ func lex(s string) ([]token, error) {
 		case c == '/' && i+1 < n && s[i+1] == '*':
 			i = skipBlockComment(s, i) // block comments nest in T-SQL
 		case c == '*':
-			toks = append(toks, token{tStar, "*"})
+			toks = append(toks, token{kind: tStar, text: "*"})
 			i++
 		case c == ',':
-			toks = append(toks, token{tComma, ","})
+			toks = append(toks, token{kind: tComma, text: ","})
 			i++
 		case c == '.' && i+1 < n && isDigit(s[i+1]) && (len(toks) == 0 || toks[len(toks)-1].kind != tIdent):
 			j := i + 1
@@ -78,51 +79,52 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			j = exponentEnd(s, j)
-			toks = append(toks, token{tNumber, s[i:j]})
+			toks = append(toks, token{kind: tNumber, text: s[i:j]})
 			i = j
 		case c == '.':
-			toks = append(toks, token{tDot, "."})
+			toks = append(toks, token{kind: tDot, text: "."})
 			i++
 		case c == ':':
-			toks = append(toks, token{tColon, ":"})
+			toks = append(toks, token{kind: tColon, text: ":"})
 			i++
 		case c == '(':
-			toks = append(toks, token{tLParen, "("})
+			toks = append(toks, token{kind: tLParen, text: "("})
 			i++
 		case c == ')':
-			toks = append(toks, token{tRParen, ")"})
+			toks = append(toks, token{kind: tRParen, text: ")"})
 			i++
 		case c == '=':
-			toks = append(toks, token{tOp, "="})
+			toks = append(toks, token{kind: tOp, text: "="})
 			i++
 		case c == '+' || c == '-' || c == '/' || c == '%':
-			toks = append(toks, token{tOp, string(c)})
+			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
 		case c == '&' || c == '|' || c == '^':
-			toks = append(toks, token{tOp, string(c)})
+			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
 		case c == '<':
 			switch {
 			case i+1 < n && s[i+1] == '=':
-				toks = append(toks, token{tOp, "<="})
+				toks = append(toks, token{kind: tOp, text: "<="})
 				i += 2
 			case i+1 < n && s[i+1] == '>':
-				toks = append(toks, token{tOp, "<>"})
+				toks = append(toks, token{kind: tOp, text: "<>"})
 				i += 2
 			default:
-				toks = append(toks, token{tOp, "<"})
+				toks = append(toks, token{kind: tOp, text: "<"})
 				i++
 			}
 		case c == '>':
 			if i+1 < n && s[i+1] == '=' {
-				toks = append(toks, token{tOp, ">="})
+				toks = append(toks, token{kind: tOp, text: ">="})
 				i += 2
 			} else {
-				toks = append(toks, token{tOp, ">"})
+				toks = append(toks, token{kind: tOp, text: ">"})
 				i++
 			}
 		case c == '\'' || ((c == 'N' || c == 'n') && i+1 < n && s[i+1] == '\''):
-			if c != '\'' {
+			national := c != '\''
+			if national {
 				i++ // skip the N prefix on a national (Unicode) string literal
 			}
 			j := i + 1
@@ -142,7 +144,7 @@ func lex(s string) ([]token, error) {
 			if j >= n {
 				return nil, fmt.Errorf("tsql: unterminated string literal")
 			}
-			toks = append(toks, token{tString, b.String()})
+			toks = append(toks, token{kind: tString, text: b.String(), national: national})
 			i = j + 1
 		case c == '[':
 			j := i + 1
@@ -152,7 +154,7 @@ func lex(s string) ([]token, error) {
 			if j >= n {
 				return nil, fmt.Errorf("tsql: unterminated [identifier]")
 			}
-			toks = append(toks, token{tIdent, s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
 			i = j + 1
 		case c == '"':
 			j := i + 1
@@ -162,14 +164,14 @@ func lex(s string) ([]token, error) {
 			if j >= n {
 				return nil, fmt.Errorf("tsql: unterminated quoted identifier")
 			}
-			toks = append(toks, token{tIdent, s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
 			i = j + 1
 		case c == '@': // @@global
 			j := i + 1
 			for j < n && (s[j] == '@' || isIdentPart(s[j])) {
 				j++
 			}
-			toks = append(toks, token{tIdent, s[i:j]})
+			toks = append(toks, token{kind: tIdent, text: s[i:j]})
 			i = j
 		case isDigit(c):
 			j := i
@@ -184,7 +186,7 @@ func lex(s string) ([]token, error) {
 				}
 				j = exponentEnd(s, j)
 			}
-			toks = append(toks, token{tNumber, s[i:j]})
+			toks = append(toks, token{kind: tNumber, text: s[i:j]})
 			i = j
 		case isIdentStart(c):
 			j := i
@@ -193,16 +195,16 @@ func lex(s string) ([]token, error) {
 			}
 			word := s[i:j]
 			if keywords[strings.ToUpper(word)] {
-				toks = append(toks, token{tKeyword, word}) // keep original case for keyword-as-identifier
+				toks = append(toks, token{kind: tKeyword, text: word}) // keep original case for keyword-as-identifier
 			} else {
-				toks = append(toks, token{tIdent, word})
+				toks = append(toks, token{kind: tIdent, text: word})
 			}
 			i = j
 		default:
 			return nil, fmt.Errorf("tsql: unexpected character %q", string(c))
 		}
 	}
-	toks = append(toks, token{tEOF, ""})
+	toks = append(toks, token{kind: tEOF, text: ""})
 	return toks, nil
 }
 

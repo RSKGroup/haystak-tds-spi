@@ -956,7 +956,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		if d, whole := v.(sqlvalue.Decimal); whole {
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: d.Float64(), Dec: &d}, nil // an integer past an int64, the nearest float64 beside its digits
 		}
-		ve := &tds.ValueExpr{Kind: tds.ValLit, Lit: v}
+		ve := &tds.ValueExpr{Kind: tds.ValLit, Lit: v, National: t.kind == tString && t.national}
 		if t.kind == tNumber && strings.Contains(t.text, ".") {
 			if d, ok := sqlvalue.ParseDecimal(t.text); ok {
 				ve.Dec = &d

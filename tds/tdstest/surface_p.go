@@ -11,6 +11,7 @@ func init() {
 	conversionCases = append(conversionCases, parseSurfaceCases...)
 	conversionCases = append(conversionCases, guidSurfaceCases...)
 	mathCases = append(mathCases, mathSurfaceCases...)
+	conversionCases = append(conversionCases, nameSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -88,7 +89,7 @@ var formatSurfaceCases = []Case{
 	{Element: "func:FORMAT", Name: "FORMAT/varchar-is-8116", SQL: "SELECT FORMAT('1234.5', 'N2')", WantError: "Argument data type varchar is invalid for argument 1 of format function."},
 	{Element: "func:FORMAT", Name: "FORMAT/negative-smallint-as-hex", SQL: "SELECT FORMAT(CAST(-1 AS smallint), 'X')", Want: []any{"FFFF"}},
 	{Element: "func:FORMAT", Name: "FORMAT/time-as-timespan", SQL: "SELECT FORMAT(CAST('01:02:03' AS time(0)), 'hh\\:mm')", Want: []any{"01:02"}},
-	{Element: "func:FORMAT", Name: "FORMAT/type", SQL: "SELECT FORMAT(1, 'N2', 'de-DE')", Check: wantType(types.String, "")},
+	{Element: "func:FORMAT", Name: "FORMAT/type", SQL: "SELECT FORMAT(1, 'N2', 'de-DE')", Check: wantType(types.String, "nvarchar")},
 }
 
 var parseSurfaceCases = []Case{
@@ -168,4 +169,22 @@ var mathSurfaceCases = []Case{
 	{Element: "func:CHARINDEX", Name: "CHARINDEX/is-an-int", SQL: "SELECT CHARINDEX('a', 'banana')", Check: wantType(types.Int32, ""), Want: []any{2}},
 	{Element: "func:DATALENGTH", Name: "DATALENGTH/a-decimal-by-the-bytes-of-its-value", SQL: "SELECT DATALENGTH(CAST(1234567890 AS decimal(38,0)))", Want: []any{5}},
 	{Element: "func:DATALENGTH", Name: "DATALENGTH/a-varchar-max-is-a-bigint", SQL: "SELECT DATALENGTH(CAST('abc' AS varchar(max)))", Check: wantType(types.Int64, ""), Want: []any{3}},
+}
+
+// The type names in the messages: an N'..' literal is an nvarchar, a stored text is named by its declared type, a numeric literal is a numeric, and a uniqueidentifier compared with another type names it as SQL Server does.
+var nameSurfaceCases = []Case{
+	{Name: "names/an-N-literal-is-an-nvarchar", SQL: "SELECT N'abc'", Check: wantType(types.String, "nvarchar"), Want: []any{"abc"}},
+	{Name: "names/minus-an-N-literal-is-403-nvarchar", SQL: "SELECT -N'4'", WantError: "Invalid operator for data type. Operator equals minus, type equals nvarchar."},
+	{Name: "names/an-N-literal-is-two-bytes-a-character", SQL: "SELECT DATALENGTH(N'abc')", Want: []any{6}},
+	{Name: "names/an-N-literal-cast-to-int-names-nvarchar", SQL: "SELECT CAST(N'abc' AS int)", WantError: "Conversion failed when converting the nvarchar value 'abc' to data type int."},
+	{Name: "names/a-function-of-an-N-literal-is-an-nvarchar", SQL: "SELECT DATALENGTH(UPPER(N'abc'))", Want: []any{6}},
+	{Name: "names/a-stored-varchar-is-named-in-a-402", SQL: "SELECT code + CAST('2026-03-06' AS date) FROM typed", WantError: "The data types varchar and date are incompatible in the add operator."},
+	{Name: "names/a-stored-char-is-named-in-a-402", SQL: "SELECT grade + CAST('2026-03-06' AS date) FROM typed", WantError: "The data types char and date are incompatible in the add operator."},
+	{Name: "names/a-stored-varchar-beside-a-uniqueidentifier", SQL: "SELECT code + CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) FROM typed", WantError: "The data types varchar and uniqueidentifier are incompatible in the add operator."},
+	{Name: "names/a-stored-uniqueidentifier-beside-a-bigint", SQL: "SELECT id FROM items WHERE ref = id", WantError: "Operand type clash: uniqueidentifier is incompatible with bigint"},
+	{Name: "names/a-bigint-beside-a-stored-uniqueidentifier", SQL: "SELECT id FROM items WHERE id = ref", WantError: "Operand type clash: uniqueidentifier is incompatible with bigint"},
+	{Name: "names/a-stored-uniqueidentifier-beside-a-decimal", SQL: "SELECT id FROM items WHERE ref = price", WantError: "Operand type clash: uniqueidentifier is incompatible with decimal"},
+	{Name: "names/a-uniqueidentifier-beside-a-date-names-the-date-first", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = CAST('2026-03-06' AS date) THEN 1 ELSE 0 END", WantError: "Operand type clash: date is incompatible with uniqueidentifier"},
+	{Name: "names/a-uniqueidentifier-beside-a-numeric-literal", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = 1.5 THEN 1 ELSE 0 END", WantError: "Operand type clash: uniqueidentifier is incompatible with numeric"},
+	{Name: "names/a-uniqueidentifier-beside-a-smalldatetime-names-it-second", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = CAST('2026-03-06' AS smalldatetime) THEN 1 ELSE 0 END", WantError: "Operand type clash: uniqueidentifier is incompatible with smalldatetime"},
 }

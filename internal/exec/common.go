@@ -265,6 +265,17 @@ func nationalText(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) 
 	return texts > 0
 }
 
+var nationalText255 = types.Type{Kind: types.String, MaxLen: 255, Name: "nvarchar"}
+
+// isNationalType says a text type is an nvarchar, an nchar or an ntext.
+func isNationalType(t types.Type) bool {
+	switch strings.ToLower(t.Name) {
+	case "nvarchar", "nchar", "ntext":
+		return t.Kind == types.String
+	}
+	return false
+}
+
 func wholeRank(k types.Kind) int {
 	switch k {
 	case types.Bool:

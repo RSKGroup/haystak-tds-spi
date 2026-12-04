@@ -209,6 +209,9 @@ func (e *Env) intTyped(ve *tds.ValueExpr) bool {
 
 // nationalOf says the expression is an nvarchar, an nchar or an ntext.
 func (e *Env) nationalOf(ve *tds.ValueExpr) bool {
+	if isNationalType(e.typeOf(ve)) {
+		return true
+	}
 	return nationalText([]*tds.ValueExpr{ve}, e.typeOf)
 }
 

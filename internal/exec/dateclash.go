@@ -84,6 +84,9 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 			return typedOperandName(*ve.LitType, "varchar")
 		}
 		if _, text := ve.Lit.(string); text {
+			if ve.National {
+				return "nvarchar", true
+			}
 			return "varchar", true
 		}
 	case tds.ValCast:

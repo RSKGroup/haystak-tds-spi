@@ -445,7 +445,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			rGUID = uuidOperandOf(env, nil, r.Name)
 		}
 		if lGUID || rGUID {
-			return guidTruth(p.Op, v, rhs, lGUID, rGUID)
+			return guidTruth(p.Op, v, rhs, lGUID, rGUID, guidPartnerName(env, p, lGUID))
 		}
 		var err error
 		if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
