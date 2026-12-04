@@ -868,14 +868,20 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		}
 		var sum float64
 		var cnt int
+		finite := true
 		for _, r := range rows {
 			if r[i] != nil {
-				sum += toFloat(r[i])
+				f := toFloat(r[i])
+				finite = finite && !math.IsInf(f, 0) && !math.IsNaN(f)
+				sum += f
 				cnt++
 			}
 		}
 		if cnt == 0 {
 			return nil, nil
+		}
+		if finite && (math.IsInf(sum, 0) || math.IsNaN(sum)) {
+			return nil, floatOverflow("float")
 		}
 		if fn == tds.AggSum {
 			return sum, nil

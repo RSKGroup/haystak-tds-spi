@@ -246,6 +246,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := wholeArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
+		if out, ok, err := floatArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		return evalBinary(ve.Op, l, r), nil
 	case tds.ValFunc:
 		args := make([]any, len(ve.Args))
@@ -269,6 +272,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		out := evalFunc(ve.Func, args, env)
 		if err, raised := out.(error); raised {
+			return nil, err
+		}
+		if err := floatFuncError(ve.Func, args, out); err != nil {
 			return nil, err
 		}
 		if ve.Func == "ISNULL" || ve.Func == "COALESCE" {

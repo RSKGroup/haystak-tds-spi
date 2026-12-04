@@ -184,7 +184,10 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 		}
-		return dateClash(ve, env)
+		if err := dateClash(ve, env); err != nil {
+			return err
+		}
+		return moduloClash(ve, env)
 	}
 	walkExpr = func(e *tds.Expr) error {
 		if e == nil {
