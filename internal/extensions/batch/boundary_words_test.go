@@ -24,6 +24,13 @@ func TestAJoinHintAndAnOperandWordDoNotEndAStatement(t *testing.T) {
 		{"SELECT 1 FROM T WHERE id = 1 SELECT 2", []string{"SELECT 1 FROM T WHERE id = 1", "SELECT 2"}},
 		{"SELECT 1 SELECT 2", []string{"SELECT 1", "SELECT 2"}},
 		{"SELECT 1 FROM T WHERE EXISTS (SELECT 1) SELECT 2", []string{"SELECT 1 FROM T WHERE EXISTS (SELECT 1)", "SELECT 2"}},
+		{"SELECT TOP 1 (SELECT SUM(id) FROM T) FROM T", []string{"SELECT TOP 1 (SELECT SUM(id) FROM T) FROM T"}},
+		{"SELECT TOP 10 PERCENT (SELECT 1) AS a FROM T", []string{"SELECT TOP 10 PERCENT (SELECT 1) AS a FROM T"}},
+		{"SELECT 1 (SELECT 2)", []string{"SELECT 1", "(SELECT 2)"}},
+		{"SELECT TOP 1 WITH id FROM T", []string{"SELECT TOP 1 WITH id FROM T"}},
+		{"SELECT TOP 5 PERCENT WITH id FROM T", []string{"SELECT TOP 5 PERCENT WITH id FROM T"}},
+		{"SELECT 1 WITH c AS (SELECT 2) SELECT * FROM c", []string{"SELECT 1", "WITH c AS (SELECT 2) SELECT * FROM c"}},
+		{"SELECT TOP x WITH c AS (SELECT 2) SELECT * FROM c", []string{"SELECT TOP x", "WITH c AS (SELECT 2) SELECT * FROM c"}},
 		{"SELECT 1 FROM T INNER JOIN T t2 ON 1 = 1 MERGE T USING u ON 1 = 1 WHEN MATCHED THEN DELETE", []string{"SELECT 1 FROM T INNER JOIN T t2 ON 1 = 1", "MERGE T USING u ON 1 = 1 WHEN MATCHED THEN DELETE"}},
 	} {
 		if got := Split(c.in); !slices.Equal(got, c.want) {

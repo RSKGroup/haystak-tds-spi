@@ -289,7 +289,7 @@ func aggWindows(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.
 		q1.Select = append(q1.Select, tds.SelectItem{Column: g})
 	}
 	q1.Select = append(q1.Select, h.items...)
-	q1.OrderBy, q1.Limit, q1.LimitPercent, q1.LimitTop, q1.Offset, q1.Distinct = nil, 0, false, false, 0, false
+	q1.OrderBy, q1.Limit, q1.LimitPct, q1.LimitPercent, q1.LimitTop, q1.WithTies, q1.Offset, q1.Distinct = nil, 0, 0, false, false, false, 0, false
 
 	mCols, mRows, mSel, err := materializeAggArgs(cols, idx, rows, q1.Select, env)
 	if err != nil {
@@ -308,7 +308,7 @@ func aggWindows(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.
 	if !ok {
 		return nil, fmt.Errorf("exec: grouped rows of an unexpected kind")
 	}
-	q2 := tds.Query{Select: sel2, OrderBy: order2, Distinct: q.Distinct, Limit: q.Limit, LimitPercent: q.LimitPercent, LimitTop: q.LimitTop, Offset: q.Offset}
+	q2 := tds.Query{Select: sel2, OrderBy: order2, Distinct: q.Distinct, Limit: q.Limit, LimitPct: q.LimitPct, LimitPercent: q.LimitPercent, LimitTop: q.LimitTop, WithTies: q.WithTies, Offset: q.Offset}
 	return ApplyWith(mr.cols, mr.data, &q2, env)
 }
 

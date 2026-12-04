@@ -763,32 +763,24 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 
 	if p.isKeyword("TOP") {
 		p.next()
-		paren := p.peek().kind == tLParen
-		if paren {
-			p.next()
+		if err := p.topCount(q); err != nil {
+			return nil, err
 		}
-		t := p.peek()
-		if t.kind != tNumber {
-			return nil, p.syntaxNear()
-		}
-		n, err := strconv.Atoi(t.text)
-		if err != nil {
-			if strings.ContainsAny(t.text, ".eE") && !p.peekN(1).isWord("PERCENT") && !p.peekN(2).isWord("PERCENT") {
-				return nil, &sqlError{1060, "The number of rows provided for a TOP or FETCH clauses row count parameter must be an integer."}
-			}
-			return nil, fmt.Errorf("tsql: bad TOP value %q", t.text)
-		}
-		q.Limit, q.LimitTop = n, true
-		p.next()
-		if paren {
-			if p.peek().kind != tRParen {
-				return nil, p.syntaxNear()
-			}
-			p.next()
-		}
+		q.LimitTop = true
 		if p.isKeyword("PERCENT") {
 			p.next()
 			q.LimitPercent = true
+			if q.Limit > 100 {
+				p.holdBindErr(&sqlError{1031, "Percent values must be between 0 and 100."})
+			}
+		}
+		if p.isKeyword("WITH") {
+			p.next()
+			if !p.peekIs("TIES") {
+				return nil, p.syntaxNear()
+			}
+			p.next()
+			q.WithTies = true
 		}
 	}
 
@@ -907,7 +899,60 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 	if err := p.orderOffset(q); err != nil {
 		return nil, err
 	}
+	if q.WithTies && len(q.OrderBy) == 0 {
+		p.holdBindErr(&sqlError{1062, "The TOP N WITH TIES clause is not allowed without a corresponding ORDER BY clause."})
+	}
 	return q, nil
+}
+
+// topCount reads what follows TOP: a whole number, with or without parentheses, or a parenthesized expression, which the engine reads into the count before the query runs.
+func (p *parser) topCount(q *tds.Query) error {
+	paren := p.peek().kind == tLParen
+	at := 0
+	if paren {
+		at = 1
+	}
+	t := p.peekN(at)
+	simple := t.kind == tNumber && (!paren || p.peekN(2).kind == tRParen)
+	if paren && !simple || !paren && t.kind != tNumber {
+		if !paren {
+			return p.syntaxNear()
+		}
+		ve, err := p.primaryOperand()
+		if err != nil {
+			return err
+		}
+		q.LimitExpr = ve
+		return nil
+	}
+	n, err := strconv.Atoi(t.text)
+	if err != nil {
+		hex := strings.HasPrefix(strings.ToLower(t.text), "0x")
+		if hex && !paren {
+			return p.syntaxNear()
+		}
+		if hex || p.peekN(at+1+at).isWord("PERCENT") {
+			ve, err := p.primaryOperand()
+			if err != nil {
+				return err
+			}
+			q.LimitExpr = ve
+			return nil
+		}
+		if strings.ContainsAny(t.text, ".eE") {
+			return &sqlError{1060, "The number of rows provided for a TOP or FETCH clauses row count parameter must be an integer."}
+		}
+		return fmt.Errorf("tsql: bad TOP value %q", t.text)
+	}
+	q.Limit = n
+	if paren {
+		p.next()
+	}
+	p.next()
+	if paren {
+		p.next()
+	}
+	return nil
 }
 
 // orderOffset reads the ORDER BY and the OFFSET ... FETCH of a query into q.
@@ -944,6 +989,9 @@ func (p *parser) orderOffset(q *tds.Query) error {
 			return err
 		}
 		q.Offset = n
+		if q.LimitTop {
+			p.holdBindErr(&sqlError{10741, "A TOP can not be used in the same query or sub-query as a OFFSET."})
+		}
 		if p.offsets == nil {
 			p.offsets = map[*tds.Query]bool{}
 		}

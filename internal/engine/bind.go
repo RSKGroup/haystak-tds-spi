@@ -128,6 +128,7 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 	}
 	c.Where = b.expr(q.Where, inner)
 	c.Having = b.expr(q.Having, inner)
+	c.LimitExpr = b.val(q.LimitExpr, inner)
 	if q.OrderBy != nil {
 		c.OrderBy = make([]tds.OrderItem, len(q.OrderBy))
 		for i, o := range q.OrderBy {

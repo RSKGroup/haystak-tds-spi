@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -103,6 +104,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	cols, filtered, idx = mCols, mRows, indexCols(mCols)
 
+	var tieOrder []tds.OrderItem
 	if len(wOrder) > 0 {
 		order, err := resolveOrdinals(resolveOrderAliases(wOrder, mSel), cols, idx, mSel)
 		if err != nil {
@@ -124,6 +126,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		sort.SliceStable(filtered, func(i, j int) bool {
 			return less(idx, filtered[i], filtered[j], order, env)
 		})
+		tieOrder = order
 	}
 
 	outCols, proj, err := projectItems(cols, idx, mSel)
@@ -134,10 +137,17 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	for _, row := range filtered {
 		out = append(out, pick(row, proj))
 	}
+	picked := filtered
 	if q.Distinct {
-		out = dedupe(out)
+		out, picked = dedupePaired(out, filtered)
 	}
-	out = paginate(out, q.Offset, effLimit(q, len(out)))
+	limit := effLimit(q, len(out))
+	if q.WithTies && len(tieOrder) > 0 {
+		limit = withTies(limit, len(out), func(i, j int) bool {
+			return !less(idx, picked[i], picked[j], tieOrder, env) && !less(idx, picked[j], picked[i], tieOrder, env)
+		})
+	}
+	out = paginate(out, q.Offset, limit)
 	return &memRows{cols: outCols, data: out}, nil
 }
 
@@ -163,9 +173,20 @@ func effLimit(q *tds.Query, total int) int {
 		return -1
 	}
 	if q.LimitPercent && q.Limit > 0 {
+		if q.LimitPct > 0 {
+			return int(math.Ceil(q.LimitPct * float64(total) / 100))
+		}
 		return (q.Limit*total + 99) / 100
 	}
 	return q.Limit
+}
+
+// withTies is how many rows a TOP n WITH TIES returns: the n it names and the rows after them that tie the last on every ORDER BY term, tied(i, j) telling whether the sorted rows i and j do.
+func withTies(n, total int, tied func(i, j int) bool) int {
+	for n > 0 && n < total && tied(n-1, n) {
+		n++
+	}
+	return n
 }
 
 func paginate(out [][]any, offset, limit int) [][]any {
@@ -184,17 +205,19 @@ func paginate(out [][]any, offset, limit int) [][]any {
 	return out
 }
 
-func dedupe(rows [][]any) [][]any {
+// dedupePaired is dedupe that keeps beside each row the one it was picked from.
+func dedupePaired(rows, src [][]any) ([][]any, [][]any) {
 	seen := make(map[string]bool, len(rows))
-	out := rows[:0]
-	for _, row := range rows {
+	var out, from [][]any
+	for i, row := range rows {
 		k := fold.RowKey(row, nil)
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, row)
+			from = append(from, src[i])
 		}
 	}
-	return out
+	return out, from
 }
 
 // Join nested-loops two materialized tables on the ON expr (INNER/LEFT/CROSS).

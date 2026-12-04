@@ -119,7 +119,7 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 				}
 			case u == "MERGE" && joinWord(ws[k-1].text): // a join hint: INNER MERGE JOIN
 			case u == "WITH":
-				if !hint && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "TIES")) {
+				if !hint && !afterTop(ws[:k]) && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "TIES")) {
 					return w.at
 				}
 			case leadWords[u]:
@@ -185,6 +185,7 @@ func setOpWord(s string) bool {
 // queryBoundary is where a parenthesized query starts a statement of its own: a ( that opens a SELECT and follows a string, a [name], a number or a ), where no expression can go on, or -1; after a WITH list the main query may be that parenthesized query, so a WITH statement has none before its own SELECT.
 func queryBoundary(s string, with bool) int {
 	depth, prev, ws, we := 0, byte(0), 0, 0
+	before := "" // the word before the last one
 	main := !with
 	inBody, bodyClosed := false, false
 	for i := 0; i < len(s); {
@@ -219,7 +220,7 @@ func queryBoundary(s string, with bool) int {
 			if first {
 				main = true
 			}
-			if depth == 0 && main && !first && operandEnd(s[ws:we], prev) && opensQuery(s[i+1:]) {
+			if depth == 0 && main && !first && operandEnd(s[ws:we], prev) && !topCount(before, s[ws:we]) && opensQuery(s[i+1:]) {
 				return i
 			}
 			inBody = inBody || asBody
@@ -233,6 +234,7 @@ func queryBoundary(s string, with bool) int {
 			if i == we {
 				we++
 			} else {
+				before = s[ws:we]
 				ws, we = i, i+1
 			}
 		}
@@ -240,6 +242,23 @@ func queryBoundary(s string, with bool) int {
 		i++
 	}
 	return -1
+}
+
+// topCount is whether word is the number after TOP, which a select item in parentheses may follow.
+func topCount(before, word string) bool {
+	return strings.EqualFold(before, "TOP") && strings.Trim(word, "0123456789") == ""
+}
+
+// afterTop is whether the words end with the count of a TOP, which a WITH after it belongs to.
+func afterTop(ws []word) bool {
+	n := len(ws)
+	switch {
+	case n >= 1 && strings.EqualFold(ws[n-1].text, "PERCENT"):
+		return true
+	case n >= 2 && strings.EqualFold(ws[n-2].text, "TOP"):
+		return strings.Trim(ws[n-1].text, "0123456789") == ""
+	}
+	return false
 }
 
 // operandEnd is whether the token before a ( ends an operand: a string, a [name], a ) or a number, but not a name, which would be a call; word is the last run of name characters and prev the last character.

@@ -370,6 +370,12 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err := exec.StarSourceError(q); err != nil {
 		return nil, err
 	}
+	if q.LimitExpr != nil {
+		var err error
+		if q, err = resolveLimit(ctx, b, q); err != nil {
+			return nil, err
+		}
+	}
 	if probing(ctx) && (!q.LimitTop || q.Limit != 0) {
 		c := *q
 		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
@@ -516,7 +522,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 			return rs, noTable(err, q)
 		}
 	}
-	pushAgg := caps.Aggregate && !probing(ctx) && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q)
+	pushAgg := caps.Aggregate && !q.WithTies && !probing(ctx) && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q)
 	if pushAgg {
 		var err error
 		if pushAgg, err = exec.PushableOrderBy(q); err != nil {
@@ -555,6 +561,32 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 	}
 	return nil, fmt.Errorf("engine: backend cannot answer query for %q", q.Table)
+}
+
+// resolveLimit is q with the count of its TOP (expression) read into Limit.
+func resolveLimit(ctx context.Context, b tds.Backend, q *tds.Query) (*tds.Query, error) {
+	c := *q
+	c.LimitExpr = nil
+	quals := sourceQuals(q, false)
+	if err := resolveValueSubqueries(ctx, b, q.LimitExpr, quals); err != nil {
+		return nil, err
+	}
+	outer := func(sub *tds.Query) string {
+		first := ""
+		bindOuter(sub, func(col string) (any, bool) {
+			if first == "" && quals[strings.ToLower(qualifierOf(col))] {
+				first = col
+			}
+			return nil, false
+		}, nil)
+		return first
+	}
+	rows, pct, err := exec.TopCount(q.LimitExpr, q.LimitPercent, outer)
+	if err != nil {
+		return nil, err
+	}
+	c.Limit, c.LimitPct = rows, pct
+	return &c, nil
 }
 
 // resolveSubqueries evaluates NON-correlated subqueries once (IN→list, EXISTS→const, scalar→
