@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.19.0 - 2026-12-04
 
 **An `ORDER BY` position over a UNION, INTERSECT or EXCEPT is the column at that place of the result, and a position outside the select list is Msg 108.** `SELECT cash FROM t UNION ALL SELECT petty FROM t ORDER BY 1` and `SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 1 DESC` stopped with `exec: unknown column "petty" in ORDER BY` (the parser read the position as the last arm's column name, and the result carries the first arm's names), `SELECT Id, n FROM t UNION ALL SELECT n, Id FROM t ORDER BY 2, 1` sorted by the other column (the last arm's names are also the result's), and `SELECT t.*, 'k' AS c FROM t ORDER BY 2` sorted by the constant, where SQL Server sorts by the second column of the result; a position past the select list (`ORDER BY 2` over one column, `ORDER BY 0`) stopped with `exec: unknown column "" in ORDER BY` as Msg 0, and over a grouped query it was ignored and the rows answered unsorted, where SQL Server raises Msg 108 (`The ORDER BY position number 2 is out of range of the number of items in the select list.`, level 16, state 1), for a grouped query and a UNION as well. A position over an arm's own name (`ORDER BY n`), a derived table over a UNION, a join and a grouped query with a position in range are read as before. Not changed: `ORDER BY m` over a UNION whose last arm names the column `m` stops as Msg 0 (SQL Server raises Msg 207), and SQL Server's second message after Msg 108 over a UNION or DISTINCT (Msg 104 or 145) is not raised.
 
