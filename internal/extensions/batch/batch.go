@@ -36,10 +36,10 @@ func Resolve(sql string) (string, error) {
 				return "", err
 			}
 			if !done { // SET NOCOUNT ON etc. — not a variable assignment, keep it
-				out = append(out, substitute(t, vars))
+				out = append(out, Substitute(t, vars))
 			}
 		default:
-			out = append(out, substitute(t, vars))
+			out = append(out, Substitute(t, vars))
 		}
 	}
 	// The newline before ';' keeps a statement's trailing -- comment from swallowing the separator.
@@ -145,12 +145,20 @@ func stripComments(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// substitute replaces every @name with its bound value, skipping string and [bracket] literals.
-func substitute(s string, vars map[string]string) string {
+// VarOpen and VarClose are the comments Substitute writes round a value in an ORDER BY list; the lexer marks the tokens between them as a variable's.
+const (
+	VarOpen  = "/*{*/"
+	VarClose = "/*}*/"
+)
+
+// Substitute replaces every @name with its bound value, skipping string and [bracket] literals; a value in an ORDER BY list is written between VarOpen and VarClose.
+func Substitute(s string, vars map[string]string) string {
 	if len(vars) == 0 {
 		return s
 	}
 	var b strings.Builder
+	prev := ""
+	depth, order := 0, -1
 	for i := 0; i < len(s); {
 		if j := SkipComment(s, i); j > i {
 			b.WriteString(s[i:j])
@@ -161,24 +169,55 @@ func substitute(s string, vars map[string]string) string {
 		case s[i] == '\'':
 			j := skipString(s, i)
 			b.WriteString(s[i:j])
-			i = j
+			i, prev = j, ""
 		case s[i] == '[':
 			j := skipBracket(s, i)
 			b.WriteString(s[i:j])
-			i = j
+			i, prev = j, ""
 		case s[i] == '@':
 			j := i + 1
 			for j < len(s) && isNamePart(s[j]) {
 				j++
 			}
-			if v, ok := vars[strings.ToLower(s[i+1:j])]; ok {
-				b.WriteString(v)
-			} else {
+			switch v, ok := vars[strings.ToLower(s[i+1:j])]; {
+			case !ok:
 				b.WriteString(s[i:j]) // unknown @var — leave untouched
+			case order >= 0:
+				b.WriteString(VarOpen + v + VarClose)
+			default:
+				b.WriteString(v)
 			}
-			i = j
+			i, prev = j, ""
+		case s[i] == '_' || isLetter(s[i]):
+			j := i + 1
+			for j < len(s) && isNamePart(s[j]) {
+				j++
+			}
+			word := strings.ToLower(s[i:j])
+			switch {
+			case word == "by" && prev == "order":
+				order = depth
+			case depth == order && (word == "offset" || word == "fetch" || word == "for" || word == "option"):
+				order = -1
+			}
+			b.WriteString(s[i:j])
+			i, prev = j, word
 		default:
+			switch s[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth < order {
+					order = -1
+				}
+			case ';':
+				order = -1
+			}
 			b.WriteByte(s[i])
+			if !isSpace(s[i]) {
+				prev = ""
+			}
 			i++
 		}
 	}
@@ -320,7 +359,8 @@ func firstWord(s string) string {
 	return s[:j]
 }
 
-func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+func isLetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+func isSpace(c byte) bool  { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 func isNamePart(c byte) bool {
 	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }

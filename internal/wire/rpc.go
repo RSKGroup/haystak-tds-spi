@@ -7,9 +7,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 )
 
 const procIDExecuteSQL = 10
@@ -316,26 +317,17 @@ func leInt(b []byte) int64 {
 
 func expandParams(stmt, decls string, values []rpcParam) string {
 	names := declaredNames(decls)
-	repl := map[string]any{}
+	vars := map[string]string{}
 	for i, p := range values {
 		key := p.name
 		if key == "" && i < len(names) {
 			key = names[i]
 		}
 		if key != "" {
-			repl[key] = p.val
+			vars[strings.ToLower(strings.TrimPrefix(key, "@"))] = sqlLiteral(p.val)
 		}
 	}
-	keys := make([]string, 0, len(repl))
-	for k := range repl {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
-	out := stmt
-	for _, k := range keys {
-		out = strings.ReplaceAll(out, k, sqlLiteral(repl[k]))
-	}
-	return out
+	return batch.Substitute(stmt, vars)
 }
 
 func declaredNames(decls string) []string {

@@ -405,54 +405,5 @@ func nullLiteralForType(typ string) string {
 	return "CAST(NULL AS " + t + ")"
 }
 
-// subst replaces @vars with their bound literal, skipping '…' strings and [bracketed] names.
-func subst(s string, sc *scope) string {
-	if len(sc.vars) == 0 {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		switch s[i] {
-		case '\'':
-			j := i + 1
-			for j < len(s) {
-				if s[j] == '\'' {
-					if j+1 < len(s) && s[j+1] == '\'' {
-						j += 2
-						continue
-					}
-					j++
-					break
-				}
-				j++
-			}
-			b.WriteString(s[i:j])
-			i = j
-		case '[':
-			j := i + 1
-			for j < len(s) && s[j] != ']' {
-				j++
-			}
-			if j < len(s) {
-				j++
-			}
-			b.WriteString(s[i:j])
-			i = j
-		case '@':
-			j := i + 1
-			for j < len(s) && isNamePart(s[j]) {
-				j++
-			}
-			if v, ok := sc.vars[strings.ToLower(s[i+1:j])]; ok {
-				b.WriteString(v)
-			} else {
-				b.WriteString(s[i:j])
-			}
-			i = j
-		default:
-			b.WriteByte(s[i])
-			i++
-		}
-	}
-	return b.String()
-}
+// subst replaces @vars with their bound literal, as a batch does.
+func subst(s string, sc *scope) string { return batch.Substitute(s, sc.vars) }

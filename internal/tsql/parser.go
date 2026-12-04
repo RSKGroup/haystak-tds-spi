@@ -1091,17 +1091,17 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 			return nil, &invalidOperator{"minus", "varbinary"}
 		}
 		if n, whole := f.Lit.(int64); whole && f.Dec == nil {
-			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // the minus of an int is the constant it names; a written 0 - n stays a subtraction
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Bound: f.Bound}, nil // the minus of an int is the constant it names; a written 0 - n stays a subtraction
 		}
 		if f.Kind == tds.ValLit && f.Dec != nil {
 			neg := f.Dec.Neg()
 			if n, whole := f.Lit.(int64); whole {
 				if n == -math.MinInt32 {
-					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int, however many zeros it is written with
+					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Bound: f.Bound}, nil // -2147483648 is an int, however many zeros it is written with
 				}
-				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg}, nil
+				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg, Bound: f.Bound}, nil
 			}
-			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg}, nil
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg, Bound: f.Bound}, nil
 		}
 		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
 	}
@@ -1109,6 +1109,15 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 }
 
 func (p *parser) primaryValue() (*tds.ValueExpr, error) {
+	bound := p.peek().bound
+	ve, err := p.primaryOperand()
+	if err == nil && bound && ve.Kind == tds.ValLit {
+		ve.Bound = true
+	}
+	return ve, err
+}
+
+func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 	t := p.peek()
 	switch {
 	case p.isKeyword("CASE"):
@@ -2509,10 +2518,12 @@ func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 			item.Ordinal = n
 			p.next()
 		} else {
+			start := p.pos
 			ve, err := p.valueExpr()
 			if err != nil {
 				return nil, err
 			}
+			written := p.pos - start
 			collate := p.peekIs("COLLATE")
 			cs, err := p.optCollate()
 			if err != nil {
@@ -2522,7 +2533,7 @@ func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 			switch n, whole := orderPosition(ve); {
 			case ve.Kind == tds.ValCol:
 				item.Column = ve.Col
-			case statement && whole:
+			case statement && whole && (!ve.Bound || written == 1): // a bare variable is still the position it names, as before
 				item.Ordinal = n
 				if collate {
 					p.holdBindErr(&windowError{447, "Expression type int is invalid for COLLATE clause."})

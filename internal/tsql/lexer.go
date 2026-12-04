@@ -6,6 +6,8 @@ package tsql
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 )
 
 type tokKind int
@@ -28,8 +30,9 @@ const (
 )
 
 type token struct {
-	kind tokKind
-	text string
+	kind  tokKind
+	text  string
+	bound bool // the token lies between the markers the batch layer writes round the value of a variable
 }
 
 var keywords = map[string]bool{
@@ -59,8 +62,10 @@ func lex(s string) ([]token, error) {
 	var toks []token
 	var tail error
 	i, n := 0, len(s)
+	bound := 0
 	for i < n {
 		c := s[i]
+		from := len(toks)
 		switch {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			i++
@@ -68,6 +73,12 @@ func lex(s string) ([]token, error) {
 			for i < n && s[i] != '\n' {
 				i++
 			}
+		case strings.HasPrefix(s[i:], batch.VarOpen):
+			bound++
+			i += len(batch.VarOpen)
+		case strings.HasPrefix(s[i:], batch.VarClose):
+			bound = max(bound-1, 0)
+			i += len(batch.VarClose)
 		case c == '/' && i+1 < n && s[i+1] == '*':
 			var closed bool
 			i, closed = skipBlockComment(s, i) // block comments nest in T-SQL
@@ -75,10 +86,10 @@ func lex(s string) ([]token, error) {
 				tail = &sqlError{113, "Missing end comment mark '*/'."}
 			}
 		case c == '*':
-			toks = append(toks, token{tStar, "*"})
+			toks = append(toks, token{kind: tStar, text: "*"})
 			i++
 		case c == ',':
-			toks = append(toks, token{tComma, ","})
+			toks = append(toks, token{kind: tComma, text: ","})
 			i++
 		case c == '.' && i+1 < n && isDigit(s[i+1]) && (len(toks) == 0 || toks[len(toks)-1].kind != tIdent):
 			j := i + 1
@@ -86,50 +97,50 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			j = exponentEnd(s, j)
-			toks = append(toks, token{tNumber, s[i:j]})
+			toks = append(toks, token{kind: tNumber, text: s[i:j]})
 			i = j
 		case c == '.':
-			toks = append(toks, token{tDot, "."})
+			toks = append(toks, token{kind: tDot, text: "."})
 			i++
 		case c == ':':
-			toks = append(toks, token{tColon, ":"})
+			toks = append(toks, token{kind: tColon, text: ":"})
 			i++
 		case c == '(':
-			toks = append(toks, token{tLParen, "("})
+			toks = append(toks, token{kind: tLParen, text: "("})
 			i++
 		case c == ')':
-			toks = append(toks, token{tRParen, ")"})
+			toks = append(toks, token{kind: tRParen, text: ")"})
 			i++
 		case c == '=':
-			toks = append(toks, token{tOp, "="})
+			toks = append(toks, token{kind: tOp, text: "="})
 			i++
 		case c == '+' || c == '-' || c == '/' || c == '%':
-			toks = append(toks, token{tOp, string(c)})
+			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
 		case c == '&' || c == '|' || c == '^':
-			toks = append(toks, token{tOp, string(c)})
+			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
 		case c == '!' && i+1 < n && (s[i+1] == '=' || s[i+1] == '<' || s[i+1] == '>'):
-			toks = append(toks, token{tOp, s[i : i+2]})
+			toks = append(toks, token{kind: tOp, text: s[i : i+2]})
 			i += 2
 		case c == '<':
 			switch {
 			case i+1 < n && s[i+1] == '=':
-				toks = append(toks, token{tOp, "<="})
+				toks = append(toks, token{kind: tOp, text: "<="})
 				i += 2
 			case i+1 < n && s[i+1] == '>':
-				toks = append(toks, token{tOp, "<>"})
+				toks = append(toks, token{kind: tOp, text: "<>"})
 				i += 2
 			default:
-				toks = append(toks, token{tOp, "<"})
+				toks = append(toks, token{kind: tOp, text: "<"})
 				i++
 			}
 		case c == '>':
 			if i+1 < n && s[i+1] == '=' {
-				toks = append(toks, token{tOp, ">="})
+				toks = append(toks, token{kind: tOp, text: ">="})
 				i += 2
 			} else {
-				toks = append(toks, token{tOp, ">"})
+				toks = append(toks, token{kind: tOp, text: ">"})
 				i++
 			}
 		case c == '\'' || ((c == 'N' || c == 'n') && i+1 < n && s[i+1] == '\''):
@@ -151,9 +162,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{tOpenText, b.String()}, token{tEOF, ""}), unclosed(b.String())
+				return append(toks, token{kind: tOpenText, text: b.String()}, token{kind: tEOF, text: ""}), unclosed(b.String())
 			}
-			toks = append(toks, token{tString, b.String()})
+			toks = append(toks, token{kind: tString, text: b.String()})
 			i = j + 1
 		case c == '[':
 			j := i + 1
@@ -161,9 +172,9 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{tOpenText, s[i+1:]}, token{tEOF, ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{tIdent, s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
 			i = j + 1
 		case c == '"':
 			j := i + 1
@@ -171,16 +182,16 @@ func lex(s string) ([]token, error) {
 				j++
 			}
 			if j >= n {
-				return append(toks, token{tOpenText, s[i+1:]}, token{tEOF, ""}), unclosed(s[i+1:])
+				return append(toks, token{kind: tOpenText, text: s[i+1:]}, token{kind: tEOF, text: ""}), unclosed(s[i+1:])
 			}
-			toks = append(toks, token{tIdent, s[i+1 : j]})
+			toks = append(toks, token{kind: tIdent, text: s[i+1 : j]})
 			i = j + 1
 		case c == '@': // @@global
 			j := i + 1
 			for j < n && (s[j] == '@' || isIdentPart(s[j])) {
 				j++
 			}
-			toks = append(toks, token{tIdent, s[i:j]})
+			toks = append(toks, token{kind: tIdent, text: s[i:j]})
 			i = j
 		case isDigit(c):
 			j := i
@@ -197,7 +208,7 @@ func lex(s string) ([]token, error) {
 				}
 				j = exponentEnd(s, j)
 			}
-			toks = append(toks, token{tNumber, s[i:j]})
+			toks = append(toks, token{kind: tNumber, text: s[i:j]})
 			i = j
 		case isIdentStart(c):
 			j := i
@@ -206,18 +217,23 @@ func lex(s string) ([]token, error) {
 			}
 			word := s[i:j]
 			if keywords[strings.ToUpper(word)] {
-				toks = append(toks, token{tKeyword, word}) // keep original case for keyword-as-identifier
+				toks = append(toks, token{kind: tKeyword, text: word}) // keep original case for keyword-as-identifier
 			} else {
-				toks = append(toks, token{tIdent, word})
+				toks = append(toks, token{kind: tIdent, text: word})
 			}
 			i = j
 		default:
 			r, w := utf8.DecodeRuneInString(s[i:])
-			toks = append(toks, token{tBad, string(r)})
+			toks = append(toks, token{kind: tBad, text: string(r)})
 			i += w
 		}
+		if bound > 0 {
+			for k := from; k < len(toks); k++ {
+				toks[k].bound = true
+			}
+		}
 	}
-	toks = append(toks, token{tEOF, ""})
+	toks = append(toks, token{kind: tEOF, text: ""})
 	return toks, tail
 }
 
