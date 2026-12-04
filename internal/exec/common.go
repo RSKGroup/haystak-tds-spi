@@ -352,6 +352,9 @@ func toWholeType(v any, typ types.Type, narrowing bool, src string, national boo
 		n = q.Int64()
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) || x >= 1<<63 || x < -(1<<63) {
+			if typ.Kind == types.Int64 {
+				return nil, overflowExpression(name)
+			}
 			return nil, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
 		}
 		n = int64(x)

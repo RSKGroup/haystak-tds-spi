@@ -62,4 +62,11 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-text-past-a-tinyint-is-244", SQL: "SELECT CAST('300' AS tinyint)", WantError: "The conversion of the varchar value '300' overflowed an INT1 column. Use a larger integer column."},
 	{Name: "conv/cast-a-text-that-is-no-number-to-smallint-is-245", SQL: "SELECT CAST('abc' AS smallint)", WantError: "Conversion failed when converting the varchar value 'abc' to data type smallint."},
 	{Name: "conv/try-cast-past-a-tinyint-is-null", SQL: "SELECT TRY_CAST(300 AS tinyint)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-a-text-to-bigint-is-a-bigint", SQL: "SELECT CAST(' 12 ' AS bigint)", Check: checks(wantType(types.Int64, ""), firstCol("12"))},
+	{Name: "conv/cast-a-text-to-bigint-reads-past-an-int", SQL: "SELECT CAST('9223372036854775807' AS bigint)", Check: checks(wantType(types.Int64, ""), firstCol("9223372036854775807"))},
+	{Name: "conv/cast-a-text-that-is-no-number-to-bigint-is-8114", SQL: "SELECT CAST('abc' AS bigint)", WantError: "Error converting data type varchar to bigint."},
+	{Name: "conv/cast-a-text-past-a-bigint-is-8115", SQL: "SELECT CAST('9223372036854775808' AS bigint)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
+	{Name: "conv/cast-a-numeric-past-a-bigint-is-8115", SQL: "SELECT CAST(9223372036854775808 AS bigint)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
+	{Name: "conv/cast-a-float-past-a-bigint-is-8115", SQL: "SELECT CAST(1e19 AS bigint)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
+	{Name: "conv/try-cast-a-text-that-is-no-number-to-bigint-is-null", SQL: "SELECT TRY_CAST('abc' AS bigint)", Want: []any{P(isNull)}},
 }

@@ -234,3 +234,84 @@ func TestAnIsnullOfASmallintOrTinyintRaisesWhereItsReplacementDoesNotFit(t *test
 		}
 	}
 }
+
+func TestACastToBigintReadsItsValueAsSQLServerDoes(t *testing.T) {
+	dec := func(s string, p, sc int) *tds.ValueExpr {
+		d, _ := sqlvalue.DecimalOf(s, p, sc)
+		return &tds.ValueExpr{Kind: tds.ValLit, Lit: d}
+	}
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	const past = "Arithmetic overflow error converting expression to data type bigint."
+	cases := []struct {
+		name    string
+		left    *tds.ValueExpr
+		row     []any
+		want    any
+		errNum  int
+		errText string
+	}{
+		{"a padded text", colOf("t"), row(0, " 12 "), int64(12), 0, ""},
+		{"an empty text", colOf("t"), row(0, ""), int64(0), 0, ""},
+		{"a text past an int", colOf("t"), row(0, "2147483648"), int64(2147483648), 0, ""},
+		{"the bigint maximum text", colOf("t"), row(0, "9223372036854775807"), int64(9223372036854775807), 0, ""},
+		{"the bigint minimum text", colOf("t"), row(0, "-9223372036854775808"), int64(-9223372036854775808), 0, ""},
+		{"a text that is no number", colOf("t"), row(0, "abc"), nil, 8114, "Error converting data type varchar to bigint."},
+		{"an nvarchar that is no number", colOf("n"), row(1, "abc"), nil, 8114, "Error converting data type nvarchar to bigint."},
+		{"a text with a point", colOf("t"), row(0, "12.5"), nil, 8114, "Error converting data type varchar to bigint."},
+		{"a text past a bigint", colOf("t"), row(0, "9223372036854775808"), nil, 8115, past},
+		{"a text under a bigint", colOf("t"), row(0, "-9223372036854775809"), nil, 8115, past},
+		{"a bigint", colOf("g"), row(4, int64(5)), int64(5), 0, ""},
+		{"a bit", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, int64(1), 0, ""},
+		{"a decimal cut toward zero", dec("-300.70", 20, 2), nil, int64(-300), 0, ""},
+		{"a decimal just under the maximum", dec("9223372036854775807.9", 25, 1), nil, int64(9223372036854775807), 0, ""},
+		{"a decimal past the maximum", dec("9223372036854775808.0", 25, 1), nil, nil, 8115, past},
+		{"a decimal under the minimum", dec("-9223372036854775809.0", 25, 1), nil, nil, 8115, past},
+		{"a float cut toward zero", flt(-2.5), nil, int64(-2), 0, ""},
+		{"a float past a bigint is 8115, not 232", flt(1e19), nil, nil, 8115, past},
+		{"the float 2 to the 63", flt(9.2233720368547758e18), nil, nil, 8115, past},
+		{"the float minus 2 to the 63", flt(-9.2233720368547758e18), nil, int64(-9223372036854775808), 0, ""},
+		{"a float under a bigint", flt(-9.3e18), nil, nil, 8115, past},
+	}
+	for _, c := range cases {
+		ve := castOf("BIGINT", c.left)
+		got, err := castRun(ve, c.row)
+		if c.errNum != 0 {
+			if sqlNumber(err) != c.errNum || err.Error() != c.errText {
+				t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+			}
+			ve.Try = true
+			if got, err := castRun(ve, c.row); err != nil || got != nil {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestAnIsnullOfABigintRaises8115WhereAFloatReplacementDoesNotFit(t *testing.T) {
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := make([]any, 6)
+	if _, err := castRun(funcOf("ISNULL", colOf("g"), flt(1e19)), row); sqlNumber(err) != 8115 || err.Error() != "Arithmetic overflow error converting expression to data type bigint." {
+		t.Errorf("a float past a bigint: %v; want Msg 8115", err)
+	}
+	if got, err := castRun(funcOf("ISNULL", colOf("g"), flt(1.5)), row); err != nil || got != int64(1) {
+		t.Errorf("a float that fits: %#v, %v; want 1", got, err)
+	}
+	if _, err := castRun(funcOf("ISNULL", colOf("g"), flt(9.2233720368547758e18)), row); sqlNumber(err) != 8115 {
+		t.Errorf("the float 2 to the 63: %v; want Msg 8115", err)
+	}
+	if _, err := castRun(funcOf("ISNULL", colOf("g"), flt(-9.3e18)), row); sqlNumber(err) != 8115 {
+		t.Errorf("a float under a bigint: %v; want Msg 8115", err)
+	}
+	if got, err := castRun(funcOf("ISNULL", colOf("g"), flt(-9.2233720368547758e18)), row); err != nil || got != int64(-9223372036854775808) {
+		t.Errorf("the float minus 2 to the 63: %#v, %v; want the bigint minimum", got, err)
+	}
+}
