@@ -16,7 +16,7 @@ import (
 )
 
 // windowFuncs are the wired window functions; keep in lockstep with the applyWindow switch.
-var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX"}
+var windowFuncs = []string{"ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "PERCENT_RANK", "CUME_DIST", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "PERCENTILE_CONT", "PERCENTILE_DISC", "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP"}
 
 // WindowFuncNames returns the wired window-function names, sorted.
 func WindowFuncNames() []string {
@@ -89,6 +89,8 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 		return types.Type{Kind: types.Int32}
 	case "COUNT_BIG":
 		return types.Type{Kind: types.Int64}
+	case "STDEV", "STDEVP", "VAR", "VARP":
+		return types.Type{Kind: types.Float64}
 	case "SUM", "AVG":
 		if len(w.Args) > 0 {
 			fn := tds.AggSum
@@ -338,7 +340,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 		}
 	case "PERCENTILE_CONT", "PERCENTILE_DISC":
 		return percentileWindow(w, members, rows, idx, out)
-	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX":
+	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP":
 		return aggWindow(w, members, rows, idx, env, out)
 	default:
 		return fmt.Errorf("exec: unsupported window function %q", w.Func)
@@ -379,6 +381,8 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 			a.sum.money = money
 			return a
 		}
+	case varWindow(w.Func):
+		newAcc = func() frameAcc { return &varFrame{fn: varFuncs[w.Func]} }
 	case class != 0:
 		newAcc = func() frameAcc { return &wholeFrame{acc: wholeAcc{class: class}, fn: fn} }
 	case w.Func == "COUNT" || w.Func == "COUNT_BIG":
@@ -390,6 +394,10 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 	}
 	return runFrames(first, last, vals, newAcc, out, members)
 }
+
+var varFuncs = map[string]tds.AggFunc{"STDEV": tds.AggStdev, "STDEVP": tds.AggStdevp, "VAR": tds.AggVar, "VARP": tds.AggVarp}
+
+func varWindow(name string) bool { _, ok := varFuncs[name]; return ok }
 
 // windowSumClass is the class a SUM or AVG window sums its whole-number argument in, by the argument's static type; 0 for any other call, a count, or a cell that is no whole number.
 func windowSumClass(w *tds.WindowSpec, vals []any, env *Env) wholeClass {

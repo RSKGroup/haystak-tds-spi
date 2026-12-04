@@ -1084,6 +1084,9 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			return tds.SelectItem{}, p.syntaxNear()
 		}
 		if p.peek().kind == tStar {
+			if err := p.starArg(t.text); err != nil {
+				return tds.SelectItem{}, err
+			}
 			arg = "*"
 			p.next()
 		} else {
@@ -1122,6 +1125,10 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			}
 		}
 		if p.peek().kind == tComma {
+			if fn != tds.AggStringAgg && p.peekN(1).kind == tStar {
+				p.next()
+				return tds.SelectItem{}, p.syntaxNear()
+			}
 			return tds.SelectItem{}, argCount
 		}
 		if p.peek().kind != tRParen {
@@ -1740,6 +1747,18 @@ func (p *parser) unclosedCall() error {
 	return p.syntaxNear()
 }
 
+// starArg is the Msg 102 of a * given to an aggregate that is not a row count, or with another argument after it: SQL Server stops at the comma that follows the *, else at the *.
+func (p *parser) starArg(name string) error {
+	if p.peekN(1).kind == tComma {
+		p.next()
+		return p.syntaxNear()
+	}
+	if strings.EqualFold(name, "COUNT") || strings.EqualFold(name, "COUNT_BIG") {
+		return nil
+	}
+	return p.syntaxNear()
+}
+
 func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	typed := p.callName
 	plain := p.plainCall
@@ -1754,6 +1773,14 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	if p.peek().kind != tRParen {
 		for {
 			if p.peek().kind == tStar {
+				if isAggName(name) {
+					if len(args) > 0 {
+						return nil, p.syntaxNear()
+					}
+					if err := p.starArg(name); err != nil {
+						return nil, err
+					}
+				}
 				args = append(args, &tds.ValueExpr{Kind: tds.ValCol, Col: "*"})
 				p.next()
 			} else {
