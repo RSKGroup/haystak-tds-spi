@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
+	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/wire"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
@@ -339,6 +340,9 @@ func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
 		}
 		err := r.Rows.Err()
 		r.Rows.Close()
+		if err != nil && exec.IsAfterRows(err) {
+			return append(out, wire.BuildRowsThenErrors(cols, data, errorTokens(err))...), nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -367,6 +371,10 @@ func (s *Server) database() string {
 
 // errorResponse is the ERROR token for a failed statement, carrying the number SQL Server gives it when the error names one, and one more token for each error that follows it (SQL Server sends two for some statements).
 func errorResponse(err error) []byte {
+	return wire.BuildErrors(errorTokens(err))
+}
+
+func errorTokens(err error) []wire.ErrorToken {
 	toks := []wire.ErrorToken{errorToken(err)}
 	var more interface{ Following() []error }
 	if errors.As(err, &more) {
@@ -374,7 +382,7 @@ func errorResponse(err error) []byte {
 			toks = append(toks, errorToken(f))
 		}
 	}
-	return wire.BuildErrors(toks)
+	return toks
 }
 
 func errorToken(err error) wire.ErrorToken {

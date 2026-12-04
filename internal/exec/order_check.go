@@ -244,3 +244,34 @@ func anySourceColumn(env *Env, col string) bool {
 	}
 	return false
 }
+
+// ErrorList is the errors of one statement as one error: the first, with the others following it on the wire.
+func ErrorList(list []error) error {
+	switch len(list) {
+	case 0:
+		return nil
+	case 1:
+		return list[0]
+	}
+	return sqlErrorList(list)
+}
+
+// SplitErrors is the errors an error stands for, in order.
+func SplitErrors(err error) []error {
+	if l, ok := err.(sqlErrorList); ok {
+		return []error(l)
+	}
+	return []error{err}
+}
+
+// IsNameError is whether err is one of the errors NameSource raises for the names of a source.
+func IsNameError(err error) bool { return NameErrorNumber(err) != 0 }
+
+// NameErrorNumber is the number of an error about the names of a source, which is 8155, 8156, 8158 or 8159, and 0 for any other.
+func NameErrorNumber(err error) int {
+	switch n := errNumber(err); n {
+	case 8155, 8156, 8158, 8159:
+		return n
+	}
+	return 0
+}

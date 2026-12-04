@@ -5,6 +5,7 @@ package exec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +63,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 
 	if isAggregate(q) {
+		q = withStarsExpanded(q, cols)
 		if queryHasWindow(q) {
 			return aggWindows(cols, idx, filtered, q, env)
 		}
@@ -235,19 +237,14 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 	outCols := make([]catalog.Column, 0, len(sel))
 	proj := make([]int, 0, len(sel))
 	for _, it := range sel {
-		if strings.HasSuffix(it.Column, ".*") {
-			prefix := strings.ToLower(it.Column[:len(it.Column)-1])
-			// Rows from a single source carry bare names, so alias.* is each of its own columns.
-			single := !anyQualified(cols)
-			for i, c := range cols {
-				if strings.HasPrefix(strings.ToLower(c.Name), prefix) || (single && !strings.HasPrefix(c.Name, "__")) {
-					cc := c
-					if dot := strings.LastIndex(cc.Name, "."); dot >= 0 {
-						cc.Name = cc.Name[dot+1:]
-					}
-					outCols = append(outCols, cc)
-					proj = append(proj, i)
+		if isStar(it) {
+			for _, i := range starColumns(cols, it.Column) {
+				cc := cols[i]
+				if dot := strings.LastIndex(cc.Name, "."); dot >= 0 {
+					cc.Name = cc.Name[dot+1:]
 				}
+				outCols = append(outCols, cc)
+				proj = append(proj, i)
 			}
 			continue
 		}
@@ -267,6 +264,57 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		proj = append(proj, i)
 	}
 	return outCols, proj, nil
+}
+
+func isStar(it tds.SelectItem) bool {
+	return it.Column == "*" || strings.HasSuffix(it.Column, ".*")
+}
+
+// starColumns are the places of the columns a * or an alias.* reads: every column of the sources, or the columns of one.
+func starColumns(cols []catalog.Column, star string) []int {
+	var at []int
+	if star == "*" {
+		for i, c := range cols {
+			if !syntheticName(c.Name) {
+				at = append(at, i)
+			}
+		}
+		return at
+	}
+	prefix := strings.ToLower(star[:len(star)-1])
+	// Rows from a single source carry bare names, so alias.* is each of its own columns.
+	single := !anyQualified(cols)
+	for i, c := range cols {
+		if strings.HasPrefix(strings.ToLower(c.Name), prefix) || (single && !strings.HasPrefix(c.Name, "__")) {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// withStarsExpanded names the columns a * stands for, so a grouped query answers them as it answers any grouped column.
+func withStarsExpanded(q *tds.Query, cols []catalog.Column) *tds.Query {
+	if len(q.Select) > 0 && !slices.ContainsFunc(q.Select, isStar) {
+		return q
+	}
+	sel := make([]tds.SelectItem, 0, len(cols)+len(q.Select))
+	for _, it := range q.Select {
+		if !isStar(it) {
+			sel = append(sel, it)
+			continue
+		}
+		for _, i := range starColumns(cols, it.Column) {
+			sel = append(sel, tds.SelectItem{Column: cols[i].Name})
+		}
+	}
+	if len(q.Select) == 0 {
+		for _, i := range starColumns(cols, "*") {
+			sel = append(sel, tds.SelectItem{Column: cols[i].Name})
+		}
+	}
+	c := *q
+	c.Select = sel
+	return &c
 }
 
 // syntheticName is a column the executor adds to hold a computed value; the client never reads its name.

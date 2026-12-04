@@ -209,6 +209,7 @@ type Join struct {
 	Database   string
 	Schema     string
 	Table      string
+	Written    string        // the table name as the statement wrote it
 	FromSub    *Query        // derived table on the right side: JOIN/APPLY (SELECT …) (Table empty when set)
 	FromFunc   *TableFunc    // table-valued function on the right side: APPLY STRING_SPLIT(…)/OPENJSON(…)
 	FromValues *ValuesClause // table-value constructor on the right side: APPLY (VALUES …) t(c1,c2)
@@ -260,6 +261,7 @@ type Query struct {
 	Database     string // db qualifier from db.schema.table (empty = current/default)
 	Schema       string
 	Table        string
+	Written      string     // the table name as the statement wrote it (dbo.t, db..t), which the errors about a name that is not there repeat
 	FromSub      *Query     // derived table: FROM (SELECT …) (Table empty when set)
 	FromFunc     *TableFunc // table-valued function: FROM STRING_SPLIT(…)/OPENJSON(…)
 	Pivot        *PivotSpec // PIVOT crosstab over the FROM source (nil if none)
@@ -268,6 +270,9 @@ type Query struct {
 	AsName       string   // a WITH name or the alias of a derived table: the name this query is a source under, which the errors about its columns repeat
 	ColNames     []string // the column list written after AsName, `c (a, b)`; empty keeps the names the query's own select list gives
 	Joins        []Join
+	FromClash    error    // Msg 1011, 1012 or 1013 for exposed names of the FROM clause that clash, which the engine raises once the tables are read; Sources() int, when the error has it, is how many sources that takes
+	MaxRecursion int      // OPTION (MAXRECURSION n) on the statement: 0 when the clause names none, which is SQL Server's default of 100, and -1 for MAXRECURSION 0, which is no limit
+	CTEOrder     []string // the names of the WITH clause in the order it wrote them, which a map of them does not keep
 	Distinct     bool
 	Select       []SelectItem // empty = all columns (*)
 	Where        *Expr

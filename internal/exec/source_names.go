@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 
@@ -72,4 +73,29 @@ func CheckArmCount(want, got int) error {
 // OneColumnError is Msg 116, for a sub-select of IN, ANY, SOME, ALL or a comparison that answers more or fewer than one column.
 func OneColumnError() error {
 	return &sqlError{116, "Only one expression can be specified in the select list when the subquery is not introduced with EXISTS."}
+}
+
+// RecursionLimitError is Msg 530, for a recursive WITH query that runs past the levels OPTION (MAXRECURSION n) allows, which are 100 where the statement names none.
+func RecursionLimitError(limit int) error {
+	return &sqlError{530, "The statement terminated. The maximum recursion " + strconv.Itoa(limit) + " has been exhausted before statement completion."}
+}
+
+type rowsThenError struct{ err error }
+
+func (e *rowsThenError) Error() string  { return e.err.Error() }
+func (e *rowsThenError) Unwrap() error  { return e.err }
+func (e *rowsThenError) SQLNumber() int { return errNumber(e.err) }
+
+// AfterRows marks an error that SQL Server raises while it is sending rows, so the rows it sent before the error stay in the answer.
+func AfterRows(err error) error { return &rowsThenError{err} }
+
+// IsAfterRows says whether the error was marked by AfterRows.
+func IsAfterRows(err error) bool {
+	var r *rowsThenError
+	return errors.As(err, &r)
+}
+
+// InvalidObjectError is Msg 208, for a table or a WITH name that is not there, which SQL Server names as the statement wrote it.
+func InvalidObjectError(name string) error {
+	return &sqlError{208, "Invalid object name '" + name + "'."}
 }

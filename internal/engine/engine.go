@@ -132,6 +132,36 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if err != nil {
 		return nil, -1, err
 	}
+	prepareQuery(q, db)
+	ctx = withRecursion(ctx, q.MaxRecursion)
+	ctx = withSchemaCache(ctx) // per-statement memo: repeated catalog introspection (APPLY/correlated subqueries over sys.*) derives the schema once
+	fresh := func() *tds.Query {
+		again, perr := tsql.Parse(sql)
+		if perr != nil {
+			return nil
+		}
+		prepareQuery(again, db)
+		return again
+	}
+	if len(unreachable(q)) > 0 {
+		if err := allNameErrors(ctx, b, fresh); err != nil {
+			return nil, -1, err
+		}
+	}
+	rs, err := runTop(ctx, b, q)
+	if err != nil && exec.IsNameError(err) {
+		if all := allNameErrors(ctx, b, fresh); all != nil {
+			err = all
+		}
+	}
+	if st := recursionFrom(ctx); err == nil && st.pending != nil {
+		rs, err = afterRows(rs, st.pending)
+	}
+	return rs, -1, err
+}
+
+// prepareQuery puts the session's database in the query and the WITH names in scope of every query nested in it.
+func prepareQuery(q *tds.Query, db string) {
 	applyDefaultDB(q, db)
 	for name, body := range q.CTEs {
 		scope := q.CTEs
@@ -147,13 +177,6 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		inheritCTEs(body, scope)
 	}
 	inheritCTEs(q, nil)
-	ctx = withSchemaCache(ctx) // per-statement memo: repeated catalog introspection (APPLY/correlated subqueries over sys.*) derives the schema once
-	if q.Union != nil {
-		rs, err := unionRun(ctx, b, q)
-		return rs, -1, err
-	}
-	rs, err := runParsed(ctx, b, q)
-	return rs, -1, err
 }
 
 func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, error) {
@@ -203,6 +226,15 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			}
 		}
 		armCols[i], armSel[i], armRows[i] = cols, arm.Select, data
+		if st := recursionFrom(ctx); st != nil && st.pending != nil && !probing(ctx) {
+			if !concatenation(ops, order, offset, limit, percent) {
+				return nil, st.pending
+			}
+			// UNION ALL sends the rows of each arm as it reads them: an arm that ran into the limit ends the answer.
+			arms, ops = arms[:i+1], ops[:i]
+			armCols, armSel, armRows = armCols[:i+1], armSel[:i+1], armRows[:i+1]
+			break
+		}
 	}
 	outCols, err := exec.UnionDecimals(armCols, armSel, armRows)
 	if err != nil {
@@ -213,6 +245,15 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 	}
 	result := combineSetOps(armRows, ops)
 	return exec.ApplySet(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
+}
+
+func concatenation(ops []tds.SetOp, order []tds.OrderItem, offset, limit int, percent bool) bool {
+	for _, op := range ops {
+		if op != tds.SetUnionAll {
+			return false
+		}
+	}
+	return len(order) == 0 && offset == 0 && limit == 0 && !percent
 }
 
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT
@@ -292,11 +333,14 @@ func exceptRows(a, b [][]any) [][]any {
 
 func rowKey(r []any) string { return fold.RowKey(r, nil) }
 
-func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
+func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
 	// A set operation nested in a CTE body or derived table reaches here, not Query; without this every
 	// arm after the first was silently dropped.
 	if q.Union != nil {
 		return unionRun(ctx, b, q)
+	}
+	if err := exec.StarSourceError(q); err != nil {
+		return nil, err
 	}
 	if probing(ctx) && !(q.LimitTop && q.Limit == 0) {
 		c := *q
@@ -308,12 +352,23 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			return runTempQuery(s, q)
 		}
 	}
-	if q.CTEs != nil && q.Table != "" {
+	if q.CTEs != nil && q.Table != "" && !qualified(q.Schema, q.Written, q.Table) {
 		if cte, ok := q.CTEs[q.Table]; ok {
+			noteCTERead(ctx, q.Table)
 			if isRecursiveCTE(cte, q.Table) {
 				cols, data, err := runRecursiveCTE(ctx, b, q.Table, cte)
 				if err != nil {
 					return nil, err
+				}
+				if len(q.Joins) > 0 {
+					rest := *q
+					rest.CTEs = make(map[string]*tds.Query, len(q.CTEs))
+					for k, v := range q.CTEs {
+						if k != q.Table {
+							rest.CTEs[k] = v
+						}
+					}
+					return runParsed(ctx, &cteOverlay{real: b, name: q.Table, cols: cols, rows: data}, &rest)
 				}
 				return exec.Apply(cols, data, q)
 			}
@@ -429,7 +484,8 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	caps := b.Capabilities()
 	if caps.FullQuery {
 		if qe, ok := b.(tds.QueryExecutor); ok {
-			return qe.ExecuteQuery(ctx, q)
+			rs, err := qe.ExecuteQuery(ctx, q)
+			return rs, noTable(err, q)
 		}
 	}
 	pushAgg := caps.Aggregate && !probing(ctx) && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q)
@@ -446,7 +502,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 				return exec.PageRows(rows, q)
 			}
 			if !errors.Is(err, tds.ErrAggregateUnsupported) {
-				return nil, err
+				return nil, noTable(err, q)
 			}
 		}
 	}
@@ -457,7 +513,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			}
 			raw, err := sc.Scan(ctx, q)
 			if err != nil {
-				return nil, err
+				return nil, noTable(err, q)
 			}
 			var cols []catalog.Column
 			var data [][]any
@@ -476,6 +532,11 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 // resolveSubqueries evaluates NON-correlated subqueries once (IN→list, EXISTS→const, scalar→
 // literal); correlated ones (referencing the outer alias/table) are left for exec's per-row SubFn.
 func resolveSubqueries(ctx context.Context, b tds.Backend, e *tds.Expr, quals map[string]bool) error {
+	return resolveSubqueriesIn(ctx, b, e, quals, false)
+}
+
+// resolveSubqueriesIn is resolveSubqueries for a predicate tree that is read under a NOT when negated.
+func resolveSubqueriesIn(ctx context.Context, b tds.Backend, e *tds.Expr, quals map[string]bool, negated bool) error {
 	if e == nil {
 		return nil
 	}
@@ -485,8 +546,12 @@ func resolveSubqueries(ctx context.Context, b tds.Backend, e *tds.Expr, quals ma
 			if isCorrelated(p.Sub, quals) {
 				break
 			}
-			_, data, err := runMaterialize(ctx, b, p.Sub)
+			before := pendingOf(ctx)
+			_, data, err := runSubMaterialize(ctx, b, p.Sub)
 			if err != nil {
+				return err
+			}
+			if err := settleSub(ctx, before, len(data) > 0); err != nil {
 				return err
 			}
 			v := len(data) > 0
@@ -499,12 +564,16 @@ func resolveSubqueries(ctx context.Context, b tds.Backend, e *tds.Expr, quals ma
 				}
 				break
 			}
-			cols, data, err := runMaterialize(ctx, b, p.Sub)
+			before := pendingOf(ctx)
+			cols, data, err := runSubMaterialize(ctx, b, p.Sub)
 			if err != nil {
 				return err
 			}
 			if len(cols) != 1 {
 				return exec.OneColumnError()
+			}
+			if err := settleSub(ctx, before, !negated && p.Op != tds.OpAll); err != nil {
+				return err
 			}
 			var vals []any
 			for _, row := range data {
@@ -524,16 +593,16 @@ func resolveSubqueries(ctx context.Context, b tds.Backend, e *tds.Expr, quals ma
 		}
 	}
 	for _, c := range e.And {
-		if err := resolveSubqueries(ctx, b, c, quals); err != nil {
+		if err := resolveSubqueriesIn(ctx, b, c, quals, negated); err != nil {
 			return err
 		}
 	}
 	for _, c := range e.Or {
-		if err := resolveSubqueries(ctx, b, c, quals); err != nil {
+		if err := resolveSubqueriesIn(ctx, b, c, quals, negated); err != nil {
 			return err
 		}
 	}
-	return resolveSubqueries(ctx, b, e.Not, quals)
+	return resolveSubqueriesIn(ctx, b, e.Not, quals, !negated)
 }
 
 // catalogEnv builds the exec env for a query: the current db (so DB_NAME() resolves) plus, only when
@@ -653,7 +722,11 @@ func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) ex
 	quals := sourceQuals(q, false)
 	return func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error) {
 		bound := bindOuter(sub, rowResolver(outerRow, idx, quals, joined), rowTyper(cols, idx, joined))
+		before := pendingOf(ctx)
 		_, data, err := runMaterialize(ctx, b, bound)
+		if err == nil {
+			err = settleSub(ctx, before, false)
+		}
 		return data, err
 	}
 }
@@ -718,12 +791,16 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		if isCorrelated(ve.Sub, quals) {
 			return checkStarColumns(ctx, b, ve.Sub, quals) // correlated: the rest is left for exec's per-row SubFn
 		}
-		cols, data, err := runMaterialize(ctx, b, ve.Sub)
+		before := pendingOf(ctx)
+		cols, data, err := runSubMaterialize(ctx, b, ve.Sub)
 		if err != nil {
 			return err
 		}
 		if len(cols) != 1 {
 			return exec.OneColumnError()
+		}
+		if err := settleSub(ctx, before, false); err != nil {
+			return err
 		}
 		var val any
 		if len(data) > 0 && len(data[0]) > 0 {
@@ -766,11 +843,9 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 	return nil
 }
 
-const maxRecursionDepth = 100
-
 // joinedCTE is the WITH query a join names, when it names one and not a table of a database.
 func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
-	if j.Table == "" || j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil || j.Schema != "" || q.CTEs == nil {
+	if j.Table == "" || j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil || qualified(j.Schema, j.Written, j.Table) || q.CTEs == nil {
 		return nil
 	}
 	return q.CTEs[j.Table]
@@ -831,8 +906,32 @@ func runRecursiveCTE(ctx context.Context, b tds.Backend, name string, body *tds.
 		}
 		acc = append(acc, d...)
 	}
+	if len(recs) > 0 {
+		probe := context.WithValue(ctx, probeKey{}, true)
+		for _, r := range recs {
+			// A sub-select in the arm is replaced by its value where it runs, so the probe reads a copy.
+			copyOfArm := bindOuter(r, func(string) (any, bool) { return nil, false }, nil)
+			rc, _, err := runMaterialize(probe, &cteOverlay{real: b, name: name, cols: cols}, copyOfArm)
+			if part := exec.RecursivePartError(name, r, err); part != nil {
+				return nil, nil, part
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := exec.CheckArmCount(len(cols), len(rc)); err != nil {
+				return nil, nil, err
+			}
+			if err := exec.RecursiveTypeErrors(name, anchors[0], cols, copyOfArm, rc); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	working := acc
-	for depth := 0; depth < maxRecursionDepth && len(working) > 0; depth++ {
+	limit := recursionLimit(ctx)
+	for depth := 0; len(working) > 0; depth++ {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		overlay := &cteOverlay{real: b, name: name, cols: cols, rows: working}
 		var next [][]any
 		for _, r := range recs {
@@ -849,6 +948,14 @@ func runRecursiveCTE(ctx context.Context, b tds.Backend, name string, body *tds.
 		}
 		if len(next) == 0 {
 			break
+		}
+		if limit >= 0 && depth >= limit {
+			err := exec.RecursionLimitError(limit)
+			if st := recursionFrom(ctx); st != nil && !probing(ctx) {
+				st.pending = err
+				break
+			}
+			return nil, nil, err
 		}
 		acc = append(acc, next...)
 		working = next
@@ -892,10 +999,24 @@ func runMaterialize(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog
 	if err != nil || q.AsName == "" {
 		return cols, data, err
 	}
-	if cols, err = exec.NameSource(cols, q.ColNames, q.AsName); err != nil {
+	named, err := exec.NameSource(cols, q.ColNames, q.AsName)
+	if err != nil {
+		if c := collectorFrom(ctx); c != nil {
+			c.add(q, err)
+			return cols, data, nil
+		}
 		return nil, nil, err
 	}
-	return cols, data, nil
+	return named, data, nil
+}
+
+// runSubMaterialize reads a sub-select, whose sources a collector of names keeps after those of the FROM clause.
+func runSubMaterialize(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.Column, [][]any, error) {
+	if c := collectorFrom(ctx); c != nil {
+		c.nested++
+		defer func() { c.nested-- }()
+	}
+	return runMaterialize(ctx, b, q)
 }
 
 func materialize(rows tds.Rows) ([]catalog.Column, [][]any, error) {
@@ -944,14 +1065,14 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			where = nullRejecting(where)
 		}
 		cols, rows, err = scanJoinSide(ctx, b, &tds.Query{
-			Database: q.Database, Schema: q.Schema, Table: q.Table, Where: where,
+			Database: q.Database, Schema: q.Schema, Table: q.Table, Written: q.Written, Where: where,
 		})
 	}
 	if err != nil {
 		return nil, err
 	}
 	cols = qualify(cols, fromAlias)
-	for ji, j := range q.Joins {
+	for ji, j := range withCrossOn(q) {
 		// Each join may scan a whole table, so this is the loop an abandoned query burns in:
 		// 25m24s on one statement with the client long gone, because nothing ever asked.
 		if err := cancelled(ctx, "join "+j.Table); err != nil {
@@ -959,6 +1080,9 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		}
 		jAlias := effAlias(j.Alias, j.Table)
 		if j.Type == tds.JoinCrossApply || j.Type == tds.JoinOuterApply {
+			if err := fromClash(ctx, q, ji+2); err != nil {
+				return nil, err
+			}
 			cols, rows, err = applyJoin(ctx, b, cols, rows, j, jAlias)
 			if err != nil {
 				return nil, err
@@ -969,6 +1093,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		var rrows [][]any
 		switch cte := joinedCTE(q, j); {
 		case cte != nil:
+			noteCTERead(ctx, j.Table)
 			rcols, rrows, err = cteRows(ctx, b, j.Table, cte, q.CTEs)
 		case j.FromSub != nil:
 			rcols, rrows, err = runMaterialize(ctx, b, j.FromSub)
@@ -990,10 +1115,13 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 				}
 			}
 			rcols, rrows, err = scanJoinSide(ctx, b, &tds.Query{
-				Database: j.Database, Schema: j.Schema, Table: j.Table, Where: where,
+				Database: j.Database, Schema: j.Schema, Table: j.Table, Written: j.Written, Where: where,
 			})
 		}
 		if err != nil {
+			return nil, err
+		}
+		if err := fromClash(ctx, q, ji+2); err != nil {
 			return nil, err
 		}
 		rcols = qualify(rcols, jAlias)
@@ -1003,6 +1131,97 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		}
 	}
 	return exec.ApplyWith(cols, rows, q, env)
+}
+
+// fromClash is the error for the exposed names of the FROM clause once the first n sources are read.
+func fromClash(ctx context.Context, q *tds.Query, n int) error {
+	if q.FromClash == nil {
+		return nil
+	}
+	if s, ok := q.FromClash.(interface{ Sources() int }); ok && s.Sources() > n {
+		return nil
+	}
+	if c := collectorFrom(ctx); c != nil {
+		if c.clash == nil {
+			c.clash = q.FromClash
+		}
+		return nil
+	}
+	return q.FromClash
+}
+
+// withCrossOn reads a cross join as the inner join the WHERE makes of it: the equalities between a column of the joined source and a column of an earlier one become its ON, so the source is read by those keys and the product is never built. The WHERE keeps them, which changes nothing; a later RIGHT or FULL join keeps the cross join as written.
+func withCrossOn(q *tds.Query) []tds.Join {
+	joins := q.Joins
+	for ji, j := range q.Joins {
+		if j.Type != tds.JoinCross || j.On != nil || j.Table == "" && j.FromSub == nil && j.FromFunc == nil && j.FromValues == nil {
+			continue
+		}
+		later := false
+		for _, l := range q.Joins[ji+1:] {
+			later = later || l.Type == tds.JoinRight || l.Type == tds.JoinFull
+		}
+		if later {
+			continue
+		}
+		own := effAlias(j.Alias, j.Table)
+		var keep []*tds.Expr
+		for _, c := range flattenAnd(q.Where) {
+			a, b, ok := columnEquality(c)
+			if !ok {
+				continue
+			}
+			if isQualified(a, own, own) == isQualified(b, own, own) {
+				continue
+			}
+			if isQualified(b, own, own) {
+				a, b = b, a
+			}
+			other := false
+			prior := []string{effAlias(q.FromAlias, q.Table)}
+			for _, p := range q.Joins[:ji] {
+				prior = append(prior, effAlias(p.Alias, p.Table))
+			}
+			for _, alias := range prior {
+				other = other || alias != "" && isQualified(b, alias, alias)
+			}
+			if other {
+				keep = append(keep, c)
+			}
+		}
+		if len(keep) == 0 {
+			continue
+		}
+		if &joins[0] == &q.Joins[0] {
+			joins = append([]tds.Join(nil), q.Joins...)
+		}
+		joins[ji].Type = tds.JoinInner
+		joins[ji].On = &tds.Expr{And: keep}
+		if len(keep) == 1 {
+			joins[ji].On = keep[0]
+		}
+	}
+	return joins
+}
+
+// columnEquality is the two columns of a `col = col` predicate.
+func columnEquality(e *tds.Expr) (a, b string, ok bool) {
+	if e == nil || e.Pred == nil || e.Pred.Op != tds.OpEq {
+		return "", "", false
+	}
+	a = e.Pred.Column
+	if a == "" && e.Pred.LeftExpr != nil && e.Pred.LeftExpr.Kind == tds.ValCol {
+		a = e.Pred.LeftExpr.Col
+	}
+	switch v := e.Pred.Value.(type) {
+	case *tds.ValueExpr:
+		if v.Kind == tds.ValCol {
+			b = v.Col
+		}
+	case tds.ColRef:
+		b = v.Name
+	}
+	return a, b, a != "" && b != ""
 }
 
 // suppliesNulls reports whether the source joined at i (-1: the FROM) is NULL-extended by an outer join.
@@ -1035,6 +1254,23 @@ func nullRejecting(where *tds.Expr) *tds.Expr {
 	return &tds.Expr{And: keep}
 }
 
+// qualified is whether a table was written with a schema or a database before its name, which a WITH name is never read through.
+func qualified(schema, written, table string) bool {
+	return schema != "" || written != "" && written != table
+}
+
+// noTable is Msg 208 for the error of a backend that has no such table, with the name as the statement wrote it.
+func noTable(err error, q *tds.Query) error {
+	if !errors.Is(err, tds.ErrNoTable) {
+		return err
+	}
+	name := q.Written
+	if name == "" {
+		name = q.Table
+	}
+	return exec.InvalidObjectError(name)
+}
+
 func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.Column, [][]any, error) {
 	if isTempName(q.Table) || isSystemSchema(q.Schema) {
 		return runMaterialize(ctx, b, q)
@@ -1046,7 +1282,7 @@ func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.C
 	if probing(ctx) {
 		raw, err := sc.Scan(ctx, q)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, noTable(err, q)
 		}
 		defer raw.Close()
 		return raw.Columns(), nil, nil
@@ -1131,13 +1367,13 @@ func materializeFromSource(ctx context.Context, b tds.Backend, q *tds.Query) ([]
 	if q.FromSub != nil {
 		return runMaterialize(ctx, b, q.FromSub)
 	}
-	return scanJoinSide(ctx, b, &tds.Query{Database: q.Database, Schema: q.Schema, Table: q.Table})
+	return scanJoinSide(ctx, b, &tds.Query{Database: q.Database, Schema: q.Schema, Table: q.Table, Written: q.Written})
 }
 
 func scanTable(ctx context.Context, sc tds.Scanner, q *tds.Query) ([]catalog.Column, [][]any, error) {
 	raw, err := sc.Scan(ctx, q)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, noTable(err, q)
 	}
 	return materialize(raw)
 }

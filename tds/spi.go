@@ -13,6 +13,9 @@ import (
 // ErrUnsupported is returned when a statement needs a capability the backend does not implement.
 var ErrUnsupported = errors.New("tds: operation not supported by backend")
 
+// ErrNoTable is what a backend wraps in the error it returns for a table or a database it does not have, which the engine answers as SQL Server's Msg 208 with the name as the statement wrote it.
+var ErrNoTable = errors.New("tds: no such table")
+
 // TxModel describes how much transaction support a backend offers, declared via Caps.Tx.
 type TxModel int
 

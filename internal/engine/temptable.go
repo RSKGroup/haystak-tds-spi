@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -67,7 +66,7 @@ func (s *tempStore) insertRows(name string, cols []string, rows [][]any) (int64,
 	defer s.mu.Unlock()
 	t, ok := s.tables[normTemp(name)]
 	if !ok {
-		return 0, fmt.Errorf("invalid object name '%s'", name)
+		return 0, exec.InvalidObjectError(name)
 	}
 	for _, row := range rows {
 		t.rows = append(t.rows, t.mapRow(cols, row))
@@ -192,7 +191,7 @@ func splitTopList(s string) []string {
 func runTempQuery(s *tempStore, q *tds.Query) (tds.Rows, error) {
 	t, ok := s.get(q.Table)
 	if !ok {
-		return nil, fmt.Errorf("invalid object name '%s'", q.Table)
+		return nil, exec.InvalidObjectError(q.Table)
 	}
 	cols := append([]catalog.Column(nil), t.cols...)
 	data := make([][]any, len(t.rows))
