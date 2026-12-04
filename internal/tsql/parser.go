@@ -2120,6 +2120,11 @@ func (p *parser) literal() (any, error) {
 			return f, nil
 		}
 		if strings.Contains(t.text, ".") {
+			if _, _, plain := sqlvalue.ParseExact(t.text); plain {
+				if _, ok := sqlvalue.ParseDecimal(t.text); !ok {
+					return nil, &outOfRange{t.text}
+				}
+			}
 			f, err := strconv.ParseFloat(t.text, 64)
 			if err != nil {
 				return nil, err
@@ -2169,7 +2174,7 @@ func (e *floatRange) Error() string {
 }
 func (e *floatRange) SQLNumber() int { return 168 }
 
-// outOfRange is SQL Server's error 1007 for a number of more than 38 digits.
+// outOfRange is SQL Server's error 1007 for a number of more than 38 digits, written as it was written.
 type outOfRange struct{ text string }
 
 func (e *outOfRange) Error() string {

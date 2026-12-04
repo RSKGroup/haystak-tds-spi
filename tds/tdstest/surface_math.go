@@ -56,6 +56,7 @@ var mathCases = []Case{
 	{Name: "lit/int-past-an-int64-is-a-numeric", SQL: "SELECT 12345678901234567890", Check: checks(wantDecimal(20, 0), firstCol("12345678901234567890"))},
 	{Name: "lit/int-of-38-digits-is-a-numeric", SQL: "SELECT 99999999999999999999999999999999999999", Check: checks(wantDecimal(38, 0), firstCol("99999999999999999999999999999999999999"))},
 	{Name: "lit/int-of-39-digits-is-out-of-range", SQL: "SELECT 999999999999999999999999999999999999999", WantError: "The number '999999999999999999999999999999999999999' is out of the range for numeric representation (maximum precision 38)."},
+	{Name: "lit/point-of-40-digits-is-out-of-range", SQL: "SELECT 1234567890123456789012345678901234567890.5", WantError: "The number '1234567890123456789012345678901234567890.5' is out of the range for numeric representation (maximum precision 38)."},
 	{Name: "lit/int-of-38-nines-plus-one-overflows", SQL: "SELECT 99999999999999999999999999999999999999 + 1", WantError: "Arithmetic overflow error converting expression to data type numeric."},
 	{Name: "lit/exponent-1.5e0", SQL: "SELECT 1.5e0", Check: checks(wantType(types.Float64, ""), firstCol("1.5"))},
 	{Name: "lit/exponent-1e3-with-an-alias", SQL: "SELECT 1e3 AS a", Check: checks(wantCols("a"), wantType(types.Float64, ""), firstCol("1000"))},

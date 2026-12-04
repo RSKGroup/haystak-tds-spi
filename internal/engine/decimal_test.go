@@ -148,9 +148,11 @@ func TestADecimalErrorIsNotRaisedForANull(t *testing.T) {
 	}
 }
 
-func TestADecimalLiteralPastTheLimitsOfADecimalStaysAFloat(t *testing.T) {
-	rows := qry(t, "SELECT 123456789012345678901234567890.1234567890 + 1")
-	if _, ok := rows[0][0].(float64); !ok {
-		t.Errorf("a literal of more than 38 digits is %#v, want a float64 as before", rows[0][0])
+func TestADecimalLiteralPastTheLimitsOfADecimalIsError1007(t *testing.T) {
+	_, err := runToError("SELECT 123456789012345678901234567890.1234567890 + 1")
+	var num interface{ SQLNumber() int }
+	want := "The number '123456789012345678901234567890.1234567890' is out of the range for numeric representation (maximum precision 38)."
+	if err == nil || !errors.As(err, &num) || num.SQLNumber() != 1007 || err.Error() != want {
+		t.Errorf("a literal of 40 digits: error %v, want Msg 1007 %s", err, want)
 	}
 }
