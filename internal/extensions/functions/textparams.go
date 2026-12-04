@@ -5,7 +5,7 @@ package functions
 
 // textParams lists each string function's character-data arguments; a date passed there becomes text first, as CAST makes it.
 var textParams = map[string][]int{
-	"LEN": {0}, "DATALEN": nil, "UPPER": {0}, "LOWER": {0}, "LTRIM": {0, 1}, "RTRIM": {0, 1}, "TRIM": {AllArgs},
+	"LEN": {0}, "DATALEN": nil, "DATALENGTH": nil, "UPPER": {0}, "LOWER": {0}, "LTRIM": {0, 1}, "RTRIM": {0, 1}, "TRIM": {AllArgs},
 	"CONCAT": {AllArgs}, "CONCAT_WS": {AllArgs}, "REPLACE": {0, 1, 2}, "SUBSTRING": {0}, "QUOTENAME": {0, 1},
 	"CHARINDEX": {0, 1}, "LEFT": {0}, "RIGHT": {0}, "REPLICATE": {0}, "STUFF": {0, 3}, "REVERSE": {0},
 	"SPACE": nil, "ASCII": {0}, "CHAR": nil, "UNICODE": {0}, "NCHAR": nil, "PATINDEX": {0, 1},

@@ -5,6 +5,7 @@
 package fold
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 )
@@ -56,9 +57,13 @@ func Compare(a, b string) int {
 
 func Equal(a, b string) bool { return Compare(a, b) == 0 }
 
+// Value is v as it groups: a string folded and without its trailing spaces, a binary without its trailing zero bytes (SQL Server compares the shorter binary as if it were zero-padded), anything else as it is.
 func Value(v any) any {
-	if s, ok := v.(string); ok {
-		return Key(Pad(s))
+	switch x := v.(type) {
+	case string:
+		return Key(Pad(x))
+	case []byte:
+		return bytes.TrimRight(x, "\x00")
 	}
 	return v
 }

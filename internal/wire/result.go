@@ -32,6 +32,7 @@ const (
 	typeDECIMALN     = 0x6A
 	typeDATETIME2    = 0x2A
 	typeBIGVARBINARY = 0xA5
+	typeBIGBINARY    = 0xAD
 )
 
 // DecodeSQLBatch extracts the UCS-2 query text from a SQL_BATCH payload, skipping the
@@ -145,11 +146,18 @@ func typeInfo(t types.Type) []byte {
 	case types.Time:
 		return timeTypeInfo(t)
 	case types.Bytes:
+		if t.MaxLen < 0 {
+			return []byte{typeBIGVARBINARY, 0xFF, 0xFF} // varbinary(max) - values are PLP-encoded
+		}
 		maxBytes := 8000
 		if t.MaxLen > 0 && t.MaxLen < maxBytes {
 			maxBytes = t.MaxLen
 		}
-		out := []byte{typeBIGVARBINARY, 0, 0}
+		code := byte(typeBIGVARBINARY)
+		if strings.EqualFold(t.Name, "binary") {
+			code = typeBIGBINARY
+		}
+		out := []byte{code, 0, 0}
 		binary.LittleEndian.PutUint16(out[1:3], uint16(maxBytes))
 		return out
 	default:
@@ -207,6 +215,9 @@ func encodeValue(t types.Type, v any) []byte {
 	case types.Time:
 		return encodeTime(t, v)
 	case types.Bytes:
+		if t.MaxLen < 0 {
+			return encodePLPBytes(v)
+		}
 		return encodeVarbinary(v)
 	default:
 		if nvarcharIsMax(t) {
@@ -214,6 +225,25 @@ func encodeValue(t types.Type, v any) []byte {
 		}
 		return encodeNVarchar(v)
 	}
+}
+
+// encodePLPBytes encodes varbinary(max) as PLP, as encodePLPString does for nvarchar(max).
+func encodePLPBytes(v any) []byte {
+	b, ok := v.([]byte)
+	if !ok {
+		return []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF} // PLP_NULL
+	}
+	out := make([]byte, 8, 8+len(b)+len(b)/(1<<20)*4+8)
+	binary.LittleEndian.PutUint64(out[0:8], uint64(len(b)))
+	const chunk = 1 << 20
+	for off := 0; off < len(b); off += chunk {
+		end := min(off+chunk, len(b))
+		var cl [4]byte
+		binary.LittleEndian.PutUint32(cl[:], uint32(end-off))
+		out = append(out, cl[:]...)
+		out = append(out, b[off:end]...)
+	}
+	return append(out, 0, 0, 0, 0)
 }
 
 func encodeVarbinary(v any) []byte {

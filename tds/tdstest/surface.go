@@ -56,7 +56,7 @@ func allCases() []Case {
 	for _, group := range [][]Case{
 		stringCases, mathCases, datetimeCases, logicalCases, jsonCases, cryptoCases,
 		metadataCases, securityCases, systemCases, conversionCases, aggregateCases,
-		formatCases, windowCases, tvfCases, sysviewCases, infoschemaCases, procCases, languageCases, moneyCases,
+		formatCases, windowCases, tvfCases, sysviewCases, infoschemaCases, procCases, languageCases, moneyCases, binaryCases,
 	} {
 		all = append(all, group...)
 	}

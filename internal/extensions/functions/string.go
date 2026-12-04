@@ -23,7 +23,19 @@ func init() {
 		}
 		return nil
 	})
-	register("DATALEN", func(a []any) any { return int64(len(argStr(a, 0))) })
+	dataLength := func(a []any) any {
+		if len(a) > 0 {
+			if a[0] == nil {
+				return nil
+			}
+			if b, ok := a[0].([]byte); ok {
+				return int64(len(b))
+			}
+		}
+		return int64(len(argStr(a, 0)))
+	}
+	register("DATALEN", dataLength)
+	register("DATALENGTH", dataLength)
 	register("UPPER", func(a []any) any { return textFn(a, strings.ToUpper) })
 	register("LOWER", func(a []any) any { return textFn(a, strings.ToLower) })
 	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })

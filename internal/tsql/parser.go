@@ -4,6 +4,7 @@
 package tsql
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -889,6 +890,9 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		f, err := p.factor()
 		if err != nil {
 			return nil, err
+		}
+		if _, hex := f.Lit.([]byte); hex && f.Kind == tds.ValLit && f.LitType == nil {
+			return nil, &invalidOperator{"minus", "varbinary"}
 		}
 		if n, whole := f.Lit.(int64); whole && f.Dec == nil {
 			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // the minus of an int is the constant it names; a written 0 - n stays a subtraction
@@ -2107,7 +2111,7 @@ func (p *parser) literal() (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return negated(v), nil
+		return negated(v)
 	}
 	t := p.peek()
 	switch t.kind {
@@ -2135,12 +2139,8 @@ func (p *parser) literal() (any, error) {
 			}
 			return f, nil
 		}
-		if len(t.text) > 2 && (t.text[1] == 'x' || t.text[1] == 'X') {
-			n, err := strconv.ParseInt(t.text[2:], 16, 64)
-			if err != nil {
-				return nil, err
-			}
-			return n, nil
+		if len(t.text) >= 2 && (t.text[1] == 'x' || t.text[1] == 'X') {
+			return hexBytes(t.text[2:]), nil
 		}
 		n, err := strconv.ParseInt(t.text, 10, 64)
 		if err != nil {
@@ -2155,17 +2155,39 @@ func (p *parser) literal() (any, error) {
 // maxIntLiteralText is the longest an integer literal is written, zeros included, and still read as an int.
 const maxIntLiteralText = 11
 
-// negated is the minus of a number literal.
-func negated(v any) any {
-	switch x := v.(type) {
-	case int64:
-		return -x
-	case float64:
-		return -x
-	case sqlvalue.Decimal:
-		return x.Neg()
+// hexBytes is the varbinary a hex literal names: two digits a byte, an odd count read with a 0 in front, and 0x alone the empty one.
+func hexBytes(digits string) []byte {
+	if len(digits)%2 == 1 {
+		digits = "0" + digits
 	}
-	return v
+	out, _ := hex.DecodeString(digits)
+	if out == nil {
+		out = []byte{}
+	}
+	return out
+}
+
+// invalidOperator is SQL Server's error 403 for an operator written in front of a constant of a type it does not take.
+type invalidOperator struct{ op, typ string }
+
+func (e *invalidOperator) Error() string {
+	return "Invalid operator for data type. Operator equals " + e.op + ", type equals " + e.typ + "."
+}
+func (e *invalidOperator) SQLNumber() int { return 403 }
+
+// negated is the minus of a number literal.
+func negated(v any) (any, error) {
+	switch x := v.(type) {
+	case []byte:
+		return nil, &invalidOperator{"minus", "varbinary"}
+	case int64:
+		return -x, nil
+	case float64:
+		return -x, nil
+	case sqlvalue.Decimal:
+		return x.Neg(), nil
+	}
+	return v, nil
 }
 
 // isExponent is a number token with an exponent (1e3, 1.5E-2), which is a float; a hex literal is not.

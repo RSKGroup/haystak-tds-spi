@@ -66,10 +66,10 @@ func ratOf(d sqlvalue.Decimal) *big.Rat {
 	return new(big.Rat).SetFrac(d.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d.Scale())), nil))
 }
 
-// moneyPartner says a type is one a money meets as a money: a whole number, a bit, a text or another money.
+// moneyPartner says a type is one a money meets as a money: a whole number, a bit, a text, a binary or another money.
 func moneyPartner(t types.Type) bool {
 	switch t.Kind {
-	case types.Int8, types.Int16, types.Int32, types.Int64, types.Bool, types.String, types.Unknown:
+	case types.Int8, types.Int16, types.Int32, types.Int64, types.Bool, types.String, types.Unknown, types.Bytes:
 		return true
 	}
 	return moneyName(t) != ""
@@ -82,7 +82,11 @@ func moneyBinaryType(op string, lt, rt types.Type) (types.Type, bool) {
 		return types.Type{}, false
 	}
 	switch op {
-	case "+", "-", "*", "/", "%":
+	case "+", "-", "*", "/":
+	case "%":
+		if lt.Kind == types.Bytes || rt.Kind == types.Bytes {
+			return types.Type{}, false
+		}
 	default:
 		return types.Type{}, false
 	}

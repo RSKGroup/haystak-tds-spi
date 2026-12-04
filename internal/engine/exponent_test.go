@@ -27,8 +27,8 @@ func TestAnExponentLiteralIsAFloatColumnAndAFollowingNameIsAnAlias(t *testing.T)
 		{"SELECT x FROM (VALUES (1e3), (2.5e0)) v(x)", "x", "1000 ; 2.5", types.Float64},
 		{"SELECT CASE WHEN 1 = 1 THEN 5 ELSE 6 END", "", "5", types.Int32},
 		{"SELECT 3e2+1", "", "301", types.Float64},
-		{"SELECT 0x1e3", "", "483", types.Int32},
-		{"SELECT 0X1E, 0x1E", "", "30|30", types.Int32},
+		{"SELECT 0x1e3 + 0", "", "483", types.Int32},
+		{"SELECT 0X1E + 0, 0x1E + 0", "", "30|30", types.Int32},
 		{"SELECT 1e3 + 1 AS s, 1e3 * 2 AS m", "s", "1001|2000", types.Float64},
 	}
 	for _, c := range cases {

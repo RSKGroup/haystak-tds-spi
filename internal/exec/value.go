@@ -240,6 +240,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := moneyArithmetic(ve, l, r, env); ok {
 			return out, err
 		}
+		if out, ok, err := binaryArithmetic(ve, l, r, env); ok {
+			return out, err
+		}
 		if out, ok, err := decimalBinary(ve.Op, l, r, ve.Left, ve.Right, env); ok {
 			return out, err
 		}
@@ -280,6 +283,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			if err := textArgs(ve.Func, ve.Args, args, pos, env); err != nil {
 				return nil, err
 			}
+		}
+		if out, ok, err := binaryFunc(ve, args, env); ok {
+			return out, err
 		}
 		if out, ok, err := moneyFunc(ve, args, env); ok {
 			return out, err
@@ -962,6 +968,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				return decimalType(ve.Dec.Precision(), ve.Dec.Scale())
 			}
 			return types.Type{Kind: types.Float64}
+		case []byte:
+			return binaryLiteralType(n)
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCol:
@@ -973,6 +981,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
 		if t, ok := moneyBinaryType(ve.Op, moneySide(ve.Left, lt), moneySide(ve.Right, rt)); ok {
+			return t
+		}
+		if t, ok := binaryBinaryType(ve.Op, ve.Left, ve.Right, lt, rt); ok {
 			return t
 		}
 		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec && (lt.Kind == types.String || rt.Kind == types.String) {
@@ -1018,6 +1029,23 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Float64}
 		}
 		switch ve.Func {
+		case "SUBSTRING":
+			if len(ve.Args) == 3 {
+				if at := exprType(ve.Args[0], cols, idx); isBytes(at) {
+					return binarySubstringType(at, ve.Args[2])
+				}
+			}
+		case "HASHBYTES":
+			return binaryOf("varbinary", maxBinary)
+		case "COMPRESS", "DECOMPRESS":
+			return binaryOf("varbinary", binaryMax)
+		case "DATALENGTH":
+			if len(ve.Args) == 1 {
+				if at := exprType(ve.Args[0], cols, idx); isBytes(at) && at.MaxLen < 0 {
+					return types.Type{Kind: types.Int64}
+				}
+			}
+			return types.Type{Kind: types.Int32}
 		case "LEN", "DATALEN", "YEAR", "MONTH", "DAY":
 			return types.Type{Kind: types.Int64}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
@@ -1086,6 +1114,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
+			if ve.Func == "ISNULL" && len(ve.Args) == 2 && !isNullLit(ve.Args[0]) {
+				if t := exprType(ve.Args[0], cols, idx); isBytes(t) {
+					return t
+				}
+			}
 			if branches := branchesOf(ve); len(branches) > 0 {
 				t := exprType(branches[0], cols, idx)
 				for _, a := range branches[1:] {
@@ -1136,6 +1169,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast)}
 		case "DATETIME2", "TIME", "DATETIMEOFFSET":
 			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast), Scale: ve.CastLen}
+		case "VARBINARY", "BINARY":
+			return binaryCastType(ve)
 		}
 		if ve.CastLen > 0 {
 			return types.Type{Kind: types.String, MaxLen: ve.CastLen}
@@ -1236,6 +1271,8 @@ func valuesColType(data [][]any, i int) types.Type {
 			return decimalType(n.Precision(), n.Scale())
 		case bool:
 			return types.Type{Kind: types.Bool}
+		case []byte:
+			return binaryValuesType(data, i)
 		}
 		return types.Type{Kind: types.String, MaxLen: 4000}
 	}
@@ -1266,6 +1303,9 @@ func widerType(a, b types.Type) types.Type {
 	}
 	if b.Kind == types.Unknown {
 		return a
+	}
+	if isBytes(a) && isBytes(b) {
+		return binaryUnionType(a, b)
 	}
 	rank := func(k types.Kind) int {
 		switch k {
@@ -1322,6 +1362,9 @@ func toStr(v any) string {
 	}
 	if s, ok := v.(string); ok {
 		return s
+	}
+	if b, ok := v.([]byte); ok {
+		return binaryText(b, false)
 	}
 	return fmt.Sprintf("%v", v)
 }

@@ -110,6 +110,15 @@ func argInt(a []any, i int) (int64, bool) {
 		return int64(v), true
 	case sqlvalue.Decimal:
 		return int64(v.Float64()), true
+	case []byte:
+		var n uint32
+		for _, b := range v[max(len(v)-4, 0):] {
+			n = n<<8 | uint32(b)
+		}
+		if len(v) >= 4 {
+			return int64(int32(n)), true
+		}
+		return int64(n), true
 	}
 	return 0, false
 }

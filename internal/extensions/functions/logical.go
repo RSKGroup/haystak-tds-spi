@@ -4,6 +4,8 @@
 package functions
 
 import (
+	"bytes"
+
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
@@ -66,6 +68,9 @@ func eqVals(x, y any) bool {
 	case bool:
 		yv, ok := y.(bool)
 		return ok && xv == yv
+	case []byte:
+		yv, ok := y.([]byte)
+		return ok && bytes.Equal(xv, yv)
 	}
 	return x == y
 }

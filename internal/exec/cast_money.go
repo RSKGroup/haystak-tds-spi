@@ -43,6 +43,8 @@ func moneyFromValue(ve *tds.ValueExpr, v any, name string, env *Env) (*big.Int, 
 		units = u
 	case bool:
 		units = big.NewInt(int64(boolToInt(x)) * 10000)
+	case []byte:
+		return binaryMoneyUnits(x, small), true, nil
 	case int:
 		return moneyFromInt(ve, int64(x), name, env)
 	case int64:

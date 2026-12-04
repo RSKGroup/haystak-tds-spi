@@ -61,6 +61,9 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 	if !ok {
 		return v, nil
 	}
+	if isBytes(typ) {
+		return binaryChosen(v, typ, branch, e), nil
+	}
 	if name := moneyName(typ); name != "" {
 		return convertMoney(v, name, e.chosenIntTyped(idx, row, ve, branch))
 	}
@@ -149,14 +152,28 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		maxWhole            int
 		counted             int
 		money               string
+		bin                 *types.Type
+		texts               bool
 	)
 	for _, b := range branches {
 		if isNullLit(b) {
 			continue
 		}
+		if bt := t(b); isBytes(bt) {
+			switch {
+			case bin == nil:
+				bin = &bt
+			case ve.Kind == tds.ValFunc && ve.Func == "ISNULL":
+			default:
+				u := binaryUnionType(*bin, bt)
+				bin = &u
+			}
+			continue
+		}
 		kind, prec, scale, ok := numberOf(b, t)
 		if !ok {
 			if isText(b, t(b)) {
+				texts = true
 				continue
 			}
 			return types.Type{}, false, false
@@ -185,6 +202,10 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		}
 	}
 	switch {
+	case bin != nil && counted == 0 && !texts:
+		return *bin, national, true
+	case bin != nil && (texts || float || decimal || bit):
+		return types.Type{}, false, false // a binary beside these has errors and a text of its own, which this does not model
 	case counted == 0, bit && (decimal || float): // SQL Server counts a bit beside a decimal by rules of its own, which this does not model
 		return types.Type{}, false, false
 	case float && realOnly:
@@ -363,6 +384,9 @@ func toWholeType(v any, typ types.Type, narrowing bool, src string, national boo
 	switch x := v.(type) {
 	case bool:
 		return boolToInt(x), nil
+	case []byte:
+		c, _ := classOfKind(typ.Kind)
+		return binaryWhole(x, c), nil
 	case string:
 		return textnum.Whole(x, name, national)
 	case int64:
@@ -408,6 +432,8 @@ func chooseIndex(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 			return nil, &sqlError{257, "Implicit conversion from data type " + name + " to int is not allowed. Use the CONVERT function to run this query."}
 		}
 		return nil, &sqlError{206, "Operand type clash: " + name + " is incompatible with int"}
+	case []byte:
+		return binaryWhole(x, wcInt), nil
 	case string:
 		national := env != nil && nationalText([]*tds.ValueExpr{ve}, func(b *tds.ValueExpr) types.Type { return exprType(b, env.srcCols, env.srcIdx) })
 		return textnum.Whole(x, "int", national)

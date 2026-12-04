@@ -4,7 +4,6 @@
 package exec
 
 import (
-	"bytes"
 	"fmt"
 	"sort"
 	"strconv"
@@ -374,7 +373,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if uuidOperandOf(env, p.LeftExpr, p.Column) {
 			return guidIn(v, list)
 		}
-		return inTruth(v, list, p.CaseSensitive), nil
+		return inTruth(v, binaryWholeList(env, p, v, list), p.CaseSensitive), nil
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
@@ -415,6 +414,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
 			return truthFalse, err
 		}
+		v, rhs = binaryWholeOperands(env, p, v, rhs)
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
 }
@@ -562,6 +562,9 @@ func compareCS(a, b any, exact bool) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false
 	}
+	if c, ok, handled := cmpBinary(a, b); handled {
+		return c, ok
+	}
 	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a number/string coerces both to bit
 		ab, aok := boolish(a)
 		bb, bok := boolish(b)
@@ -616,10 +619,6 @@ func compareCS(a, b any, exact bool) (int, bool) {
 				return 0, true
 			}
 		}
-	case []byte:
-		if bv, ok := b.([]byte); ok {
-			return bytes.Compare(av, bv), true
-		}
 	}
 	// SQL Server converts the lower-precedence operand; it does not compare the two as text.
 	// Formatting both with %v and comparing the strings returned a CONFIDENT wrong answer:
@@ -667,17 +666,6 @@ func compareCoerced(a, b any, exact bool) (int, bool) {
 				return cmpTime(at, bt), true
 			}
 			return 0, false
-		}
-	}
-	// binary vs text compares the bytes, which is what the storage holds either way.
-	if ab, ok := a.([]byte); ok {
-		if s, ok := b.(string); ok {
-			return bytes.Compare(ab, []byte(s)), true
-		}
-	}
-	if bb, ok := b.([]byte); ok {
-		if s, ok := a.(string); ok {
-			return bytes.Compare([]byte(s), bb), true
 		}
 	}
 	return 0, false

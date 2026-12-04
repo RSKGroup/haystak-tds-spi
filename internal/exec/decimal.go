@@ -359,6 +359,11 @@ func DecimalCells(cols []catalog.Column, data [][]any) {
 func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRows [][][]any) ([]catalog.Column, error) {
 	out := append([]catalog.Column(nil), armCols[0]...)
 	for j := range out {
+		if t, ok := binaryUnion(armCols, j); ok {
+			t.Nullable = out[j].Type.Nullable
+			out[j].Type = t
+			continue
+		}
 		type digits struct{ prec, scale int }
 		per := make([]digits, len(armCols))
 		var decimals, floats, bits, texts, nationals, moneys int

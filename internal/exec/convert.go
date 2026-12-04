@@ -48,6 +48,15 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 	}
 	if v != nil {
+		if out, handled, err := binaryConvert(ve, v, style, env); handled {
+			if err != nil {
+				if ve.Try && !isNotAllowed(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			return out, nil
+		}
 		if out, handled, err := moneyConvert(ve, v, style, env); handled {
 			if err != nil {
 				if ve.Try && !isNotAllowed(err) {
@@ -285,13 +294,20 @@ func defaultText(t time.Time, typ string, scale int) string {
 	return s
 }
 
-// textArgs writes the date/time values and the money a string function takes as text (pos, or AllArgs) as CAST with no style would: a money has 2 decimals, and one a function takes no money for is error 8116.
+// textArgs writes the date/time values, the money and the binaries a string function takes as text (pos, or AllArgs) as CAST with no style would: a money has 2 decimals, and one a function takes no money for is error 8116; a binary is the text its bytes spell, which SUBSTRING keeps as bytes.
 func textArgs(fn string, exprs []*tds.ValueExpr, args []any, pos []int, env *Env) error {
 	for i, a := range args {
 		if i >= len(exprs) || (!slices.Contains(pos, i) && !slices.Contains(pos, functions.AllArgs)) {
 			continue
 		}
 		switch x := a.(type) {
+		case []byte:
+			if err := binaryTextArgError(fn, i, env.typeOf(exprs[i])); err != nil {
+				return err
+			}
+			if fn != "SUBSTRING" || i != 0 {
+				args[i] = binaryText(x, false)
+			}
 		case time.Time:
 			src, scale := temporalType(exprs[i], env)
 			args[i] = defaultText(x, src, scale)
