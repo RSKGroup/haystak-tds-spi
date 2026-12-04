@@ -47,4 +47,8 @@ var windowCases = []Case{
 	{Element: "win:SUM", Name: "win:SUM/a-bigint-is-a-bigint", SQL: "SELECT SUM(x) OVER () FROM (VALUES (CAST(5000000000 AS bigint)), (CAST(1 AS bigint))) v(x)", Check: checks(wantType(types.Int64, ""), firstCol("5000000001", "5000000001"))},
 	{Element: "win:SUM", Name: "win:SUM/a-running-int-sum-past-an-int-overflows", SQL: "SELECT SUM(x) OVER (ORDER BY id) FROM (VALUES (1, CAST(2147483647 AS int)), (2, CAST(1 AS int))) v(id, x)", WantError: "Arithmetic overflow error converting expression to data type int."},
 	{Element: "win:SUM", Name: "win:SUM/an-int-total-past-an-int-overflows", SQL: "SELECT SUM(x) OVER () FROM (VALUES (CAST(2147483647 AS int)), (CAST(1 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Element: "win:STDEV", SQL: "SELECT STDEV(x) OVER () FROM (VALUES (1), (2), (4), (8)) v(x)", Check: checks(wantType(types.Float64, ""), firstCol("3.095695936834452", "3.095695936834452", "3.095695936834452", "3.095695936834452"))},
+	{Element: "win:STDEVP", SQL: "SELECT STDEVP(x) OVER () FROM (VALUES (1), (2), (4), (8)) v(x)", Check: checks(wantType(types.Float64, ""), firstCol("2.680951323690902", "2.680951323690902", "2.680951323690902", "2.680951323690902"))},
+	{Element: "win:VAR", SQL: "SELECT VAR(x) OVER () FROM (VALUES (1), (2), (4), (8)) v(x)", Check: checks(wantType(types.Float64, ""), firstCol("9.583333333333334", "9.583333333333334", "9.583333333333334", "9.583333333333334"))},
+	{Element: "win:VARP", SQL: "SELECT VARP(x) OVER () FROM (VALUES (1), (2), (4), (8)) v(x)", Check: checks(wantType(types.Float64, ""), firstCol("7.1875", "7.1875", "7.1875", "7.1875"))},
 }
