@@ -41,7 +41,7 @@ func TestBuildErrorNumberIsOneTokenOfBuildErrors(t *testing.T) {
 // A recursive WITH that runs past its limit stops after the rows it sent: the rows, then an ERROR token for the error, then one DONE with the error bit that counts the rows.
 func TestBuildRowsThenErrorsSendsTheRowsBeforeTheError(t *testing.T) {
 	cols := []catalog.Column{{Name: "n", Type: types.Type{Kind: types.Int32}}}
-	out := BuildRowsThenErrors(cols, [][]any{{int32(1)}, {int32(2)}}, []ErrorToken{{530, "stop"}})
+	out := BuildRowsThenErrors(cols, [][]any{{int32(1)}, {int32(2)}}, []ErrorToken{{Number: 530, Msg: "stop"}})
 	rest := out[len(colMetadata(cols)):]
 	rows := 0
 	for len(rest) > 0 && rest[0] == tokenRow {
