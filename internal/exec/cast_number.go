@@ -32,6 +32,10 @@ func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err 
 		return castFloat(ve, v, "float", env)
 	case "REAL":
 		return castFloat(ve, v, "real", env)
+	case "MONEY":
+		return castMoney(ve, v, "money", env)
+	case "SMALLMONEY":
+		return castMoney(ve, v, "smallmoney", env)
 	}
 	return nil, false, nil
 }
@@ -115,14 +119,29 @@ func floatName(t types.Type) string {
 	return "float"
 }
 
-// floatText is a float as SQL Server writes it in error 232: 17 significant digits, then zeros to the decimal point, and 6 decimals.
+// floatText is a float as SQL Server writes it in error 232: its 17 significant digits (a tie goes down), cut to 6 decimals (a tie goes up), zeros where there are none.
 func floatText(x float64) string {
-	if math.Abs(x) < 1e17 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return strconv.FormatFloat(x, 'f', 6, 64)
 	}
-	mant, exp, _ := strings.Cut(strconv.FormatFloat(math.Abs(x), 'e', 16, 64), "e")
+	mant, exp, _ := strings.Cut(strconv.FormatFloat(math.Abs(x), 'e', 40, 64), "e")
 	e, _ := strconv.Atoi(exp)
-	out := strings.Replace(mant, ".", "", 1) + strings.Repeat("0", e-16) + ".000000"
+	all := strings.Replace(mant, ".", "", 1)
+	n, _ := new(big.Int).SetString(all[:17], 10)
+	if all[17] > '5' || all[17] == '5' && strings.Trim(all[18:], "0") != "" {
+		n.Add(n, big.NewInt(1))
+	}
+	scale := 16 - e
+	if scale > 6 {
+		cut := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale-6)), nil)
+		q, r := new(big.Int).QuoRem(n, cut, new(big.Int))
+		if r.Lsh(r, 1).Cmp(cut) >= 0 {
+			q.Add(q, big.NewInt(1))
+		}
+		n, scale = q, 6
+	}
+	n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(6-scale)), nil))
+	out := sqlvalue.FormatExact(n, 6)
 	if x < 0 {
 		out = "-" + out
 	}

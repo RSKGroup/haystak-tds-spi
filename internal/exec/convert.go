@@ -47,7 +47,7 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 	if v != nil {
 		if out, handled, err := castNumber(ve, v, env); handled {
 			if err != nil {
-				if ve.Try {
+				if ve.Try && !isNotAllowed(err) {
 					return nil, nil
 				}
 				return nil, err

@@ -120,6 +120,9 @@ func numberSource(ve *tds.ValueExpr, v any, env *Env) (float64, string) {
 		if floatOperandName(ve.Left, env) == "real" {
 			return x, "real"
 		}
+		if name := env.typeOf(ve.Left).Name; name == "money" || name == "smallmoney" {
+			return x, name
+		}
 		return x, "float"
 	}
 	return 0, ""
