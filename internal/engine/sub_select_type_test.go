@@ -11,6 +11,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/examples/inmem"
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
+	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
@@ -258,5 +259,64 @@ func TestTheTypeOfACorrelatedSubSelectReadsNoRowOfTheBackend(t *testing.T) {
 	}
 	if got := sqlTypeText(cols[1].Type) + " " + sqlTypeText(cols[2].Type) + " " + sqlTypeText(cols[3].Type); got != "bigint int bigint" {
 		t.Errorf("types %s, want bigint int bigint", got)
+	}
+}
+
+// A backend that counts the rows it reads and the aggregates it is asked for.
+type probeCounter struct {
+	*inmem.Backend
+	nexts *int
+	aggs  *int
+}
+
+func (c probeCounter) Capabilities() tds.Caps {
+	caps := c.Backend.Capabilities()
+	caps.Aggregate = true
+	return caps
+}
+
+func (c probeCounter) Scan(ctx context.Context, q *tds.Query) (tds.Rows, error) {
+	rs, err := c.Backend.Scan(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return countedRows{rs, c.nexts}, nil
+}
+
+func (c probeCounter) Aggregate(context.Context, *tds.Query) (tds.Rows, error) {
+	*c.aggs++
+	return nil, tds.ErrAggregateUnsupported
+}
+
+// The sub-queries inside the sub-select (a nested sub-select, a derived table, a join, an IN or an EXISTS in its WHERE, a set operation, an aggregate a backend could answer) are run for no row as well: the probe reads no row and asks for no aggregate.
+func TestTheTypeOfACorrelatedSubSelectReadsNothingInTheQueriesInsideIt(t *testing.T) {
+	const outer = " FROM (SELECT TOP 0 id, name FROM users) o"
+	cases := []struct{ item, want string }{
+		{"(SELECT (SELECT MAX(u.id) FROM users u WHERE u.name = o.name))", "bigint"},
+		{"(SELECT MAX(d.id) FROM (SELECT u.id FROM users u WHERE u.name = o.name) d)", "bigint"},
+		{"(SELECT MAX(a.id) FROM users a JOIN users b ON b.id = a.id WHERE a.name = o.name)", "bigint"},
+		{"(SELECT MAX(a.id) FROM users a LEFT JOIN users b ON b.id = a.id WHERE a.name = o.name)", "bigint"},
+		{"(SELECT MAX(u.id) FROM users u WHERE u.id IN (SELECT id FROM users) AND u.name = o.name)", "bigint"},
+		{"(SELECT MAX(u.id) FROM users u WHERE EXISTS (SELECT 1 FROM users v WHERE v.id = u.id) AND u.name = o.name)", "bigint"},
+		{"(SELECT MAX(u.id) FROM users u WHERE u.id = (SELECT MAX(v.id) FROM users v) AND u.name = o.name)", "bigint"},
+		{"(SELECT COUNT(*) FROM users u WHERE u.name = o.name)", "int"},
+		{"(SELECT MAX(u.id) FROM users u WHERE u.name = o.name UNION ALL SELECT MAX(v.id) FROM users v)", "bigint"},
+		{"(SELECT MAX(u.id) + (SELECT COUNT(*) FROM users v) FROM users u WHERE u.name = o.name)", "bigint"},
+	}
+	for _, c := range cases {
+		nexts, aggs := 0, 0
+		rs, err := engine.Query(context.Background(), probeCounter{inmem.New(), &nexts, &aggs}, "SELECT o.id, "+c.item+" AS v"+outer)
+		if err != nil {
+			t.Errorf("%s: %v", c.item, err)
+			continue
+		}
+		cols := rs.Columns()
+		n := len(collect(t, rs))
+		if nexts != 0 || aggs != 0 || n != 0 {
+			t.Errorf("%s: %d reads, %d aggregates and %d rows, want none of the three", c.item, nexts, aggs, n)
+		}
+		if got := sqlTypeText(cols[1].Type); got != c.want {
+			t.Errorf("%s: type %s, want %s", c.item, got, c.want)
+		}
 	}
 }
