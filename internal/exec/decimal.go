@@ -305,14 +305,21 @@ func cmpDecimalWith(d sqlvalue.Decimal, other any, sign int) (int, bool) {
 	return 0, false
 }
 
-// tzoffsetOfAColumn refuses DATEPART and DATENAME of tzoffset over anything that reads a column: a stored datetimeoffset holds UTC and not its source's offset, so an answer of 0 would be wrong against a source that stores one.
-func tzoffsetOfAColumn(ve *tds.ValueExpr) error {
+// tzoffsetOfAColumn refuses DATEPART and DATENAME of tzoffset over anything that reads a column: a stored datetimeoffset holds UTC and not its source's offset, so an answer of 0 would be wrong against a source that stores one; a date type that holds no tzoffset is left to error 9810.
+func tzoffsetOfAColumn(ve *tds.ValueExpr, env *Env) error {
 	if (ve.Func != "DATEPART" && ve.Func != "DATENAME") || len(ve.Args) != 2 || ve.Args[0].Kind != tds.ValLit {
 		return nil
 	}
 	word, _ := ve.Args[0].Lit.(string)
 	if part, ok := sqlvalue.DatePartName(word); !ok || part != "tzoffset" || !readsColumn(ve.Args[1]) {
 		return nil
+	}
+	fn := strings.ToLower(ve.Func)
+	if env != nil {
+		named := exprType(ve.Args[1], env.srcCols, env.srcIdx)
+		if typ := datePartType(fn, ve.Args[1], env); typ != "" && (named.Kind != types.Time || named.Name != "") && !datePartAllows(fn, typ, "tzoffset", 0) {
+			return nil
+		}
 	}
 	return &sqlError{9810, "The datepart tzoffset of a stored column is not answered: the column holds UTC and not the offset of its source, so 0 would be wrong where the source stores one."}
 }

@@ -276,7 +276,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			}
 			args[i] = v
 		}
-		if err := tzoffsetOfAColumn(ve); err != nil {
+		if err := tzoffsetOfAColumn(ve, env); err != nil {
 			return nil, err
 		}
 		if ve.Func == "ABS" {
@@ -293,7 +293,16 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if ve.Func == "FORMAT" {
 			return formatCall(ve, args, env)
 		}
-		if err := dateAddPart(ve, args, env); err != nil {
+		if ve.Func == "DATEADD" && len(args) == 3 {
+			var err error
+			if args[1], err = moneyAmount(ve.Args[1], args[1], env); err != nil {
+				return nil, err
+			}
+		}
+		if err := datePartError(ve, args, env); err != nil {
+			return nil, err
+		}
+		if err := fromPartsArgError(ve, args); err != nil {
 			return nil, err
 		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
@@ -316,6 +325,12 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		out := evalFunc(ve.Func, args, env)
 		if err, raised := out.(error); raised {
 			return nil, err
+		}
+		if ve.Func == "DATEADD" {
+			var err error
+			if out, err = dateAddResult(ve, args, out, env); err != nil {
+				return nil, err
+			}
 		}
 		if err := floatFuncError(ve.Func, args, out); err != nil {
 			return nil, err
@@ -1184,10 +1199,12 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				return types.Type{Kind: types.Time, Name: "datetime2", Scale: 7}
 			}
 			return types.Type{Kind: types.Time, Name: "datetime"}
-		case "EOMONTH", "DATEFROMPARTS":
+		case "EOMONTH":
 			return types.Type{Kind: types.Time, Name: "date"}
-		case "DATETIMEFROMPARTS":
-			return types.Type{Kind: types.Time, Name: "datetime"}
+		case "DATEFROMPARTS", "DATETIMEFROMPARTS", "SMALLDATETIMEFROMPARTS", "TIMEFROMPARTS", "DATETIME2FROMPARTS", "DATETIMEOFFSETFROMPARTS":
+			if name, scale, ok := fromPartsType(ve, nil); ok {
+				return types.Type{Kind: types.Time, Name: name, Scale: scale}
+			}
 		case "SYSDATETIMEOFFSET":
 			return types.Type{Kind: types.Time, Name: "datetimeoffset", Scale: 7}
 		case "TODATETIMEOFFSET", "SWITCHOFFSET":

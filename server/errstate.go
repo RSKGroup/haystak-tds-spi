@@ -18,13 +18,14 @@ var class15 = map[int]bool{
 
 var numberState = map[int]uint8{
 	137: 2, 195: 10, 206: 2, 234: 2, 235: 0, 242: 3, 257: 3, 260: 3, 292: 2, 293: 0, 294: 0, 295: 3, 447: 0, 535: 0,
-	8114: 5, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
+	1002: 2, 8114: 5, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
 }
 
 var (
 	state220 = map[string]uint8{"tinyint": 2, "smallint": 1, "smallmoney": 3}
 	state232 = map[string]uint8{"int": 3, "tinyint": 1}
 	state237 = map[string]uint8{"int": 1, "smallint": 2, "tinyint": 3, "smallmoney": 3}
+	state289 = map[string]uint8{"date": 1, "time": 2, "datetime": 3, "smalldatetime": 4, "datetime2": 5, "datetimeoffset": 6}
 	state536 = map[string]uint8{"left": 6, "right": 6, "substring": 8}
 )
 
@@ -79,8 +80,8 @@ func overflowState(msg string) uint8 {
 
 var (
 	addState   = map[string]uint8{"date": 1, "datetime": 0, "datetime2": 2, "datetimeoffset": 2, "smalldatetime": 3, "time": 1}
-	partState  = map[string]uint8{"date": 2, "datetime": 6, "time": 3}
-	nameState  = map[string]uint8{"date": 4, "datetime": 7, "time": 5}
+	partState  = map[string]uint8{"date": 2, "time": 3}
+	nameState  = map[string]uint8{"date": 4, "time": 5}
 	truncState = map[string]uint8{"date": 10, "datetime": 9, "datetime2": 11, "datetimeoffset": 11, "smalldatetime": 8, "time": 10}
 )
 
@@ -106,11 +107,11 @@ func datePartState(msg string) uint8 {
 		}
 		return stateOr(addState, typ, 1)
 	case "datepart":
-		return stateOr(partState, typ, 1)
+		return stateOr(partState, typ, 6)
 	case "datename":
-		return stateOr(nameState, typ, 1)
+		return stateOr(nameState, typ, 7)
 	case "datetrunc":
-		if part == "weekday" && (typ == "date") || part == "nanosecond" && typ == "time" {
+		if part == "weekday" && typ == "date" || typ == "time" && (part == "millisecond" || part == "microsecond" || part == "nanosecond") {
 			return 11
 		}
 		return stateOr(truncState, typ, 1)
@@ -134,6 +135,8 @@ func messageState(number int, msg string) uint8 {
 			return 2
 		}
 		return 1
+	case 289:
+		return stateOr(state289, lastWord(msg, "data type "), 1)
 	case 536:
 		return stateOr(state536, lastWord(msg, "to the "), 1)
 	case 8115:

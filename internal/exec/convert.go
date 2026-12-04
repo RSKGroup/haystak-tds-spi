@@ -334,8 +334,12 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 				return "datetimeoffset", scale
 			}
 			return "datetimeoffset", 7
-		case "DATEFROMPARTS", "EOMONTH":
+		case "EOMONTH":
 			return "date", 0
+		case "DATEFROMPARTS", "DATETIMEFROMPARTS", "SMALLDATETIMEFROMPARTS", "TIMEFROMPARTS", "DATETIME2FROMPARTS", "DATETIMEOFFSETFROMPARTS":
+			if name, scale, ok := fromPartsType(ve, env); ok {
+				return name, scale
+			}
 		case "DATEADD", "DATETRUNC":
 			if len(ve.Args) > 0 {
 				return temporalType(ve.Args[len(ve.Args)-1], env)
