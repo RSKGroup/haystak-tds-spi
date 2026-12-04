@@ -203,6 +203,9 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 	if err != nil {
 		return nil, err
 	}
+	if outCols, err = exec.UnionTimes(outCols, armCols, armSel, armRows); err != nil {
+		return nil, err
+	}
 	result := combineSetOps(armRows, ops)
 	return exec.Apply(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
 }

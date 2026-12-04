@@ -113,7 +113,11 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @x varchar(1); SET @x = 'zz'; SELECT @x", "SELECT 'z'"},
 		{"DECLARE @x varchar(max) = 'abc'; SELECT @x", "SELECT 'abc'"},
 		{"DECLARE @n int = 12345; SELECT @n", "SELECT 12345"},
-		{"DECLARE @x varchar(3) = NULL; SELECT @x", "SELECT NULL"},
+		{"DECLARE @x varchar(3) = NULL; SELECT @x", "SELECT CAST(NULL AS varchar(3))"},
+		{"DECLARE @x int = NULL; SELECT @x", "SELECT CAST(NULL AS int)"},
+		{"DECLARE @x decimal(10,2); SELECT @x", "SELECT CAST(NULL AS decimal(10,2))"},
+		{"DECLARE @x int = 5; SET @x = NULL; SELECT @x", "SELECT CAST(NULL AS int)"},
+		{"DECLARE @t TABLE (a int); SELECT 1", "SELECT 1"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)

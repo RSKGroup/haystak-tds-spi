@@ -28,7 +28,10 @@ func DeclaredTextType(typ string) (string, bool) {
 func fitDeclared(value, typ string) string {
 	cast, ok := DeclaredTextType(typ)
 	v := strings.TrimSpace(value)
-	if !ok || v == "" || strings.EqualFold(v, "NULL") {
+	if strings.EqualFold(v, "NULL") {
+		return typedNull(typ, cast, ok)
+	}
+	if !ok || v == "" {
 		return value
 	}
 	n, pad := declaredLength(cast)
@@ -91,3 +94,17 @@ func unquote(v string) (s, prefix string, ok bool) {
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// typedNull is a NULL variable as the NULL of its declared type, which a COALESCE or CASE of nothing else needs to have one; a type the engine does not cast to stays the bare NULL.
+func typedNull(typ, textCast string, isText bool) string {
+	if isText {
+		return "CAST(NULL AS " + textCast + ")"
+	}
+	t := strings.TrimSpace(typ)
+	switch strings.ToUpper(firstWord(strings.ReplaceAll(t, "(", " ("))) {
+	case "BIT", "TINYINT", "SMALLINT", "INT", "BIGINT", "DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "FLOAT", "REAL",
+		"DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "UNIQUEIDENTIFIER", "BINARY", "VARBINARY":
+		return "CAST(NULL AS " + t + ")"
+	}
+	return "NULL"
+}

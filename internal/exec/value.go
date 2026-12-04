@@ -1142,6 +1142,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
+			if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+				return t
+			}
 			if ve.Func == "ISNULL" && len(ve.Args) == 2 && !isNullLit(ve.Args[0]) {
 				if t := exprType(ve.Args[0], cols, idx); isBytes(t) {
 					return t
@@ -1162,6 +1165,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCase:
 		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			return t
+		}
+		if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 			return t
 		}
 		if len(ve.Whens) > 0 {

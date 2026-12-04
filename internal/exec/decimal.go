@@ -92,13 +92,13 @@ func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (a
 	b, bok := decimalOperand(r, right, env)
 	if text, isText := l.(string); isText && bok {
 		var err error
-		if a, err = textDecimal(text, b); err != nil {
+		if a, err = textDecimal(text, b, env.nationalOf(left)); err != nil {
 			return nil, true, err
 		}
 		aok = true
 	} else if text, isText := r.(string); isText && aok {
 		var err error
-		if b, err = textDecimal(text, a); err != nil {
+		if b, err = textDecimal(text, a, env.nationalOf(right)); err != nil {
 			return nil, true, err
 		}
 		bok = true
@@ -116,16 +116,24 @@ func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (a
 	return out, true, nil
 }
 
-// textDecimal reads a text beside a decimal as SQL Server does: as a number of the decimal's own type, rounded half away from zero to its scale; error 8114 for a text that is no number, 8115 for one that does not fit.
-func textDecimal(text string, like sqlvalue.Decimal) (sqlvalue.Decimal, error) {
-	unscaled, scale, ok := sqlvalue.ParseExact(strings.TrimSpace(text))
+// textDecimal reads a text beside a decimal as SQL Server does: as a number of the decimal's own type, rounded half away from zero to its scale, spaces around it ignored and no other white space; error 8114 for a text that is no number, 8115 for a sign alone or a number that does not fit.
+func textDecimal(text string, like sqlvalue.Decimal, national bool) (sqlvalue.Decimal, error) {
+	name := "varchar"
+	if national {
+		name = "nvarchar"
+	}
+	s := strings.Trim(text, " ")
+	if s == "+" || s == "-" {
+		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}
+	}
+	unscaled, scale, ok := sqlvalue.ParseExact(s)
 	if !ok {
-		return sqlvalue.Decimal{}, &sqlError{8114, "Error converting data type varchar to numeric."}
+		return sqlvalue.Decimal{}, &sqlError{8114, "Error converting data type " + name + " to numeric."}
 	}
 	r := new(big.Rat).SetFrac(unscaled, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil))
 	d, err := sqlvalue.CastRat(r, like.Precision(), like.Scale())
 	if err != nil {
-		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting varchar to data type numeric."}
+		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}
 	}
 	return d, nil
 }

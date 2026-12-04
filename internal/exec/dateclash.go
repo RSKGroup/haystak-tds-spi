@@ -207,6 +207,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := dateAddClash(ve); err != nil {
 			return err
 		}
+		if err := nullOnlyClash(ve); err != nil {
+			return err
+		}
 		if err := parseTarget(ve); err != nil {
 			return err
 		}

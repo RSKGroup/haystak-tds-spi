@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
@@ -167,7 +168,7 @@ digits:
 			break digits
 		}
 	}
-	if strings.Trim(s[i:], " \t\n\v\f\r ") != "" {
+	if strings.TrimFunc(s[i:], textnum.IsSpace) != "" {
 		return nil, false
 	}
 	f := frac.String()

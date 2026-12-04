@@ -83,6 +83,16 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 		return out, err
 	}
+	if text, isText := v.(string); isText && decimalKind(ve.Cast) {
+		out, err := textDecimal(text, sqlvalue.NewDecimal(new(big.Int), ve.CastPrec, ve.CastScale), env.nationalOf(ve.Left))
+		if err != nil && ve.Try {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
 	if decimalKind(ve.Cast) && v != nil {
 		out := convertDecimal(v, ve.CastPrec, ve.CastScale)
 		if out == nil && !ve.Try {
@@ -103,6 +113,14 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			return nil, err
 		}
 		return out, nil
+	}
+	if v != nil {
+		if err := castTextOverflow(ve, v, env); err != nil {
+			if ve.Try {
+				return nil, nil
+			}
+			return nil, err
+		}
 	}
 	return convertValue(v, ve.Cast, ve.CastLen, style), nil
 }
@@ -228,6 +246,14 @@ func declaredTime(t types.Type) (string, int, bool) {
 	return "", 0, false
 }
 
+// branchTime is the date or time type a CASE, COALESCE, ISNULL or CHOOSE answers, as the engine types its branches.
+func branchTime(ve *tds.ValueExpr, env *Env) (string, int, bool) {
+	if env == nil || env.plans == nil {
+		return "", 0, false
+	}
+	return declaredTime(env.typeOf(ve))
+}
+
 // temporalType is the SQL type a datetime-valued expression has, with its scale, for CAST's default text.
 func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 	if ve == nil {
@@ -255,6 +281,10 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 				}
 			}
 		}
+	case tds.ValCase:
+		if name, scale, ok := branchTime(ve, env); ok {
+			return name, scale
+		}
 	case tds.ValFunc:
 		switch ve.Func {
 		case "SYSDATETIME", "SYSUTCDATETIME":
@@ -276,7 +306,14 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 			if len(ve.Args) > 0 {
 				return temporalType(ve.Args[len(ve.Args)-1], env)
 			}
-		case "ISNULL", "COALESCE", "MIN", "MAX":
+		case "ISNULL", "COALESCE", "CHOOSE":
+			if name, scale, ok := branchTime(ve, env); ok {
+				return name, scale
+			}
+			if ve.Func != "CHOOSE" && len(ve.Args) > 0 {
+				return temporalType(ve.Args[0], env)
+			}
+		case "MIN", "MAX":
 			if len(ve.Args) > 0 {
 				return temporalType(ve.Args[0], env)
 			}

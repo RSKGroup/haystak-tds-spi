@@ -2105,6 +2105,23 @@ func (p *parser) literal() (any, error) {
 		p.next()
 		return nil, nil
 	}
+	if p.peek().kind != tString && strings.EqualFold(p.peek().text, "CAST") && p.peekN(1).kind == tLParen && strings.EqualFold(p.peekN(2).text, "NULL") && p.peekN(2).kind != tString {
+		p.next()
+		for depth := 0; ; { // a typed NULL, which batch writes for a NULL variable
+			t := p.next()
+			switch t.kind {
+			case tLParen:
+				depth++
+			case tRParen:
+				depth--
+			case tEOF:
+				return nil, fmt.Errorf("tsql: expected ) after CAST")
+			}
+			if depth == 0 {
+				return nil, nil
+			}
+		}
+	}
 	if p.peek().kind == tOp && p.peek().text == "-" && p.peekN(1).kind == tNumber {
 		p.next()
 		v, err := p.literal()
