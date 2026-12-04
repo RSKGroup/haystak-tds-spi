@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -2077,8 +2078,9 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
 		}
 		var vals []any
+		var exprs []*tds.ValueExpr
 		for {
-			v, err := p.literal()
+			v, ve, err := p.inMember()
 			if err != nil {
 				return nil, err
 			}
@@ -2086,6 +2088,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 				return nil, err
 			}
 			vals = append(vals, v)
+			exprs = append(exprs, ve)
 			if p.peek().kind != tComma {
 				break
 			}
@@ -2095,7 +2098,21 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			return nil, fmt.Errorf("tsql: expected ')' after IN list, got %q", p.peek().text)
 		}
 		p.next()
-		return wrap(mk(tds.OpIn, vals)), nil
+		if !slices.ContainsFunc(exprs, func(e *tds.ValueExpr) bool { return e != nil }) {
+			return wrap(mk(tds.OpIn, vals)), nil
+		}
+		eqs := make([]*tds.Expr, len(vals))
+		for i := range vals {
+			if exprs[i] != nil {
+				eqs[i] = mk(tds.OpEq, exprs[i])
+			} else {
+				eqs[i] = mk(tds.OpEq, vals[i])
+			}
+		}
+		if len(eqs) == 1 {
+			return wrap(eqs[0]), nil
+		}
+		return wrap(&tds.Expr{Or: eqs}), nil
 
 	case p.isKeyword("LIKE"):
 		p.next()
@@ -2183,6 +2200,20 @@ func boundValue(ve *tds.ValueExpr) any {
 		return ve.Lit
 	}
 	return ve
+}
+
+// inMember reads an IN list member: a plain literal (a backend can push it) or an expression.
+func (p *parser) inMember() (any, *tds.ValueExpr, error) {
+	start := p.pos
+	if v, err := p.literal(); err == nil && (p.peek().kind == tComma || p.peek().kind == tRParen || p.peekIs("COLLATE")) {
+		return v, nil, nil
+	}
+	p.pos = start
+	ve, err := p.valueExpr()
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, ve, nil
 }
 
 func (p *parser) literalList() ([]any, error) {

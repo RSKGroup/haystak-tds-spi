@@ -54,7 +54,7 @@ func TestANegativeNumberPastAnInt64IsADecimalInAnInList(t *testing.T) {
 }
 
 func TestAMinusBeforeNothingInAListStaysAnError(t *testing.T) {
-	for _, sql := range []string{"SELECT x FROM t WHERE x IN (-)", "SELECT x FROM t WHERE x IN (-'a')", "SELECT x FROM t WHERE x IN (-, 3)"} {
+	for _, sql := range []string{"SELECT x FROM t WHERE x IN (-)", "SELECT x FROM t WHERE x IN (-, 3)"} {
 		if _, err := Parse(sql); err == nil {
 			t.Errorf("%s: parsed, want an error", sql)
 		}

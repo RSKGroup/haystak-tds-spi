@@ -21,7 +21,6 @@ var gatewayDrift = map[string]string{
 	"a real divided by money":                                                    "a real is carried as a double, so a real beside a number keeps a double's digits where SQL Server keeps a real's",
 	"a real divided by smallmoney":                                               "a real is carried as a double, so a real beside a number keeps a double's digits where SQL Server keeps a real's",
 	"money plus a uniqueidentifier is 402":                                       "a uniqueidentifier is typed as text, so a money beside it reads it as an amount where SQL Server stops with the type clash",
-	"money in a list of money":                                                   "an IN list holds literals only in the gateway's parser, so a CAST in it is refused where SQL Server evaluates it",
 	"money compared with a date is 402":                                          "a comparison of a number with a date is not refused, where SQL Server stops with the type clash",
 	"hex: 0x10 + N'a'":                                                           "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
 	"hex: CASE WHEN 0x4100 = N'A' THEN 'y' ELSE 'n' END":                         "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
