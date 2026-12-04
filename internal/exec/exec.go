@@ -590,7 +590,10 @@ func satisfies(op tds.Op, c int) bool {
 
 func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool {
 	for _, o := range order {
-		i := idx[o.Column]
+		i, ok := resolveCol(idx, o.Column)
+		if !ok {
+			continue
+		}
 		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
 		if c == 0 {
 			continue
