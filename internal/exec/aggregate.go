@@ -367,6 +367,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 			return nil, err
 		}
 	}
+	var sortedKeys [][]any
 	if len(q.OrderBy) > 0 {
 		keys := make([][]any, len(rowsOut))
 		for i, ar := range rowsOut {
@@ -398,8 +399,10 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 			return false
 		})
 		sorted := make([]aggregated, len(rowsOut))
+		sortedKeys = make([][]any, len(rowsOut))
 		for i, p := range perm {
 			sorted[i] = rowsOut[p]
+			sortedKeys[i] = keys[p]
 		}
 		rowsOut = sorted
 	}
@@ -408,7 +411,18 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	for i, ar := range rowsOut {
 		out[i] = ar.row
 	}
-	out = paginate(out, q.Offset, effLimit(q, len(out)))
+	limit := effLimit(q, len(out))
+	if q.WithTies && sortedKeys != nil {
+		limit = withTies(limit, len(out), func(i, j int) bool {
+			for t, o := range q.OrderBy {
+				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive, uuidOperandOf(env, nil, o.Column)) != 0 {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	out = paginate(out, q.Offset, limit)
 	return &memRows{cols: outCols, data: out}, nil
 }
 

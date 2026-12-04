@@ -285,7 +285,10 @@ type Query struct {
 	OrderBy      []OrderItem
 	Limit        int
 	LimitPercent bool
-	LimitTop     bool // Limit came from TOP, which belongs to this SELECT; OFFSET ... FETCH limits a whole set operation
+	LimitTop     bool       // Limit came from TOP, which belongs to this SELECT; OFFSET ... FETCH limits a whole set operation
+	LimitExpr    *ValueExpr // TOP (expression) that is not a whole number written out; the engine reads it into Limit before the query runs
+	LimitPct     float64    // the percent of TOP (...) PERCENT when it is not a whole number; Limit is then its ceiling
+	WithTies     bool       // TOP ... WITH TIES: the rows that tie the last one on the ORDER BY come too
 	Offset       int
 	Union        *Query            // next SELECT in a UNION/INTERSECT/EXCEPT chain (nil if none)
 	SetOp        SetOp             // junction operation to Union

@@ -37,6 +37,9 @@ func (p *parser) syntaxNear() error {
 		t = p.toks[p.pos-1]
 	}
 	near := t.text
+	if t.kind == tNumber && len(near) > 2 && strings.EqualFold(near[:2], "0x") { // SQL Server shows a hex literal in lower case, with an even count of digits
+		near = "0x" + strings.Repeat("0", len(near)%2) + strings.ToLower(near[2:])
+	}
 	if t.kind == tOp && len(near) == 2 { // SQL Server reads != <> <= >= as two tokens: the error names the first, or the last when the text ends there
 		near = near[:1]
 		if end {
