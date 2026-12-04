@@ -63,6 +63,8 @@ var mathCases = []Case{
 	{Name: "float/past-a-double-overflows", SQL: "SELECT 1e308 * 10", WantError: "Arithmetic overflow error converting expression to data type float."},
 	{Name: "float/divided-by-zero", SQL: "SELECT 1e3 / 0", WantError: "Divide by zero error encountered."},
 	{Name: "float/sqrt-of-a-negative", SQL: "SELECT SQRT(-4)", WantError: "An invalid floating point operation occurred."},
+	{Name: "lit/leading-point-is-a-numeric", SQL: "SELECT .5", Check: checks(wantDecimal(1, 1), firstCol("0.5"))},
+	{Name: "lit/leading-point-with-an-exponent-is-a-float", SQL: "SELECT .5e1", Check: checks(wantType(types.Float64, ""), firstCol("5"))},
 	{Name: "lit/exponent-1.5e0", SQL: "SELECT 1.5e0", Check: checks(wantType(types.Float64, ""), firstCol("1.5"))},
 	{Name: "lit/exponent-1e3-with-an-alias", SQL: "SELECT 1e3 AS a", Check: checks(wantCols("a"), wantType(types.Float64, ""), firstCol("1000"))},
 	{Name: "lit/exponent-1E-2", SQL: "SELECT 1E-2", Want: []any{approx(0.01)}},

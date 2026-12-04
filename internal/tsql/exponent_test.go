@@ -5,6 +5,7 @@ package tsql
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -79,6 +80,78 @@ func TestAnExponentLiteralPastADoubleIsError168(t *testing.T) {
 		want := "The floating point value '" + text + "' is out of the range of computer representation (8 bytes)."
 		if err == nil || !errors.As(err, &num) || num.SQLNumber() != 168 || err.Error() != want {
 			t.Errorf("%s: error %v, want Msg 168 %s", sql, err, want)
+		}
+	}
+}
+
+// A point followed by a digit starts a number, unless a name comes before it: t.5 is a name, a point and a number.
+func TestANumberMayStartWithAPoint(t *testing.T) {
+	for sql, want := range map[string]string{
+		"SELECT .5":                  "SELECT|.5",
+		"SELECT .5e1":                "SELECT|.5e1",
+		"SELECT .5E-1 AS a":          "SELECT|.5E-1|AS|a",
+		"SELECT -.5":                 "SELECT|-|.5",
+		"SELECT 1+.5":                "SELECT|1|+|.5",
+		"SELECT (.25)":               "SELECT|(|.25|)",
+		"SELECT x FROM t WHERE x=.5": "SELECT|x|FROM|t|WHERE|x|=|.5",
+		"SELECT a,.5":                "SELECT|a|,|.5",
+		"SELECT a.b":                 "SELECT|a|.|b",
+		"SELECT [a].b":               "SELECT|a|.|b",
+		"SELECT .5e":                 "SELECT|.5|e",
+		"SELECT .a":                  "SELECT|.|a",
+		"SELECT .":                   "SELECT|.",
+		"SELECT a.5":                 "SELECT|a|.|5",
+		"SELECT 1.5":                 "SELECT|1.5",
+		"SELECT .5.3":                "SELECT|.5|.3",
+	} {
+		if got := tokenTexts(t, sql); got != want {
+			t.Errorf("%s: tokens %s, want %s", sql, got, want)
+		}
+	}
+}
+
+func TestANumberThatStartsWithAPointIsADecimalOrAFloat(t *testing.T) {
+	for sql, want := range map[string]string{
+		"SELECT .5":    "numeric(1) 0.5",
+		"SELECT .50":   "numeric(2) 0.50",
+		"SELECT .0":    "numeric(1) 0.0",
+		"SELECT .5e1":  "float 5",
+		"SELECT .5E-1": "float 0.05",
+		"SELECT -.5":   "numeric(1) -0.5",
+	} {
+		ve := selectLiteral(t, sql)
+		got := "float " + strings.TrimRight(strings.TrimRight(strconv.FormatFloat(floatOf(ve.Lit), 'f', -1, 64), "0"), ".")
+		if ve.Dec != nil {
+			got = "numeric(" + strconv.Itoa(ve.Dec.Precision()) + ") " + ve.Dec.String()
+		}
+		if got != want {
+			t.Errorf("%s: %s, want %s", sql, got, want)
+		}
+	}
+}
+
+func floatOf(v any) float64 {
+	f, _ := v.(float64)
+	return f
+}
+
+func TestAPointWithNoDigitAfterItIsNotANumber(t *testing.T) {
+	for sql, kind := range map[string]tokKind{"SELECT .a": tDot, "SELECT a.b": tDot, "SELECT a.5": tDot, "SELECT .": tDot} {
+		toks, err := lex(sql)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		found := false
+		for _, tk := range toks {
+			if tk.text == "." {
+				found = true
+				if tk.kind != kind {
+					t.Errorf("%s: the point is token kind %v, want %v", sql, tk.kind, kind)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: no point token", sql)
 		}
 	}
 }
