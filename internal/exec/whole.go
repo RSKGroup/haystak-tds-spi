@@ -61,6 +61,17 @@ func kindOfClass(c wholeClass) types.Kind {
 	return types.Int64
 }
 
+// wholeClassOf is classOfKind, and for % a bit and a text too, which take the class of the whole number beside them (the smallest, tinyint, beside none).
+func wholeClassOf(op string, k types.Kind) (wholeClass, bool) {
+	if c, ok := classOfKind(k); ok {
+		return c, true
+	}
+	if op == "%" && (k == types.Bool || k == types.String) {
+		return wcTiny, true
+	}
+	return 0, false
+}
+
 // literalValue is the number an integer literal stands for; false for any other expression.
 func literalValue(ve *tds.ValueExpr) (int64, bool) {
 	if ve.Kind != tds.ValLit || ve.LitType != nil {
@@ -85,7 +96,9 @@ func (e *Env) classOf(ve *tds.ValueExpr) wholeClass {
 		return c.(wholeClass)
 	}
 	class := wcBig
-	if c, ok := classOfKind(exprType(ve, e.srcCols, e.srcIdx).Kind); ok {
+	if k := exprType(ve, e.srcCols, e.srcIdx).Kind; k == types.Bool {
+		class = wcTiny
+	} else if c, ok := classOfKind(k); ok {
 		class = c
 	}
 	e.plans.ops.Store(ve, class)

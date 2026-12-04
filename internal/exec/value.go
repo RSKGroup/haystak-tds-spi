@@ -5,6 +5,7 @@ package exec
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -229,6 +230,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		return row[i], nil
 	case tds.ValBinary:
+		ve = arithCast(ve, env)
 		l, err := evalValue(idx, row, ve.Left, env)
 		if err != nil {
 			return nil, err
@@ -239,6 +241,15 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		if out, ok, err := moneyArithmetic(ve, l, r, env); ok {
 			return out, err
+		}
+		if out, ok, err := negateValue(ve, r, env); ok {
+			return out, err
+		}
+		if ve.Op == "%" {
+			var err error
+			if l, r, err = moduloConvert(ve, l, r, env); err != nil {
+				return nil, err
+			}
 		}
 		if out, ok, err := binaryArithmetic(ve, l, r, env); ok {
 			return out, err
@@ -279,6 +290,12 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				return nil, err
 			}
 		}
+		if ve.Func == "FORMAT" {
+			return formatCall(ve, args, env)
+		}
+		if err := dateAddPart(ve, args, env); err != nil {
+			return nil, err
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			if err := textArgs(ve.Func, ve.Args, args, pos, env); err != nil {
 				return nil, err
@@ -290,12 +307,21 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := moneyFunc(ve, args, env); ok {
 			return out, err
 		}
+		if out, ok, err := mathFunc(ve, args, env); ok {
+			return out, err
+		}
+		if err := floatArgs(ve, args, env); err != nil {
+			return nil, err
+		}
 		out := evalFunc(ve.Func, args, env)
 		if err, raised := out.(error); raised {
 			return nil, err
 		}
 		if err := floatFuncError(ve.Func, args, out); err != nil {
 			return nil, err
+		}
+		if n, whole := out.(int64); whole && ve.Func == "DATEDIFF" && (n < math.MinInt32 || n > math.MaxInt32) {
+			return nil, errDatediffOverflow
 		}
 		if ve.Func == "ISNULL" || ve.Func == "COALESCE" || ve.Func == "CHOOSE" {
 			return env.chosen(idx, row, ve, out, nil)
@@ -432,7 +458,7 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 		t, tok = r.(time.Time)
 		timeSide, numSide, n = ve.Right, ve.Left, l
 	}
-	f, nok := toFloatOk(n)
+	f, nok := dayCount(n)
 	if !tok || !nok {
 		return nil, false, nil
 	}
@@ -444,14 +470,23 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	if ve.Op == "-" {
 		f = -f
 	}
-	res, derr := sqlvalue.AddDays(t, f)
-	if derr != nil {
-		return nil, true, nil
+	small := name == "smalldatetime"
+	ticks, ok := daysTicks(f)
+	if !ok {
+		return nil, true, overflowTo(datetimeKind(small))
 	}
-	if name == "smalldatetime" {
-		res = sqlvalue.RoundTime(res, "smalldatetime", 0)
+	res, err := ticksTime(datetimeTicks(t)+ticks, small)
+	if err != nil {
+		return nil, true, overflowTo(datetimeKind(small))
 	}
 	return res, true, nil
+}
+
+func datetimeKind(small bool) string {
+	if small {
+		return "smalldatetime"
+	}
+	return "datetime"
 }
 
 // typeName is the SQL name of a number type, "" for any other.
@@ -938,11 +973,18 @@ func castValue(v any, typ string) any {
 	return v
 }
 
+// dayCountType says a type is one a datetime counts days in: a number or a bit.
+func dayCountType(t types.Type) bool {
+	switch t.Kind {
+	case types.Int8, types.Int16, types.Int32, types.Int64, types.Float64, types.Decimal, types.Bool:
+		return true
+	}
+	return false
+}
+
 // plusDaysType is the type of datetime + n, n + datetime and datetime - n: the date's own type.
 func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
-	number := func(t types.Type) bool {
-		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64 || t.Kind == types.Decimal
-	}
+	number := dayCountType
 	switch {
 	case lt.Kind == types.Time && number(rt) && (op == "+" || op == "-"):
 		return lt, true
@@ -957,6 +999,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValLit:
 		if ve.LitType != nil {
 			return *ve.LitType
+		}
+		if ve.National {
+			return nationalText255
 		}
 		switch n := ve.Lit.(type) {
 		case nil:
@@ -991,8 +1036,18 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValBinary:
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
+		if arithOp(ve.Op) && (lt.Kind == types.Bool || lt.Kind == types.String || rt.Kind == types.Bool || rt.Kind == types.String) {
+			if c := arithCast(ve, &Env{srcCols: cols, srcIdx: idx, plans: &typePlans{}}); c != ve {
+				return exprType(c, cols, idx)
+			}
+		}
 		if t, ok := moneyBinaryType(ve.Op, moneySide(ve.Left, lt), moneySide(ve.Right, rt)); ok {
 			return t
+		}
+		if ve.Unary {
+			if t, ok := negateType(rt); ok {
+				return t
+			}
 		}
 		if t, ok := binaryBinaryType(ve.Op, ve.Left, ve.Right, lt, rt); ok {
 			return t
@@ -1001,6 +1056,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return decimalType(p, s)
 		}
 		if ve.Op == "+" && lt.Kind == types.String {
+			if isNationalType(lt) || rt.Kind == types.String && isNationalType(rt) {
+				return nationalText255
+			}
 			return types.Type{Kind: types.String, MaxLen: 255}
 		}
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
@@ -1013,10 +1071,13 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return decimalType(p, s)
 		}
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
+			if realArithmetic(lt, rt) {
+				return types.Type{Kind: types.Float64, Name: "real"}
+			}
 			return types.Type{Kind: types.Float64}
 		}
-		if lc, ok := classOfKind(lt.Kind); ok {
-			if rc, ok := classOfKind(rt.Kind); ok {
+		if lc, ok := wholeClassOf(ve.Op, lt.Kind); ok {
+			if rc, ok := wholeClassOf(ve.Op, rt.Kind); ok {
 				return types.Type{Kind: kindOfClass(max(lc, rc))}
 			}
 		}
@@ -1031,8 +1092,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				if t, ok := moneyFunctionType(ve.Func, at); ok {
 					return t
 				}
-				if at.Kind == types.Float64 {
-					return at
+				if t, ok := mathFuncType(ve.Func, at); ok {
+					return t
 				}
 			}
 		}
@@ -1046,18 +1107,38 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 					return binarySubstringType(at, ve.Args[2])
 				}
 			}
+			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+				return nationalText255
+			}
 		case "HASHBYTES":
 			return binaryOf("varbinary", maxBinary)
 		case "COMPRESS", "DECOMPRESS":
 			return binaryOf("varbinary", binaryMax)
-		case "DATALENGTH":
-			if len(ve.Args) == 1 {
-				if at := exprType(ve.Args[0], cols, idx); isBytes(at) && at.MaxLen < 0 {
-					return types.Type{Kind: types.Int64}
-				}
+		case "DATALENGTH", "LEN":
+			if len(ve.Args) == 1 && isMaxValue(ve.Args[0], exprType(ve.Args[0], cols, idx)) {
+				return types.Type{Kind: types.Int64}
 			}
 			return types.Type{Kind: types.Int32}
-		case "LEN", "DATALEN", "YEAR", "MONTH", "DAY":
+		case "CHARINDEX", "PATINDEX":
+			if len(ve.Args) > 1 && isMaxValue(ve.Args[1], exprType(ve.Args[1], cols, idx)) {
+				return types.Type{Kind: types.Int64}
+			}
+			return types.Type{Kind: types.Int32}
+		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY":
+			return types.Type{Kind: types.Int32}
+		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
+			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+				return nationalText255
+			}
+		case "CONCAT", "CONCAT_WS":
+			for _, a := range ve.Args {
+				if isNationalType(exprType(a, cols, idx)) {
+					return nationalText255
+				}
+			}
+		case "NCHAR", "FORMAT":
+			return nationalText255
+		case "DATALEN":
 			return types.Type{Kind: types.Int64}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
 			return types.Type{Kind: types.Int32}
@@ -1077,6 +1158,8 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 					return t
 				}
 			}
+		case "NEWID", "NEWSEQUENTIALID":
+			return types.Type{Kind: types.UUID}
 		case "GETDATE", "GETUTCDATE":
 			return types.Type{Kind: types.Time, Name: "datetime"}
 		case "SYSDATETIME", "SYSUTCDATETIME":
@@ -1107,22 +1190,15 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: "datetimeoffset", Scale: scale}
 		case "DATEPART":
 			return types.Type{Kind: types.Int32}
-		case "DATEDIFF", "DATEDIFF_BIG":
+		case "DATEDIFF":
+			return types.Type{Kind: types.Int32}
+		case "DATEDIFF_BIG":
 			return types.Type{Kind: types.Int64}
-		case "ABS":
-			if len(ve.Args) == 1 {
-				t := exprType(ve.Args[0], cols, idx)
-				if t.Kind == types.Int8 || t.Kind == types.Int16 {
-					return types.Type{Kind: types.Int32}
-				}
-				return t
-			}
-		case "ROUND", "SIGN", "POWER":
-			if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
-				return decimalType(p, s)
-			}
 		case "ISNULL", "COALESCE", "CHOOSE":
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+				return t
+			}
+			if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
 			if ve.Func == "ISNULL" && len(ve.Args) == 2 && !isNullLit(ve.Args[0]) {
@@ -1134,6 +1210,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				t := exprType(branches[0], cols, idx)
 				for _, a := range branches[1:] {
 					t = widerType(t, exprType(a, cols, idx))
+				}
+				if ve.Func != "ISNULL" && t.Kind == types.String && nationalBranch(branches, cols, idx) {
+					return nationalText255
 				}
 				return t
 			}
@@ -1147,8 +1226,14 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 			return t
 		}
+		if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			return t
+		}
 		if len(ve.Whens) > 0 {
-			return exprType(ve.Whens[0].Result, cols, idx)
+			if t := exprType(ve.Whens[0].Result, cols, idx); t.Kind != types.String || !nationalBranch(branchesOf(ve), cols, idx) {
+				return t
+			}
+			return nationalText255
 		}
 		if ve.Else != nil {
 			return exprType(ve.Else, cols, idx)
@@ -1182,11 +1267,18 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: strings.ToLower(ve.Cast), Scale: ve.CastLen}
 		case "VARBINARY", "BINARY":
 			return binaryCastType(ve)
+		case "UNIQUEIDENTIFIER":
+			return types.Type{Kind: types.UUID}
+		}
+		name := ""
+		switch ve.Cast {
+		case "NVARCHAR", "NCHAR", "NTEXT":
+			name = strings.ToLower(ve.Cast)
 		}
 		if ve.CastLen > 0 {
-			return types.Type{Kind: types.String, MaxLen: ve.CastLen}
+			return types.Type{Kind: types.String, MaxLen: ve.CastLen, Name: name}
 		}
-		return types.Type{Kind: types.String, MaxLen: 255}
+		return types.Type{Kind: types.String, MaxLen: 255, Name: name}
 	}
 	return types.Type{Kind: types.String, MaxLen: 255}
 }
@@ -1304,6 +1396,16 @@ func timeScale(t types.Type) int {
 		return t.Scale
 	}
 	return 7
+}
+
+// nationalBranch says a branch of a CASE, COALESCE or CHOOSE is an nvarchar, an nchar or an ntext, which outranks a varchar branch.
+func nationalBranch(branches []*tds.ValueExpr, cols []catalog.Column, idx map[string]int) bool {
+	for _, b := range branches {
+		if t := exprType(b, cols, idx); t.Kind == types.String && isNationalType(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // widerType returns the higher-precedence type for ISNULL/COALESCE, following SQL numeric promotion

@@ -113,7 +113,18 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @x varchar(1); SET @x = 'zz'; SELECT @x", "SELECT 'z'"},
 		{"DECLARE @x varchar(max) = 'abc'; SELECT @x", "SELECT 'abc'"},
 		{"DECLARE @n int = 12345; SELECT @n", "SELECT 12345"},
-		{"DECLARE @x varchar(3) = NULL; SELECT @x", "SELECT NULL"},
+		{"DECLARE @x varchar(3) = NULL; SELECT @x", "SELECT CAST(NULL AS varchar(3))"},
+		{"DECLARE @x int = NULL; SELECT @x", "SELECT CAST(NULL AS int)"},
+		{"DECLARE @x decimal(10,2); SELECT @x", "SELECT CAST(NULL AS decimal(10,2))"},
+		{"DECLARE @x int = 5; SET @x = NULL; SELECT @x", "SELECT CAST(NULL AS int)"},
+		{"DECLARE @t TABLE (a int); SELECT 1", "SELECT 1"},
+		{"DECLARE @g uniqueidentifier = '6f9619ff-8b86-d011-b42d-00c04fc964ff'; SELECT @g", "SELECT CAST(('6f9619ff-8b86-d011-b42d-00c04fc964ff') AS uniqueidentifier)"},
+		{"DECLARE @g uniqueidentifier; SELECT @g", "SELECT CAST(NULL AS uniqueidentifier)"},
+		{"DECLARE @g uniqueidentifier = NULL; SET @g = '6f9619ff-8b86-d011-b42d-00c04fc964ff'; SELECT @g", "SELECT CAST(('6f9619ff-8b86-d011-b42d-00c04fc964ff') AS uniqueidentifier)"},
+		{"DECLARE @r real = 0.1; SELECT @r", "SELECT CAST((0.1) AS real)"},
+		{"DECLARE @r REAL; SELECT @r", "SELECT CAST(NULL AS REAL)"},
+		{"DECLARE @r real = NULL; SET @r = 1234.5678; SELECT @r + 1", "SELECT CAST((1234.5678) AS real) + 1"},
+		{"DECLARE @f float = 0.1; SELECT @f", "SELECT 0.1"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)

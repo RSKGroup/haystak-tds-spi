@@ -84,6 +84,9 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 			return typedOperandName(*ve.LitType, "varchar")
 		}
 		if _, text := ve.Lit.(string); text {
+			if ve.National {
+				return "nvarchar", true
+			}
 			return "varchar", true
 		}
 	case tds.ValCast:
@@ -160,6 +163,73 @@ func incompatible(ve *tds.ValueExpr, timeName, other string, timeFirst bool) err
 	return &sqlError{402, "The data types " + l + " and " + r + " are incompatible in the " + operatorVerb(ve.Op) + " operator."}
 }
 
+// nodeClash is the compile-time error of one value node, from the types of its operands.
+func nodeClash(ve *tds.ValueExpr, env *Env) error {
+	if err := negateClash(ve, env); err != nil {
+		return err
+	}
+	if err := mathArgClash(ve, env); err != nil {
+		return err
+	}
+	if err := dateClash(ve, env); err != nil {
+		return err
+	}
+	if err := binaryClash(ve, env); err != nil {
+		return err
+	}
+	if err := castTimeClash(ve, env); err != nil {
+		return err
+	}
+	if err := castGUIDClash(ve, env); err != nil {
+		return err
+	}
+	if err := guidArithClash(ve, env); err != nil {
+		return err
+	}
+	if err := formatClash(ve, env); err != nil {
+		return err
+	}
+	if err := dateAddClash(ve); err != nil {
+		return err
+	}
+	if err := nullOnlyClash(ve); err != nil {
+		return err
+	}
+	if err := parseTarget(ve); err != nil {
+		return err
+	}
+	if err := arithClash(ve, env); err != nil {
+		return err
+	}
+	return moduloClash(ve, env)
+}
+
+// valueClash is the first compile-time error inside a value expression, operands before the node that holds them.
+func valueClash(ve *tds.ValueExpr, env *Env) error {
+	if ve == nil || ve.Kind == tds.ValSubquery {
+		return nil
+	}
+	for _, c := range []*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else} {
+		if err := valueClash(c, env); err != nil {
+			return err
+		}
+	}
+	for _, a := range ve.Args {
+		if err := valueClash(a, env); err != nil {
+			return err
+		}
+	}
+	for _, w := range ve.Whens {
+		if err := valueClash(w.Match, env); err != nil {
+			return err
+		}
+		if err := valueClash(w.Result, env); err != nil {
+			return err
+		}
+	}
+	return nodeClash(ve, env)
+}
+
 // staticChecks raises what SQL Server raises at compile for the expressions of q, whether or not a row reaches them.
 func staticChecks(q *tds.Query, env *Env) error {
 	if err := windowPlacement(q); err != nil {
@@ -195,16 +265,7 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 		}
-		if err := dateClash(ve, env); err != nil {
-			return err
-		}
-		if err := binaryClash(ve, env); err != nil {
-			return err
-		}
-		if err := parseTarget(ve); err != nil {
-			return err
-		}
-		return moduloClash(ve, env)
+		return nodeClash(ve, env)
 	}
 	walkExpr = func(e *tds.Expr) error {
 		if e == nil {

@@ -26,6 +26,8 @@ type typePlans struct {
 	m     sync.Map // a CASE, COALESCE or ISNULL by expression: its type
 	ops   sync.Map // an operand of whole-number arithmetic by expression: its class
 	money sync.Map // an operation with a money side by expression: the money it answers
+	math  sync.Map // a math function by expression: the type of its first argument and the type it answers
+	arith sync.Map // a + - * / by expression: itself, or the same with its bit or text side cast to the number beside it
 }
 
 type plannedType struct {
@@ -74,6 +76,15 @@ func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool, bool) {
 func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, branch *tds.ValueExpr) (any, error) {
 	if v == nil {
 		return nil, nil
+	}
+	if out, handled, err := e.chosenTime(ve, v); handled {
+		return out, err
+	}
+	if cast := e.isnullText(ve); cast != nil {
+		if _, isText := v.(string); isText {
+			return v, nil
+		}
+		return convertCall(idx, row, cast, e)
 	}
 	typ, national, ok := e.resultType(ve)
 	if !ok {
@@ -273,6 +284,17 @@ func nationalText(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) 
 	return texts > 0
 }
 
+var nationalText255 = types.Type{Kind: types.String, MaxLen: 255, Name: "nvarchar"}
+
+// isNationalType says a text type is an nvarchar, an nchar or an ntext.
+func isNationalType(t types.Type) bool {
+	switch strings.ToLower(t.Name) {
+	case "nvarchar", "nchar", "ntext":
+		return t.Kind == types.String
+	}
+	return false
+}
+
 func wholeRank(k types.Kind) int {
 	switch k {
 	case types.Bool:
@@ -319,13 +341,13 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string, national b
 	}
 	switch typ.Kind {
 	case types.Decimal:
-		return toDecimalType(v, typ, src)
+		return toDecimalType(v, typ, src, national)
 	case types.Float64:
 		switch x := v.(type) {
 		case sqlvalue.Decimal:
-			return x.Float64(), nil
+			return roundTo(typ, x.Float64()), nil
 		case int64:
-			return float64(x), nil
+			return roundTo(typ, float64(x)), nil
 		case bool:
 			return float64(boolToInt(x)), nil
 		case string:
@@ -353,7 +375,7 @@ func overflow(from string) error {
 	return &sqlError{8115, "Arithmetic overflow error converting " + from + " to data type numeric."}
 }
 
-func toDecimalType(v any, typ types.Type, src string) (any, error) {
+func toDecimalType(v any, typ types.Type, src string, national bool) (any, error) {
 	switch x := v.(type) {
 	case sqlvalue.Decimal:
 		if x.Precision() == typ.Precision && x.Scale() == typ.Scale {
@@ -383,7 +405,7 @@ func toDecimalType(v any, typ types.Type, src string) (any, error) {
 		}
 		return d, nil
 	case string:
-		return textDecimal(x, sqlvalue.NewDecimal(new(big.Int), typ.Precision, typ.Scale))
+		return textDecimal(x, sqlvalue.NewDecimal(new(big.Int), typ.Precision, typ.Scale), national)
 	}
 	return v, nil
 }
@@ -457,4 +479,24 @@ func chooseIndex(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 		return textnum.Whole(x, "int", national)
 	}
 	return toWholeType(v, types.Type{Kind: types.Int32}, true, "", false)
+}
+
+// isnullText is the cast to the type of its first argument that an ISNULL of a text applies to its replacement, as SQL Server converts it: ISNULL(textcol, 0) answers the text '0'; nil where the first argument is no text the engine is sure of.
+func (e *Env) isnullText(ve *tds.ValueExpr) *tds.ValueExpr {
+	if ve.Kind != tds.ValFunc || ve.Func != "ISNULL" || len(ve.Args) != 2 || e.plans == nil || isNullLit(ve.Args[0]) {
+		return nil
+	}
+	ft := exprType(ve.Args[0], e.srcCols, e.srcIdx)
+	if !isText(ve.Args[0], ft) {
+		return nil
+	}
+	name, spelled := "VARCHAR", strings.ToLower(ft.Name)
+	if ve.Args[0].Kind == tds.ValCast {
+		spelled = strings.ToLower(ve.Args[0].Cast)
+	}
+	switch spelled {
+	case "char", "nvarchar", "nchar":
+		name = strings.ToUpper(spelled)
+	}
+	return &tds.ValueExpr{Kind: tds.ValCast, Left: ve.Args[1], Cast: name, CastLen: max(ft.MaxLen, 0)}
 }

@@ -37,7 +37,7 @@ func TestAComputedDateIsATimeCellAndAComputedPartIsANumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	cols := rs.Columns()
-	want := []types.Kind{types.Time, types.Int32, types.Int64, types.Time, types.Time}
+	want := []types.Kind{types.Time, types.Int32, types.Int32, types.Time, types.Time}
 	for i, k := range want {
 		if cols[i].Type.Kind != k {
 			t.Errorf("column %s has kind %v, want %v", cols[i].Name, cols[i].Type.Kind, k)

@@ -40,7 +40,7 @@ var datetimeCases = []Case{
 	{Element: "func:EOMONTH", Name: "EOMONTH/type", SQL: "SELECT EOMONTH(CAST('2024-02-10 10:00' AS datetime))", Check: wantType(types.Time, "date")},
 	{Element: "func:DATEFROMPARTS", Name: "DATEFROMPARTS/type", SQL: "SELECT DATEFROMPARTS(2024,2,29)", Check: wantType(types.Time, "date")},
 	{Element: "func:DATEPART", Name: "DATEPART/type", SQL: "SELECT DATEPART(month,DATEFROMPARTS(2024,3,15))", Check: wantType(types.Int32, "")},
-	{Element: "func:DATEDIFF", Name: "DATEDIFF/type", SQL: "SELECT DATEDIFF(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
+	{Element: "func:DATEDIFF", Name: "DATEDIFF/type", SQL: "SELECT DATEDIFF(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int32, "")},
 	{Element: "func:DATEDIFF_BIG", Name: "DATEDIFF_BIG/type", SQL: "SELECT DATEDIFF_BIG(day,DATEFROMPARTS(2024,1,1),DATEFROMPARTS(2024,1,15))", Check: wantType(types.Int64, "")},
 	{Element: "func:DATETIMEFROMPARTS", Name: "DATETIMEFROMPARTS/type", SQL: "SELECT DATETIMEFROMPARTS(2024,1,1,1,1,1,0)", Check: wantType(types.Time, "datetime")},
 	{Element: "func:TODATETIMEOFFSET", Name: "TODATETIMEOFFSET/type", SQL: "SELECT TODATETIMEOFFSET(DATETIMEFROMPARTS(2024,1,1,9,0,0,0), '+05:00')", Check: wantType(types.Time, "datetimeoffset")},

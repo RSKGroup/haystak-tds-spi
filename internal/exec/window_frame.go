@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"math"
 	"math/big"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -161,13 +162,15 @@ func (a *countFrame) result() (any, error) { return a.n, nil }
 
 // floatFrame is SUM and AVG of cells that are not whole numbers or decimals, in floats.
 type floatFrame struct {
-	avg bool
-	sum float64
-	n   int64
+	avg       bool
+	sum       float64
+	n         int64
+	nonFinite bool
 }
 
 func (a *floatFrame) add(v any) error {
 	if f, ok := toFloatOk(v); ok {
+		a.nonFinite = a.nonFinite || math.IsInf(f, 0) || math.IsNaN(f)
 		a.sum += f
 		a.n++
 	}
@@ -178,6 +181,8 @@ func (a *floatFrame) result() (any, error) {
 	switch {
 	case a.n == 0:
 		return nil, nil
+	case !a.nonFinite && (math.IsInf(a.sum, 0) || math.IsNaN(a.sum)):
+		return nil, floatOverflow("float")
 	case a.avg:
 		return a.sum / float64(a.n), nil
 	}

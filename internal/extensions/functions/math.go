@@ -45,8 +45,8 @@ func init() {
 	register("ASIN", func(a []any) any { return mathFn1(a, math.Asin) })
 	register("ACOS", func(a []any) any { return mathFn1(a, math.Acos) })
 	register("ATAN", func(a []any) any { return mathFn1(a, math.Atan) })
-	register("DEGREES", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * 180 / math.Pi }) })
-	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * math.Pi / 180 }) })
+	register("DEGREES", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (180 / math.Pi) }) })
+	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (math.Pi / 180) }) })
 	register("SQUARE", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * x }) })
 	register("PI", func([]any) any { return math.Pi })
 	register("POWER", func(a []any) any {
@@ -65,7 +65,14 @@ func init() {
 		}
 		return mathFn2(a, math.Pow)
 	})
-	register("ATN2", func(a []any) any { return mathFn2(a, math.Atan2) })
+	register("ATN2", func(a []any) any {
+		y, yok := toFloatOk(arg0(a))
+		x, xok := toFloatOk(arg1(a))
+		if yok && xok && x == 0 && y == 0 {
+			return &raised{3623, "An invalid floating point operation occurred."}
+		}
+		return mathFn2(a, math.Atan2)
+	})
 	register("LOG", func(a []any) any {
 		x, ok := toFloatOk(arg0(a))
 		if !ok {

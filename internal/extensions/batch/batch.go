@@ -236,6 +236,8 @@ func bindDeclare(stmt string, vars, types map[string]string) error {
 		if eq := topIndex(rest, '='); eq >= 0 { // `<type> = <value>` — bind to the value; no '=' ⇒ NULL, unbound
 			typ = rest[:eq]
 			vars[name] = fitDeclared(strings.TrimSpace(rest[eq+1:]), typ)
+		} else if v := fitDeclared("NULL", typ); v != "NULL" {
+			vars[name] = v // a variable with no value is the NULL of its type
 		}
 		types[name] = strings.TrimSpace(typ)
 	}

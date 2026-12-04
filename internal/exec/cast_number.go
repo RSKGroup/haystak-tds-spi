@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -17,6 +18,11 @@ import (
 
 // castNumber is CAST, CONVERT and TRY_CAST of v to a number type, with the error SQL Server raises for a value that is no number or does not fit; handled is false for a target or a kind of value it does not read, which keeps the older answer.
 func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err error) {
+	if t, ok := v.(time.Time); ok {
+		if out, handled, err := castTimeNumber(ve, t, env); handled {
+			return out, true, err
+		}
+	}
 	switch ve.Cast {
 	case "INT":
 		return castWhole(ve, v, "int", env)
@@ -68,19 +74,29 @@ func castWhole(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 		}
 		return q.Int64(), true, nil
 	case float64:
-		t := math.Trunc(x)
-		if math.IsNaN(x) || t < float64(bounds[0]) || t >= float64(bounds[1])+1 {
-			if name == "bigint" {
-				return nil, true, overflowExpression(name)
-			}
-			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
+		n, err := wholeOfFloat(x, name)
+		if err != nil {
+			return nil, true, err
 		}
-		return int64(t), true, nil
+		return n, true, nil
 	}
 	return nil, false, nil
 }
 
-// castFloat is v as a float or a real: a text is read as a number, and a real keeps the value of a double unless it is past the range of a real (error 232) or so small a real reads it as 0.
+// wholeOfFloat is a float cut toward zero to the whole number type name: error 232 for a value past the type (8115 for a bigint).
+func wholeOfFloat(x float64, name string) (int64, error) {
+	bounds := castBounds[name]
+	t := math.Trunc(x)
+	if math.IsNaN(x) || t < float64(bounds[0]) || t >= float64(bounds[1])+1 {
+		if name == "bigint" {
+			return 0, overflowExpression(name)
+		}
+		return 0, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(x) + "."}
+	}
+	return int64(t), nil
+}
+
+// castFloat is v as a float or a real: a text is read as a number, and a real is the float32 nearest the value, error 232 past the range of a real and a zero (kept with its sign) where it is too small.
 func castFloat(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, error) {
 	var f float64
 	switch x := v.(type) {
@@ -101,12 +117,11 @@ func castFloat(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 		return nil, false, nil
 	}
 	if name == "real" && !math.IsInf(f, 0) {
-		switch g := float32(f); {
-		case math.IsInf(float64(g), 0):
+		g := float32(f)
+		if math.IsInf(float64(g), 0) {
 			return nil, true, &sqlError{232, "Arithmetic overflow error for type real, value = " + floatText(f) + "."}
-		case g == 0:
-			return float64(0), true, nil
 		}
+		return float64(g), true, nil
 	}
 	return f, true, nil
 }
@@ -193,6 +208,9 @@ func (e *Env) intTyped(ve *tds.ValueExpr) bool {
 
 // nationalOf says the expression is an nvarchar, an nchar or an ntext.
 func (e *Env) nationalOf(ve *tds.ValueExpr) bool {
+	if isNationalType(e.typeOf(ve)) {
+		return true
+	}
 	return nationalText([]*tds.ValueExpr{ve}, e.typeOf)
 }
 

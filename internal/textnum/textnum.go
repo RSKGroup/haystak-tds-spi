@@ -100,9 +100,9 @@ func overflowWhole(text, typ string, national bool) error {
 	return &Error{244, "The conversion of the " + typeOf(national) + " value '" + text + "' overflowed an " + overflowText[typ] + " column. Use a larger integer column."}
 }
 
-// Float is text read as a float or a real (typ); spaces around it are ignored, an empty text is 0, d is read as an exponent mark as e is, a value too small for the type is 0, and one too large is error 8115.
+// Float is text read as a float or a real (typ); white space in front of it and spaces after it are ignored, an empty text is 0, d is read as an exponent mark as e is, a value too small for the type is 0, and one too large is error 8115; a real is the float32 nearest the text.
 func Float(text, typ string, national bool) (float64, error) {
-	s := strings.Trim(text, " ")
+	s := strings.TrimRight(strings.TrimLeftFunc(text, IsSpace), " ")
 	if s == "" {
 		return 0, nil
 	}
@@ -123,9 +123,6 @@ func Float(text, typ string, national bool) (float64, error) {
 	}
 	if f == 0 {
 		return 0, nil
-	}
-	if bits == 32 {
-		f, _ = strconv.ParseFloat(s, 64)
 	}
 	if typ == "float" && math.Abs(f) < minNormal {
 		return 0, nil
@@ -165,4 +162,13 @@ func skipDigits(s string, i int) int {
 		i++
 	}
 	return i
+}
+
+// IsSpace is a character SQL Server skips in front of a float and after a money: ASCII white space, the no-break space and the Unicode spaces an nvarchar can hold.
+func IsSpace(r rune) bool {
+	switch {
+	case r >= 9 && r <= 13, r == ' ', r == 0x85, r == 0xA0, r == 0x1680, r == 0x180E, r >= 0x2000 && r <= 0x200A, r == 0x2028, r == 0x2029, r == 0x202F, r == 0x205F, r == 0x3000:
+		return true
+	}
+	return false
 }

@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,14 +44,21 @@ func TestDatetimePlusANumberIsADatetime(t *testing.T) {
 }
 
 func TestDatetimePlusANumberIsNullWhereSQLServerHasNoDate(t *testing.T) {
+	if rows := qry(t, "SELECT made + NULL FROM items"); rows[0][0] != nil {
+		t.Errorf("made + NULL = %#v, want NULL", rows[0][0])
+	}
+}
+
+func TestDatetimePlusANumberPastTheRangeIs8115(t *testing.T) {
 	for _, sql := range []string{
-		"SELECT made + NULL FROM items",
 		"SELECT CAST('9999-12-31' AS datetime) + 1",
 		"SELECT made - 800000 FROM items",
 		"SELECT made + 1000000000000 FROM items",
 	} {
-		if rows := qry(t, sql); rows[0][0] != nil {
-			t.Errorf("%s = %#v, want NULL", sql, rows[0][0])
+		_, err := engine.Query(context.Background(), inmem.New(), sql)
+		if err == nil || !strings.Contains(err.Error(), "Arithmetic overflow error converting expression to data type datetime.") {
+			rows := qry(t, sql)
+			t.Errorf("%s = %v / %v, want error 8115", sql, rows, err)
 		}
 	}
 }

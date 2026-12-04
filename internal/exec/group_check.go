@@ -475,6 +475,9 @@ func aggOperandError(fn tds.AggFunc, ve *tds.ValueExpr, env *Env) error {
 		}
 		return &sqlError{8117, "Operand data type NULL is invalid for " + verb + " operator."}
 	}
+	if err := valueClash(ve, env); err != nil {
+		return err
+	}
 	op, ok := operandOf(ve, env)
 	if !ok {
 		return nil

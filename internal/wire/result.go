@@ -145,6 +145,9 @@ func typeInfo(t types.Type) []byte {
 	case types.Bool:
 		return []byte{typeBITN, 1}
 	case types.Float64:
+		if strings.EqualFold(t.Name, "real") {
+			return []byte{typeFLTN, 4}
+		}
 		return []byte{typeFLTN, 8}
 	case types.Decimal:
 		if w := moneyWidth(t); w != 0 {
@@ -214,6 +217,12 @@ func encodeValue(t types.Type, v any) []byte {
 	case types.Float64:
 		if v == nil {
 			return []byte{0}
+		}
+		if strings.EqualFold(t.Name, "real") {
+			out := make([]byte, 5)
+			out[0] = 4
+			binary.LittleEndian.PutUint32(out[1:], math.Float32bits(float32(toFloat(v))))
+			return out
 		}
 		out := make([]byte, 9)
 		out[0] = 8

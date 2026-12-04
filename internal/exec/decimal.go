@@ -31,6 +31,9 @@ func wholePrecision(ve *tds.ValueExpr, n int64, env *Env) int {
 	if ve != nil && ve.Kind == tds.ValLit && ve.LitType == nil {
 		return max(len(strconv.FormatInt(absInt(n), 10)), 1)
 	}
+	if ve != nil && env != nil && env.typeOf(ve).Kind == types.Bool {
+		return 10
+	}
 	if ve != nil && ve.Kind == tds.ValCol && env != nil && env.colType != nil {
 		if t, ok := env.colType(ve.Col); ok {
 			switch t.Kind {
@@ -89,13 +92,13 @@ func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (a
 	b, bok := decimalOperand(r, right, env)
 	if text, isText := l.(string); isText && bok {
 		var err error
-		if a, err = textDecimal(text, b); err != nil {
+		if a, err = textDecimal(text, b, env.nationalOf(left)); err != nil {
 			return nil, true, err
 		}
 		aok = true
 	} else if text, isText := r.(string); isText && aok {
 		var err error
-		if b, err = textDecimal(text, a); err != nil {
+		if b, err = textDecimal(text, a, env.nationalOf(right)); err != nil {
 			return nil, true, err
 		}
 		bok = true
@@ -113,16 +116,24 @@ func decimalBinary(op string, l, r any, left, right *tds.ValueExpr, env *Env) (a
 	return out, true, nil
 }
 
-// textDecimal reads a text beside a decimal as SQL Server does: as a number of the decimal's own type, rounded half away from zero to its scale; error 8114 for a text that is no number, 8115 for one that does not fit.
-func textDecimal(text string, like sqlvalue.Decimal) (sqlvalue.Decimal, error) {
-	unscaled, scale, ok := sqlvalue.ParseExact(strings.TrimSpace(text))
+// textDecimal reads a text beside a decimal as SQL Server does: as a number of the decimal's own type, rounded half away from zero to its scale, spaces around it ignored and no other white space; error 8114 for a text that is no number, 8115 for a sign alone or a number that does not fit.
+func textDecimal(text string, like sqlvalue.Decimal, national bool) (sqlvalue.Decimal, error) {
+	name := "varchar"
+	if national {
+		name = "nvarchar"
+	}
+	s := strings.Trim(text, " ")
+	if s == "+" || s == "-" {
+		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}
+	}
+	unscaled, scale, ok := sqlvalue.ParseExact(s)
 	if !ok {
-		return sqlvalue.Decimal{}, &sqlError{8114, "Error converting data type varchar to numeric."}
+		return sqlvalue.Decimal{}, &sqlError{8114, "Error converting data type " + name + " to numeric."}
 	}
 	r := new(big.Rat).SetFrac(unscaled, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil))
 	d, err := sqlvalue.CastRat(r, like.Precision(), like.Scale())
 	if err != nil {
-		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting varchar to data type numeric."}
+		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}
 	}
 	return d, nil
 }
@@ -201,6 +212,11 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		if m, isMoney := moneyBinaryType(ve.Op, moneySide(ve.Left, t(ve.Left)), moneySide(ve.Right, t(ve.Right))); isMoney {
 			return m.Precision, m.Scale, true, true
 		}
+		if ve.Unary {
+			if nt, ok := negateType(t(ve.Right)); ok {
+				return typeDigits(nt)
+			}
+		}
 		lp, ls, ld, lok := decimalDigits(ve.Left, t)
 		rp, rs, rd, rok := decimalDigits(ve.Right, t)
 		if !lok && rok && rd && t(ve.Left).Kind == types.String {
@@ -209,10 +225,10 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 			rp, rs, rd, rok = lp, ls, true, true
 		}
 		if !lok {
-			lp, ls, ld, lok = typeDigits(t(ve.Left)) // an expression of a number type is read as its type
+			lp, ls, ld, lok = operandDigits(ve.Op, t(ve.Left)) // an expression of a number type is read as its type
 		}
 		if !rok {
-			rp, rs, rd, rok = typeDigits(t(ve.Right))
+			rp, rs, rd, rok = operandDigits(ve.Op, t(ve.Right))
 		}
 		if !lok || !rok {
 			return 0, 0, false, false
@@ -229,20 +245,19 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		if m, isMoney := moneyFunctionType(ve.Func, t(ve.Args[0])); isMoney {
 			return m.Precision, m.Scale, true, true
 		}
-		p, s, d, ok := decimalDigits(ve.Args[0], t)
-		if !ok || !d {
-			return 0, 0, false, false
-		}
-		switch ve.Func {
-		case "ROUND", "ABS":
-			return p, s, true, true
-		case "SIGN":
-			return max(p, s+1), s, true, true
-		case "POWER":
-			return sqlvalue.MaxPrecision, s, true, true
+		if rt, ok := mathFuncType(ve.Func, t(ve.Args[0])); ok && rt.Kind == types.Decimal {
+			return rt.Precision, rt.Scale, true, true
 		}
 	}
 	return 0, 0, false, false
+}
+
+// operandDigits is typeDigits, and a bit beside a decimal under % reads as an int.
+func operandDigits(op string, t types.Type) (prec, scale int, decimal, ok bool) {
+	if op == "%" && t.Kind == types.Bool {
+		return 10, 0, false, true
+	}
+	return typeDigits(t)
 }
 
 func typeDigits(t types.Type) (prec, scale int, decimal, ok bool) {
@@ -371,7 +386,7 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		}
 		type digits struct{ prec, scale int }
 		per := make([]digits, len(armCols))
-		var decimals, floats, bits, texts, nationals, moneys int
+		var decimals, floats, reals, bits, texts, nationals, moneys int
 		widest := types.Unknown
 		moneyOf := ""
 		ok := true
@@ -393,6 +408,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 				per[a] = digits{t.Precision, t.Scale}
 			case t.Kind == types.Float64:
 				floats++
+				if isRealType(t) {
+					reals++
+				}
 			case t.Kind == types.Bool:
 				bits++
 				per[a] = digits{1, 0}
@@ -438,6 +456,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		switch {
 		case floats > 0:
 			typ = types.Type{Kind: types.Float64, Nullable: out[j].Type.Nullable}
+			if reals == floats {
+				typ.Name = "real"
+			}
 		case decimals > 0:
 			scale, whole := 0, 0
 			for _, d := range per {
@@ -522,9 +543,9 @@ func unionCell(v any, typ types.Type, national bool) (any, bool, error) {
 	case types.Float64:
 		switch x := v.(type) {
 		case sqlvalue.Decimal:
-			return x.Float64(), true, nil
+			return roundTo(typ, x.Float64()), true, nil
 		case int64:
-			return float64(x), true, nil
+			return roundTo(typ, float64(x)), true, nil
 		case bool:
 			return float64(boolToInt(x)), true, nil
 		}

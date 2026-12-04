@@ -29,7 +29,7 @@ whole point.
 
 `users`, `orders` (FK → users), `items` (typed columns: decimal / uniqueidentifier /
 datetime2 / varbinary), and `depts` / `emps` (with a deliberate orphan and an empty
-dept, to exercise LEFT/RIGHT/FULL joins and correlated subqueries).
+dept, to exercise LEFT/RIGHT/FULL joins and correlated subqueries), and `readings` (a real beside a float).
 
 ## Used by
 

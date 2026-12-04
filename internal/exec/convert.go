@@ -6,7 +6,6 @@ package exec
 import (
 	"fmt"
 	"math/big"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +24,9 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 	if err != nil {
 		return nil, err
 	}
+	if ve.Parse {
+		return parseValue(idx, row, ve, v, env)
+	}
 	style := sqlvalue.NoStyle
 	if len(ve.Args) > 0 {
 		sv, err := evalValue(idx, row, ve.Args[0], env)
@@ -35,8 +37,10 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			style = int(n)
 		}
 	}
-	if ve.Parse {
-		return parseValue(idx, row, ve, v, env)
+	if s, ok := v.(string); ok && textType(ve.Cast) && env != nil && env.plans != nil && env.typeOf(ve.Left).Kind == types.UUID {
+		if g, ok := readGUID(s); ok {
+			v = g
+		}
 	}
 	if t, ok := v.(time.Time); ok && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
@@ -76,8 +80,41 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			return out, nil
 		}
 	}
+	if t, ok := v.(time.Time); ok && decimalKind(ve.Cast) {
+		out, err := castTimeDecimal(ve, t, env)
+		if err != nil && ve.Try && !isNotAllowed(err) {
+			return nil, nil
+		}
+		return out, err
+	}
+	if text, isText := v.(string); isText && decimalKind(ve.Cast) {
+		out, err := textDecimal(text, sqlvalue.NewDecimal(new(big.Int), ve.CastPrec, ve.CastScale), env.nationalOf(ve.Left))
+		if err != nil && ve.Try {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	if f, isFloat := v.(float64); isFloat && textType(ve.Cast) && env.isReal(ve.Left) {
+		if s, ok := realText(f, style); ok {
+			if ve.CastLen > 0 && utf8.RuneCountInString(s) > ve.CastLen {
+				if ve.Try {
+					return nil, nil
+				}
+				return nil, floatTooShort(f, ve.Cast)
+			}
+			return finishText(s, v, ve.Cast, ve.CastLen), nil
+		}
+	}
 	if decimalKind(ve.Cast) && v != nil {
-		out := convertDecimal(v, ve.CastPrec, ve.CastScale)
+		var out any
+		if f, isFloat := v.(float64); isFloat && env.isReal(ve.Left) {
+			out = realDecimal(f, ve.CastPrec, ve.CastScale)
+		} else {
+			out = convertDecimal(v, ve.CastPrec, ve.CastScale)
+		}
 		if out == nil && !ve.Try {
 			return nil, decimalCastError(v, ve.Left, env)
 		}
@@ -96,6 +133,14 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			return nil, err
 		}
 		return out, nil
+	}
+	if v != nil {
+		if err := castTextOverflow(ve, v, env); err != nil {
+			if ve.Try {
+				return nil, nil
+			}
+			return nil, err
+		}
 	}
 	return convertValue(v, ve.Cast, ve.CastLen, style), nil
 }
@@ -133,18 +178,21 @@ func convertValue(v any, typ string, length, style int) any {
 				s = f
 			}
 		}
-		s = fitLength(s, v, length)
-		if (typ == "CHAR" || typ == "NCHAR") && length > 0 {
-			if n := utf8.RuneCountInString(s); n < length {
-				s += strings.Repeat(" ", length-n)
-			}
-		}
-		return s
+		return finishText(s, v, typ, length)
 	}
 	return castValue(v, typ)
 }
 
-var reOffset = regexp.MustCompile(`\s*(Z|[+-]\d{1,2}:\d{2})$`)
+// finishText is the text of a conversion cut to the declared length (a number too wide is "*") and, for a char or an nchar, padded with spaces to it.
+func finishText(s string, src any, typ string, length int) string {
+	s = fitLength(s, src, length)
+	if (typ == "CHAR" || typ == "NCHAR") && length > 0 {
+		if n := utf8.RuneCountInString(s); n < length {
+			s += strings.Repeat(" ", length-n)
+		}
+	}
+	return s
+}
 
 // toDateValue reads v as a date/time type: DATE drops the clock, TIME keeps only it (on 1900-01-01), DATETIMEOFFSET a zone.
 func toDateValue(v any, typ string, scale, style int) any {
@@ -153,13 +201,15 @@ func toDateValue(v any, typ string, scale, style int) any {
 	case time.Time:
 		t = x
 	case string:
-		off, hasOff := 0, false
-		if typ == "DATETIMEOFFSET" {
-			if m := reOffset.FindStringSubmatchIndex(x); m != nil {
-				off, hasOff = offsetSeconds(x[m[2]:m[3]]), true
-				x = x[:m[0]]
-			}
+		core, zone, ok := splitZone(x, typ)
+		if !ok || zone != "" && style == 126 && (typ == "DATETIME" || typ == "SMALLDATETIME") {
+			return nil
 		}
+		off, hasOff := 0, false
+		if typ == "DATETIMEOFFSET" && zone != "" {
+			off, hasOff = offsetSeconds(zone), true
+		}
+		x = core
 		p, ok := sqlvalue.ParseDate(x, style)
 		if !ok {
 			return nil
@@ -221,6 +271,17 @@ func declaredTime(t types.Type) (string, int, bool) {
 	return "", 0, false
 }
 
+// branchTime is the date or time type a CASE, COALESCE or ISNULL answers where a text stands beside its date or time branches; false where the branches are dates and times only, which keep the type of their first branch.
+func branchTime(ve *tds.ValueExpr, env *Env) (string, int, bool) {
+	if env == nil || env.plans == nil {
+		return "", 0, false
+	}
+	if _, ok := timeResult(ve, env.typeOf); !ok {
+		return "", 0, false
+	}
+	return declaredTime(env.typeOf(ve))
+}
+
 // temporalType is the SQL type a datetime-valued expression has, with its scale, for CAST's default text.
 func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 	if ve == nil {
@@ -254,6 +315,10 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 				}
 			}
 		}
+	case tds.ValCase:
+		if name, scale, ok := branchTime(ve, env); ok {
+			return name, scale
+		}
 	case tds.ValFunc:
 		switch ve.Func {
 		case "SYSDATETIME", "SYSUTCDATETIME":
@@ -275,7 +340,14 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 			if len(ve.Args) > 0 {
 				return temporalType(ve.Args[len(ve.Args)-1], env)
 			}
-		case "ISNULL", "COALESCE", "MIN", "MAX":
+		case "ISNULL", "COALESCE", "CHOOSE":
+			if name, scale, ok := branchTime(ve, env); ok {
+				return name, scale
+			}
+			if ve.Func != "CHOOSE" && len(ve.Args) > 0 {
+				return temporalType(ve.Args[0], env)
+			}
+		case "MIN", "MAX":
 			if len(ve.Args) > 0 {
 				return temporalType(ve.Args[0], env)
 			}
@@ -317,6 +389,10 @@ func textArgs(fn string, exprs []*tds.ValueExpr, args []any, pos []int, env *Env
 		case time.Time:
 			src, scale := temporalType(exprs[i], env)
 			args[i] = defaultText(x, src, scale)
+		case float64:
+			if s, ok := realText(x, sqlvalue.NoStyle); ok && env.isReal(exprs[i]) {
+				args[i] = s
+			}
 		case sqlvalue.Decimal:
 			name := moneyName(env.typeOf(exprs[i]))
 			if name == "" {
@@ -383,6 +459,9 @@ func decimalCastError(v any, src *tds.ValueExpr, env *Env) error {
 	case int64:
 		return overflow(sourceTypeName(src, env, "int"))
 	case float64:
+		if env.isReal(src) {
+			return overflow("real")
+		}
 		return overflow("float")
 	case bool:
 		return overflow("tinyint")

@@ -30,9 +30,10 @@ const (
 )
 
 type token struct {
-	kind  tokKind
-	text  string
-	bound bool // the token lies between the markers the batch layer writes round the value of a variable
+	kind     tokKind
+	text     string
+	bound    bool // the token lies between the markers the batch layer writes round the value of a variable
+	national bool // tString: written N'...'
 }
 
 var keywords = map[string]bool{
@@ -144,7 +145,8 @@ func lex(s string) ([]token, error) {
 				i++
 			}
 		case c == '\'' || ((c == 'N' || c == 'n') && i+1 < n && s[i+1] == '\''):
-			if c != '\'' {
+			national := c != '\''
+			if national {
 				i++ // skip the N prefix on a national (Unicode) string literal
 			}
 			j := i + 1
@@ -164,7 +166,7 @@ func lex(s string) ([]token, error) {
 			if j >= n {
 				return append(toks, token{kind: tOpenText, text: b.String()}, token{kind: tEOF, text: ""}), unclosed(b.String())
 			}
-			toks = append(toks, token{kind: tString, text: b.String()})
+			toks = append(toks, token{kind: tString, text: b.String(), national: national})
 			i = j + 1
 		case c == '[':
 			j := i + 1

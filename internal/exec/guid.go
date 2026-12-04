@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -84,7 +85,7 @@ func uuidOperandOf(env *Env, ve *tds.ValueExpr, col string) bool {
 }
 
 // guidOperand reads the other side of a comparison with a uniqueidentifier as SQL Server does: a text is converted (error 8169 when it is none), NULL stays NULL.
-func guidOperand(v any) (any, error) {
+func guidOperand(v any, partner string) (any, error) {
 	switch x := v.(type) {
 	case nil:
 		return nil, nil
@@ -96,7 +97,46 @@ func guidOperand(v any) (any, error) {
 	case []byte:
 		return binaryGUID(x), nil
 	}
-	return nil, &sqlError{206, "Operand type clash: uniqueidentifier is incompatible with " + typeNameOf(v)}
+	if partner == "" {
+		partner = typeNameOf(v)
+	}
+	return nil, guidClash(partner)
+}
+
+// guidClash is error 206 of a uniqueidentifier compared with a type it does not convert to: SQL Server names a date, a time, a datetime2 and a datetimeoffset first, any other type second.
+func guidClash(partner string) error {
+	switch partner {
+	case "date", "time", "datetime2", "datetimeoffset":
+		return &sqlError{206, "Operand type clash: " + partner + " is incompatible with uniqueidentifier"}
+	}
+	return &sqlError{206, "Operand type clash: uniqueidentifier is incompatible with " + partner}
+}
+
+// guidPartnerName is the SQL type of the operand beside a uniqueidentifier in a comparison, from its expression or column; "" where the engine holds only a bare value.
+func guidPartnerName(env *Env, p *tds.Predicate, guidLeft bool) string {
+	if env == nil || env.plans == nil {
+		return ""
+	}
+	ve, col := p.LeftExpr, p.Column
+	if guidLeft {
+		ve, col = nil, ""
+		switch r := p.Value.(type) {
+		case *tds.ValueExpr:
+			ve = r
+		case tds.ColRef:
+			col = r.Name
+		}
+	}
+	if ve == nil && col != "" {
+		ve = &tds.ValueExpr{Kind: tds.ValCol, Col: col}
+	}
+	if ve == nil {
+		return ""
+	}
+	if n, whole := ve.Lit.(int64); whole && ve.Kind == tds.ValLit && ve.Dec == nil && ve.LitType == nil {
+		return typeNameOf(n)
+	}
+	return guidSourceName(ve, env)
 }
 
 func typeNameOf(v any) string {
@@ -110,11 +150,13 @@ func typeNameOf(v any) string {
 		case x >= -2147483648 && x <= 2147483647:
 			return "int"
 		}
-		return "bigint"
+		return "numeric"
 	case int:
 		return typeNameOf(int64(x))
 	case float64, float32:
 		return "float"
+	case sqlvalue.Decimal:
+		return "numeric"
 	case bool:
 		return "bit"
 	}
@@ -122,10 +164,10 @@ func typeNameOf(v any) string {
 }
 
 // guidTruth compares two operands one of which is a uniqueidentifier: the other is read as one, and the order is SQL Server's.
-func guidTruth(op tds.Op, v, rhs any, lGUID, rGUID bool) (truth, error) {
+func guidTruth(op tds.Op, v, rhs any, lGUID, rGUID bool, partner string) (truth, error) {
 	var err error
 	if !lGUID {
-		if v, err = guidOperand(v); err != nil {
+		if v, err = guidOperand(v, partner); err != nil {
 			return truthFalse, err
 		}
 	} else if s, ok := v.(string); ok {
@@ -134,7 +176,7 @@ func guidTruth(op tds.Op, v, rhs any, lGUID, rGUID bool) (truth, error) {
 		}
 	}
 	if !rGUID {
-		if rhs, err = guidOperand(rhs); err != nil {
+		if rhs, err = guidOperand(rhs, partner); err != nil {
 			return truthFalse, err
 		}
 	} else if s, ok := rhs.(string); ok {
@@ -156,7 +198,7 @@ func guidTruth(op tds.Op, v, rhs any, lGUID, rGUID bool) (truth, error) {
 func guidIn(v any, list []any) (truth, error) {
 	conv := make([]any, len(list))
 	for i, item := range list {
-		g, err := guidOperand(item)
+		g, err := guidOperand(item, "")
 		if err != nil {
 			return truthFalse, err
 		}

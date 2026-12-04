@@ -18,24 +18,10 @@ import (
 
 // gatewayDrift names each case this engine answers differently from SQL Server and why; a case that starts to agree must leave the list.
 var gatewayDrift = map[string]string{
-	"a real divided by money":                                                    "a real is carried as a double, so a real beside a number keeps a double's digits where SQL Server keeps a real's",
-	"a real divided by smallmoney":                                               "a real is carried as a double, so a real beside a number keeps a double's digits where SQL Server keeps a real's",
-	"money plus a uniqueidentifier is 402":                                       "a uniqueidentifier is typed as text, so a money beside it reads it as an amount where SQL Server stops with the type clash",
-	"money compared with a date is 402":                                          "a comparison of a number with a date is not refused, where SQL Server stops with the type clash",
-	"hex: 0x10 + N'a'":                                                           "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CASE WHEN 0x4100 = N'A' THEN 'y' ELSE 'n' END":                         "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CASE WHEN 0x4100 > N'A' THEN 'y' ELSE 'n' END":                         "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CAST(N'AB' AS varbinary(4))":                                           "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CAST(N'AB' AS binary(4))":                                              "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CAST(CAST(N'AB' AS nchar(2)) AS varbinary(4))":                         "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: DATALENGTH(N'ab')":                                                     "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: N'a' / 0x0A":                                                           "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: 0x0A & N'a'":                                                           "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CAST(N'abc' AS varbinary(3))":                                          "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: CAST(CAST(0x4142 AS nvarchar(3)) AS varbinary(10))":                    "an N'..' literal and a cast to nvarchar or nchar are typed as varchar, so a binary beside one or made from one is read and written by the code page where SQL Server uses two bytes a character",
-	"hex: -CAST(0x10 AS varbinary(4))":                                           "a minus before an expression is written as 0 - x, which SQL Server reads as a subtraction, so the unary minus it refuses for a binary is not told apart",
-	"hex: -CAST(0x10 AS binary(4))":                                              "a minus before an expression is written as 0 - x, which SQL Server reads as a subtraction, so the unary minus it refuses for a binary is not told apart",
-	"hex: ~0x10":                                                                 "the bitwise not operator is not in the gateway's parser",
+	"money compared with a date is 402":                  "a comparison of a number with a date is not refused, where SQL Server stops with the type clash",
+	"hex: CASE WHEN 0x4100 = N'A' THEN 'y' ELSE 'n' END": "a literal on the right of a comparison is held as its bare value, so the N of an N'..' literal is lost and the text is read by the code page (1299)",
+	"hex: CASE WHEN 0x4100 > N'A' THEN 'y' ELSE 'n' END": "a literal on the right of a comparison is held as its bare value, so the N of an N'..' literal is lost and the text is read by the code page (1299)",
+	"hex: ~0x10": "the bitwise not operator is not in the gateway's parser",
 	"hex: CASE WHEN 0x10 = CAST(0.0016 AS money) THEN 'y' ELSE 'n' END":          "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
 	"hex: CASE WHEN 0x10 < CAST(1 AS smallmoney) THEN 'y' ELSE 'n' END":          "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
 	"hex: CASE WHEN 0x10 < CAST('2026-03-06' AS datetime) THEN 'y' ELSE 'n' END": "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
@@ -79,10 +65,13 @@ func TestSharedExpressionTable(t *testing.T) {
 			rs, err := engine.Query(context.Background(), inmem.New(), "SELECT "+c.Expr)
 			if err != nil {
 				got = "ERROR " + err.Error()
-			} else if rows := collect(t, rs); len(rows) != 1 || len(rows[0]) != 1 {
+			} else if cols, rows := rs.Columns(), collect(t, rs); len(rows) != 1 || len(rows[0]) != 1 {
 				got = fmt.Sprintf("ROWS %v", rows)
 			} else {
 				got = printed(rows[0][0])
+				if f, isFloat := rows[0][0].(float64); isFloat && strings.EqualFold(cols[0].Type.Name, "real") {
+					got = strconv.FormatFloat(f, 'f', -1, 32)
+				}
 			}
 			switch {
 			case why == "" && got != c.Want:

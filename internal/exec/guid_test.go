@@ -263,7 +263,7 @@ func TestAGUIDColumnHoldingLowerCaseAndACastCompareAsGUIDs(t *testing.T) {
 	for _, c := range []struct {
 		n    int64
 		want string
-	}{{12, "tinyint"}, {255, "tinyint"}, {256, "smallint"}, {-1, "smallint"}, {40000, "int"}, {5000000000, "bigint"}} {
+	}{{12, "tinyint"}, {255, "tinyint"}, {256, "smallint"}, {-1, "smallint"}, {40000, "int"}, {5000000000, "numeric"}} {
 		_, err := runGUID(guidPred(tds.OpEq, c.n))
 		if err == nil || !strings.HasSuffix(err.Error(), "incompatible with "+c.want) {
 			t.Errorf("g = %d: %v; want a clash with %s", c.n, err, c.want)
