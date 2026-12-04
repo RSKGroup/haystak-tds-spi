@@ -124,7 +124,7 @@ func textDecimal(text string, like sqlvalue.Decimal, national bool) (sqlvalue.De
 	}
 	s := strings.Trim(text, " ")
 	if s == "+" || s == "-" {
-		return sqlvalue.Decimal{}, &sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}
+		return sqlvalue.Decimal{}, withState(&sqlError{8115, "Arithmetic overflow error converting " + name + " to data type numeric."}, 6)
 	}
 	unscaled, scale, ok := sqlvalue.ParseExact(s)
 	if !ok {

@@ -20,6 +20,17 @@ type sqlError struct {
 func (e *sqlError) Error() string  { return e.msg }
 func (e *sqlError) SQLNumber() int { return e.number }
 
+// stateError is an error SQL Server sends under a state its message does not give (the type a value came from, for one).
+type stateError struct {
+	error
+	state uint8
+}
+
+func (e *stateError) Unwrap() error   { return e.error }
+func (e *stateError) SQLState() uint8 { return e.state }
+
+func withState(err error, state uint8) error { return &stateError{err, state} }
+
 // errGUID is SQL Server's error 8169 for a text no uniqueidentifier reads.
 var errGUID error = &sqlError{8169, "Conversion failed when converting from a character string to uniqueidentifier."}
 

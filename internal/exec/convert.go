@@ -116,7 +116,7 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			out = convertDecimal(v, ve.CastPrec, ve.CastScale)
 		}
 		if out == nil && !ve.Try {
-			return nil, decimalCastError(v, ve.Left, env)
+			return nil, decimalCastError(v, ve.Left, env, ve.CastScale)
 		}
 		return out, nil
 	}
@@ -442,7 +442,7 @@ func fitLength(s string, src any, length int) string {
 }
 
 // decimalCastError is the error SQL Server raises for a CAST to a decimal that does not fit (8115, named for the type of the source) or whose text is no number (8114); nil for a value that is no number, which answers NULL as it did.
-func decimalCastError(v any, src *tds.ValueExpr, env *Env) error {
+func decimalCastError(v any, src *tds.ValueExpr, env *Env, scale int) error {
 	switch x := v.(type) {
 	case string:
 		if _, ok := new(big.Rat).SetString(strings.TrimSpace(x)); !ok || strings.ContainsAny(x, "/") {
@@ -455,7 +455,7 @@ func decimalCastError(v any, src *tds.ValueExpr, env *Env) error {
 				return overflow(name)
 			}
 		}
-		return overflow("numeric")
+		return numericOverflow(x, scale)
 	case int64:
 		return overflow(sourceTypeName(src, env, "int"))
 	case float64:
