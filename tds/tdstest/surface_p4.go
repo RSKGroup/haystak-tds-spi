@@ -3,7 +3,11 @@
 
 package tdstest
 
-import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+import (
+	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
 
 func init() {
 	datetimeCases = append(datetimeCases, fromPartsSurfaceCases...)
@@ -52,4 +56,19 @@ var timeMixSurfaceCases = []Case{
 	{Element: "func:COALESCE", Name: "COALESCE/a-time-beside-a-date-is-206", SQL: "SELECT COALESCE(CAST('10:30' AS time), CAST('2026-03-06' AS date))", WantError: "Operand type clash: time is incompatible with date"},
 	{Element: "func:ISNULL", Name: "ISNULL/a-datetime-is-read-as-the-date", SQL: "SELECT ISNULL(CAST(NULL AS date), CAST('2026-03-07 10:30:40.123' AS datetime))", Check: checks(wantTime("date", 0), firstCol("2026-03-07 00:00:00 +0000 UTC"))},
 	{Element: "func:ISNULL", Name: "ISNULL/a-time-beside-a-date-is-206", SQL: "SELECT ISNULL(CAST('10:30' AS time), CAST('2026-03-06' AS date))", WantError: "Operand type clash: date is incompatible with time"},
+}
+
+func init() {
+	logicalCases = append(logicalCases, textLengthSurfaceCases...)
+}
+
+// The text of a CASE, COALESCE, CHOOSE or ISNULL is as long as SQL Server makes it, and no client reads past the length of its column (1437).
+var textLengthSurfaceCases = []Case{
+	{Element: "func:COALESCE", Name: "COALESCE/a-longer-branch-than-the-first-is-answered-whole", SQL: "SELECT COALESCE(CAST(NULL AS varchar(3)), 'abcdef')", Want: []any{"abcdef"}},
+	{Element: "func:COALESCE", Name: "COALESCE/a-longer-sized-branch-than-the-first-is-answered-whole", SQL: "SELECT COALESCE(CAST(NULL AS varchar(3)), CAST('abcdef' AS varchar(10)))", Want: []any{"abcdef"}},
+	{Name: "CASE/a-longer-last-branch-than-the-first-is-answered-whole", SQL: "SELECT CASE WHEN 1 = 2 THEN CAST('a' AS varchar(3)) WHEN 1 = 2 THEN CAST('a' AS varchar(5)) ELSE CAST('abcdefgh' AS varchar(9)) END", Want: []any{"abcdefgh"}},
+	{Element: "func:CHOOSE", Name: "CHOOSE/a-longer-branch-than-the-first-is-answered-whole", SQL: "SELECT CHOOSE(2, CAST('a' AS varchar(3)), 'abcdef')", Want: []any{"abcdef"}},
+	{Element: "func:ISNULL", Name: "ISNULL/the-replacement-is-cut-to-the-first-argument", SQL: "SELECT ISNULL(CAST(NULL AS varchar(3)), 'abcdef')", Want: []any{"abc"}},
+	{Element: "func:ISNULL", Name: "ISNULL/a-replacement-within-the-first-argument-is-whole", SQL: "SELECT ISNULL(CAST(NULL AS varchar(10)), 'abcdef')", Want: []any{"abcdef"}},
+	{Element: "func:UPPER", Name: "UPPER/a-text-past-255-characters-is-answered-whole", SQL: "SELECT UPPER(REPLICATE('x', 300))", Want: []any{strings.Repeat("X", 300)}},
 }

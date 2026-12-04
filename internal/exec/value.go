@@ -1238,8 +1238,13 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				for _, a := range branches[1:] {
 					t = widerType(t, exprType(a, cols, idx))
 				}
-				if ve.Func != "ISNULL" && t.Kind == types.String && nationalBranch(branches, cols, idx) {
-					return nationalText255
+				if ve.Func != "ISNULL" && t.Kind == types.String {
+					if tt, ok := textBranchType(branches, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+						return tt
+					}
+					if nationalBranch(branches, cols, idx) {
+						return nationalText255
+					}
 				}
 				return t
 			}
@@ -1257,10 +1262,16 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return t
 		}
 		if len(ve.Whens) > 0 {
-			if t := exprType(ve.Whens[0].Result, cols, idx); t.Kind != types.String || !nationalBranch(branchesOf(ve), cols, idx) {
-				return t
+			t := exprType(ve.Whens[0].Result, cols, idx)
+			if t.Kind == types.String {
+				if tt, ok := textBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+					return tt
+				}
+				if nationalBranch(branchesOf(ve), cols, idx) {
+					return nationalText255
+				}
 			}
-			return nationalText255
+			return t
 		}
 		if ve.Else != nil {
 			return exprType(ve.Else, cols, idx)

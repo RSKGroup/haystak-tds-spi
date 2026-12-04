@@ -54,6 +54,10 @@ func BuildResultResponse(cols []catalog.Column, rows [][]any) ([]byte, error) {
 }
 
 func BuildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
+	return buildResultSet(fitTextColumns(cols, rows), rows, more)
+}
+
+func buildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
 	out := colMetadata(cols)
 	for _, row := range rows {
 		out = append(out, tokenRow)
@@ -547,4 +551,45 @@ func toFloat(v any) float64 {
 		return float64(x)
 	}
 	return 0
+}
+
+// fitTextColumns widens a sized text column to the longest of its values (a max past 4000 characters), because a client reads no more than the length it was told; the columns of the caller are not written.
+func fitTextColumns(cols []catalog.Column, rows [][]any) []catalog.Column {
+	var out []catalog.Column
+	for i, c := range cols {
+		if c.Type.Kind != types.String || c.Type.MaxLen <= 0 {
+			continue
+		}
+		longest := 0
+		for _, row := range rows {
+			if s, ok := row[i].(string); ok {
+				longest = max(longest, utf16Len(s))
+			}
+		}
+		if longest <= c.Type.MaxLen {
+			continue
+		}
+		if out == nil {
+			out = append([]catalog.Column(nil), cols...)
+		}
+		out[i].Type.MaxLen = longest
+		if longest > 4000 {
+			out[i].Type.MaxLen = -1
+		}
+	}
+	if out == nil {
+		return cols
+	}
+	return out
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r > 0xFFFF {
+			n++
+		}
+	}
+	return n
 }
