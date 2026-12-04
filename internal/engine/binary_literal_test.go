@@ -36,7 +36,7 @@ func TestAHexLiteralIsAVarbinaryOfItsBytes(t *testing.T) {
 		{"ISNULL(CAST(NULL AS varbinary(1)), 0x2000)", "varbinary", 1},
 		{"COALESCE(CAST(NULL AS varbinary(4)), 0x2000)", "varbinary", 4},
 		{"CASE WHEN 1 = 0 THEN 0x10 ELSE 0x2000 END", "varbinary", 2},
-		{"CASE WHEN 1 = 1 THEN CAST(0x10 AS binary(4)) ELSE 0x20 END", "varbinary", 4},
+		{"CASE WHEN @@SPID = 0 THEN CAST(0x10 AS binary(4)) ELSE 0x20 END", "varbinary", 4},
 	}
 	for _, c := range cases {
 		rs, err := queryText("SELECT " + c.expr)
