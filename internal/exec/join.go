@@ -9,6 +9,12 @@ import (
 )
 
 func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalog.Column, rrows [][]any, on *tds.Expr, env *Env) ([]catalog.Column, [][]any, error) {
+	if jt == tds.JoinLeft || jt == tds.JoinFull {
+		rcols = nullSupplied(rcols)
+	}
+	if jt == tds.JoinRight || jt == tds.JoinFull {
+		lcols = nullSupplied(lcols)
+	}
 	cols := make([]catalog.Column, 0, len(lcols)+len(rcols))
 	cols = append(cols, lcols...)
 	cols = append(cols, rcols...)

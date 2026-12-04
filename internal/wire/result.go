@@ -134,7 +134,11 @@ func colMetadata(cols []catalog.Column) []byte {
 	binary.LittleEndian.PutUint16(out[1:3], uint16(len(cols)))
 	for _, c := range cols {
 		out = append(out, 0, 0, 0, 0) // UserType
-		out = append(out, 0x01, 0x00) // Flags (nullable)
+		if c.Type.NonNull {
+			out = append(out, 0x00, 0x00) // Flags (not nullable)
+		} else {
+			out = append(out, 0x01, 0x00) // Flags (nullable)
+		}
 		out = append(out, typeInfo(c.Type)...)
 		out = append(out, bVarchar(c.Name)...)
 	}

@@ -594,7 +594,7 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 		}
 		var typ types.Type
 		if it.Agg == tds.AggNone && it.Expr != nil {
-			out = append(out, catalog.Column{Name: name, Type: aggExprType(it.Expr, cols, idx)})
+			out = append(out, catalog.Column{Name: name, Type: withNonNull(aggExprType(it.Expr, cols, idx), it.Expr, cols, idx)})
 			continue
 		}
 		switch it.Agg {
@@ -630,6 +630,9 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			if it.Agg == tds.AggChecksumAgg {
 				typ.Kind = types.Int32
 			}
+		}
+		if it.Agg != tds.AggNone {
+			typ.NonNull = false
 		}
 		out = append(out, catalog.Column{Name: name, Type: typ})
 	}
@@ -790,10 +793,15 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 			return nil, unknownColumn(idx, arg)
 		}
 		var acc int64 // XOR is order-independent, matching CHECKSUM_AGG semantics
+		seen := false
 		for _, r := range rows {
 			if n, ok := toInt(r[i]); ok {
 				acc ^= n
+				seen = true
 			}
+		}
+		if !seen {
+			return nil, nil
 		}
 		return acc, nil
 	case tds.AggApproxCountDistinct:

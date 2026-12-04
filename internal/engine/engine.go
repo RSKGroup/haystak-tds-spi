@@ -243,6 +243,13 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 	if outCols, err = exec.UnionTimes(outCols, armCols, armSel, armRows); err != nil {
 		return nil, err
 	}
+	for j := range outCols {
+		for _, ac := range armCols {
+			if j >= len(ac) || !ac[j].Type.NonNull {
+				outCols[j].Type.NonNull = false
+			}
+		}
+	}
 	result := combineSetOps(armRows, ops)
 	var sources []catalog.Column
 	if len(order) > 0 {
@@ -1341,6 +1348,9 @@ func applyJoin(ctx context.Context, b tds.Backend, lcols []catalog.Column, lrows
 		if brcols, _, err := applyRight(ctx, b, j, nil, lcols, leftIdx); err == nil {
 			rcols = qualify(brcols, jAlias)
 		}
+	}
+	if j.Type == tds.JoinOuterApply {
+		rcols = exec.NullSupplied(rcols)
 	}
 	return append(append([]catalog.Column{}, lcols...), rcols...), out, nil
 }
