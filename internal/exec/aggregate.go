@@ -837,7 +837,9 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		}
 		var parts []string
 		for _, r := range rows {
-			if r[i] != nil {
+			if b, ok := r[i].(bool); ok { // a bit is written 1 or 0
+				parts = append(parts, map[bool]string{true: "1", false: "0"}[b])
+			} else if r[i] != nil {
 				parts = append(parts, fmt.Sprintf("%v", r[i]))
 			}
 		}
