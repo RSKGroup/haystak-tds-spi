@@ -45,7 +45,7 @@ func materializeExprs(cols []catalog.Column, idx map[string]int, rows [][]any, s
 			continue
 		}
 		name := fmt.Sprintf("__expr%d", k)
-		newCols = append(newCols, catalog.Column{Name: name, Type: exprType(it.Expr, cols, idx)})
+		newCols = append(newCols, catalog.Column{Name: name, Type: withNonNull(exprType(it.Expr, cols, idx), it.Expr, cols, idx)})
 		comps = append(comps, comp{len(newCols) - 1, it.Expr})
 		newSel[k] = tds.SelectItem{Column: name, Alias: it.Alias}
 	}
@@ -1287,6 +1287,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		}
 		if ve.CastLen > 0 {
 			return types.Type{Kind: types.String, MaxLen: ve.CastLen, Name: name}
+		}
+		if ve.Cast == "VARCHAR" || ve.Cast == "NVARCHAR" {
+			return types.Type{Kind: types.String, MaxLen: -1, Name: name}
 		}
 		return types.Type{Kind: types.String, MaxLen: 255, Name: name}
 	}
