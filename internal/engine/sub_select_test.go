@@ -11,7 +11,7 @@ import (
 const subSelectT = "(VALUES (1,'a',10),(2,'a',20),(3,'a',20),(4,'a',40),(5,'b',5),(6,'b',NULL),(7,'b',15)) AS T(id,g,x)"
 
 func subSelectSQL(sql string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(sql, "FROM W", "FROM "+windowFrameRows), "FROM T", "FROM "+subSelectT)
+	return strings.NewReplacer("FROM W", "FROM "+windowFrameRows, "JOIN W", "JOIN "+windowFrameRows, "FROM T", "FROM "+subSelectT, "JOIN T", "JOIN "+subSelectT).Replace(sql)
 }
 
 // A parenthesized value or a scalar sub-select may begin a comparison; every answer below is SQL Server 2022's.

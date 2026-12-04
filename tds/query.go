@@ -262,6 +262,8 @@ type Query struct {
 	Pivot        *PivotSpec // PIVOT crosstab over the FROM source (nil if none)
 	Unpivot      *UnpivotSpec
 	FromAlias    string
+	AsName       string   // a WITH name or the alias of a derived table: the name this query is a source under, which the errors about its columns repeat
+	ColNames     []string // the column list written after AsName, `c (a, b)`; empty keeps the names the query's own select list gives
 	Joins        []Join
 	Distinct     bool
 	Select       []SelectItem // empty = all columns (*)

@@ -197,6 +197,11 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		if err != nil {
 			return nil, err
 		}
+		if i > 0 {
+			if err := exec.CheckArmCount(len(armCols[0]), len(cols)); err != nil {
+				return nil, err
+			}
+		}
 		armCols[i], armSel[i], armRows[i] = cols, arm.Select, data
 	}
 	outCols, err := exec.UnionDecimals(armCols, armSel, armRows)
@@ -732,6 +737,24 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 
 const maxRecursionDepth = 100
 
+// joinedCTE is the WITH query a join names, when it names one and not a table of a database.
+func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
+	if j.Table == "" || j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil || j.Schema != "" || q.CTEs == nil {
+		return nil
+	}
+	return q.CTEs[j.Table]
+}
+
+// cteRows reads a WITH query where a join names it, the rows of its own recursion for a recursive one.
+func cteRows(ctx context.Context, b tds.Backend, name string, cte *tds.Query, scope map[string]*tds.Query) ([]catalog.Column, [][]any, error) {
+	if isRecursiveCTE(cte, name) {
+		return runRecursiveCTE(ctx, b, name, cte)
+	}
+	sub := *cte
+	sub.CTEs = scope
+	return runMaterialize(ctx, b, &sub)
+}
+
 // armRefsCTE reports whether an arm self-references the CTE, in its main FROM or in a JOIN.
 func armRefsCTE(q *tds.Query, name string) bool {
 	if strings.EqualFold(q.Table, name) {
@@ -784,8 +807,11 @@ func runRecursiveCTE(ctx context.Context, b tds.Backend, name string, body *tds.
 		for _, r := range recs {
 			// Run the recursive arm through the full engine so it can scan real tables joined against the
 			// CTE; the overlay presents the prior iteration's rows as the CTE table.
-			_, d, err := runMaterialize(ctx, overlay, r)
+			rc, d, err := runMaterialize(ctx, overlay, r)
 			if err != nil {
+				return nil, nil, err
+			}
+			if err := exec.CheckArmCount(len(cols), len(rc)); err != nil {
 				return nil, nil, err
 			}
 			next = append(next, d...)
@@ -831,7 +857,14 @@ func runMaterialize(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog
 	if err != nil {
 		return nil, nil, err
 	}
-	return materialize(rs)
+	cols, data, err := materialize(rs)
+	if err != nil || q.AsName == "" {
+		return cols, data, err
+	}
+	if cols, err = exec.NameSource(cols, q.ColNames, q.AsName); err != nil {
+		return nil, nil, err
+	}
+	return cols, data, nil
 }
 
 func materialize(rows tds.Rows) ([]catalog.Column, [][]any, error) {
@@ -903,7 +936,9 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		}
 		var rcols []catalog.Column
 		var rrows [][]any
-		switch {
+		switch cte := joinedCTE(q, j); {
+		case cte != nil:
+			rcols, rrows, err = cteRows(ctx, b, j.Table, cte, q.CTEs)
 		case j.FromSub != nil:
 			rcols, rrows, err = runMaterialize(ctx, b, j.FromSub)
 		case j.FromFunc != nil:

@@ -126,6 +126,13 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 			return nil, p.syntaxNear()
 		}
 		p.next()
+		var cols []string
+		if p.peek().kind == tLParen {
+			var err error
+			if cols, err = p.columnList(); err != nil {
+				return nil, err
+			}
+		}
 		if err := p.expectKeyword("AS"); err != nil {
 			return nil, err
 		}
@@ -144,6 +151,7 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 			return nil, p.syntaxNear()
 		}
 		p.next()
+		sub.AsName, sub.ColNames = name.text, cols
 		ctes[name.text] = sub
 		if p.peek().kind == tComma {
 			p.next()
@@ -244,7 +252,7 @@ func tableClauseWord(s string) bool {
 	return false
 }
 
-// derivedAlias reads the alias a derived table must carry, and for a VALUES table the column names after it.
+// derivedAlias reads the alias a derived table must carry, and the column names after it.
 func (p *parser) derivedAlias(withCols bool) (string, []string, error) {
 	alias := p.optTableAlias()
 	if alias == "" {
@@ -253,11 +261,20 @@ func (p *parser) derivedAlias(withCols bool) (string, []string, error) {
 	if !withCols || p.peek().kind != tLParen {
 		return alias, nil, nil
 	}
+	cols, err := p.columnList()
+	if err != nil {
+		return "", nil, err
+	}
+	return alias, cols, nil
+}
+
+// columnList reads ( name [, name]... ), the names a WITH name or a derived table gives its columns.
+func (p *parser) columnList() ([]string, error) {
 	p.next()
 	var cols []string
 	for {
 		if !p.identLike() {
-			return "", nil, p.syntaxNear()
+			return nil, p.syntaxNear()
 		}
 		cols = append(cols, p.peek().text)
 		p.next()
@@ -267,10 +284,10 @@ func (p *parser) derivedAlias(withCols bool) (string, []string, error) {
 		p.next()
 	}
 	if p.peek().kind != tRParen {
-		return "", nil, p.syntaxNear()
+		return nil, p.syntaxNear()
 	}
 	p.next()
-	return alias, cols, nil
+	return cols, nil
 }
 
 // valuesClause parses `VALUES (e, e, …), (…), …` into rows of expressions.
@@ -435,10 +452,11 @@ func (p *parser) optJoin() (*tds.Join, error) {
 			return nil, p.syntaxNear()
 		}
 		p.next()
-		alias, _, err := p.derivedAlias(false)
+		alias, cols, err := p.derivedAlias(true)
 		if err != nil {
 			return nil, err
 		}
+		sub.AsName, sub.ColNames = alias, cols
 		j = &tds.Join{Type: jt, FromSub: sub, Alias: alias}
 	case p.peek().kind == tIdent && p.peekN(1).kind == tLParen:
 		ve, err := p.funcCall(strings.ToUpper(p.peek().text))
@@ -570,10 +588,11 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 			}
 			p.next()
 			q.FromSub = sub
-			alias, _, err := p.derivedAlias(false)
+			alias, cols, err := p.derivedAlias(true)
 			if err != nil {
 				return nil, err
 			}
+			sub.AsName, sub.ColNames = alias, cols
 			q.FromAlias = alias
 		} else if p.peek().kind == tIdent && p.peekN(1).kind == tLParen {
 			ve, err := p.funcCall(strings.ToUpper(p.peek().text))
