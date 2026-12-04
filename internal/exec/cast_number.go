@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -17,6 +18,11 @@ import (
 
 // castNumber is CAST, CONVERT and TRY_CAST of v to a number type, with the error SQL Server raises for a value that is no number or does not fit; handled is false for a target or a kind of value it does not read, which keeps the older answer.
 func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err error) {
+	if t, ok := v.(time.Time); ok {
+		if out, handled, err := castTimeNumber(ve, t, env); handled {
+			return out, true, err
+		}
+	}
 	switch ve.Cast {
 	case "INT":
 		return castWhole(ve, v, "int", env)

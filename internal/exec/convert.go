@@ -76,6 +76,13 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			return out, nil
 		}
 	}
+	if t, ok := v.(time.Time); ok && decimalKind(ve.Cast) {
+		out, err := castTimeDecimal(ve, t, env)
+		if err != nil && ve.Try && !isNotAllowed(err) {
+			return nil, nil
+		}
+		return out, err
+	}
 	if decimalKind(ve.Cast) && v != nil {
 		out := convertDecimal(v, ve.CastPrec, ve.CastScale)
 		if out == nil && !ve.Try {

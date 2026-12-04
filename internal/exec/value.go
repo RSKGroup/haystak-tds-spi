@@ -432,7 +432,7 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 		t, tok = r.(time.Time)
 		timeSide, numSide, n = ve.Right, ve.Left, l
 	}
-	f, nok := toFloatOk(n)
+	f, nok := dayCount(n)
 	if !tok || !nok {
 		return nil, false, nil
 	}
@@ -444,14 +444,23 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	if ve.Op == "-" {
 		f = -f
 	}
-	res, derr := sqlvalue.AddDays(t, f)
-	if derr != nil {
-		return nil, true, nil
+	small := name == "smalldatetime"
+	ticks, ok := daysTicks(f)
+	if !ok {
+		return nil, true, overflowTo(datetimeKind(small))
 	}
-	if name == "smalldatetime" {
-		res = sqlvalue.RoundTime(res, "smalldatetime", 0)
+	res, err := ticksTime(datetimeTicks(t)+ticks, small)
+	if err != nil {
+		return nil, true, overflowTo(datetimeKind(small))
 	}
 	return res, true, nil
+}
+
+func datetimeKind(small bool) string {
+	if small {
+		return "smalldatetime"
+	}
+	return "datetime"
 }
 
 // typeName is the SQL name of a number type, "" for any other.
@@ -932,11 +941,18 @@ func castValue(v any, typ string) any {
 	return v
 }
 
+// dayCountType says a type is one a datetime counts days in: a number or a bit.
+func dayCountType(t types.Type) bool {
+	switch t.Kind {
+	case types.Int8, types.Int16, types.Int32, types.Int64, types.Float64, types.Decimal, types.Bool:
+		return true
+	}
+	return false
+}
+
 // plusDaysType is the type of datetime + n, n + datetime and datetime - n: the date's own type.
 func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
-	number := func(t types.Type) bool {
-		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64 || t.Kind == types.Decimal
-	}
+	number := dayCountType
 	switch {
 	case lt.Kind == types.Time && number(rt) && (op == "+" || op == "-"):
 		return lt, true

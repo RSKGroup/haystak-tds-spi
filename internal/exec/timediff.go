@@ -47,7 +47,7 @@ func timeDifference(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 		small = ln == "smalldatetime" && rn == "smalldatetime"
 	case rok && ve.Op == "-":
 		rn, _ := temporalType(ve.Right, env)
-		f, nok := toFloatOk(l)
+		f, nok := dayCount(l)
 		if !nok || !isDatetimeName(rn) || math.IsNaN(f) || math.Abs(f) > 1e9 {
 			return nil, false, nil
 		}
@@ -99,9 +99,7 @@ func ticksTime(ticks int64, small bool) (time.Time, error) {
 
 // timeDifferenceType is the type of timeDifference: a datetime, or a smalldatetime where both sides are one.
 func timeDifferenceType(op string, lt, rt types.Type) (types.Type, bool) {
-	number := func(t types.Type) bool {
-		return t.Kind == types.Int32 || t.Kind == types.Int64 || t.Kind == types.Float64 || t.Kind == types.Decimal
-	}
+	number := dayCountType
 	isTime := func(t types.Type) bool { return t.Kind == types.Time && !clashingTime(t.Name) }
 	small := func(t types.Type) bool { return t.Name == "smalldatetime" }
 	switch {
