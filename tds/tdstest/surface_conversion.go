@@ -3,6 +3,8 @@
 
 package tdstest
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+
 // The parser-special conversion family and the IIF desugar. TRY_* and TRY_PARSE return NULL on failure.
 var conversionCases = []Case{
 	{Element: "parser:CAST", SQL: "SELECT CAST('42' AS INT)", Want: []any{42}},
@@ -41,4 +43,14 @@ var conversionCases = []Case{
 	{Name: "conv/try-cast-to-decimal-that-does-not-fit-is-null", SQL: "SELECT TRY_CAST(12.345 AS decimal(3,2))", Want: []any{P(isNull)}},
 	{Name: "conv/try-convert-to-decimal-that-does-not-fit-is-null", SQL: "SELECT TRY_CONVERT(decimal(3,2), 1000)", Want: []any{P(isNull)}},
 	{Name: "conv/cast-to-decimal-rounds-half-away", SQL: "SELECT CAST(12.345 AS decimal(5,2))", Check: checks(wantDecimal(5, 2), firstCol("12.35"))},
+	{Name: "conv/cast-a-text-to-int-is-an-int", SQL: "SELECT CAST(' 12 ' AS int)", Check: checks(wantType(types.Int32, ""), firstCol("12"))},
+	{Name: "conv/cast-an-empty-text-to-int-is-0", SQL: "SELECT CAST('' AS int)", Check: checks(wantType(types.Int32, ""), firstCol("0"))},
+	{Name: "conv/cast-a-text-to-int-is-no-number", SQL: "SELECT CAST('abc' AS int)", WantError: "Conversion failed when converting the varchar value 'abc' to data type int."},
+	{Name: "conv/cast-a-text-with-a-point-to-int-is-no-number", SQL: "SELECT CAST('12.7' AS int)", WantError: "Conversion failed when converting the varchar value '12.7' to data type int."},
+	{Name: "conv/cast-a-text-past-an-int-to-int-is-248", SQL: "SELECT CAST('99999999999' AS int)", WantError: "The conversion of the varchar value '99999999999' overflowed an int column."},
+	{Name: "conv/cast-a-bigint-past-an-int-to-int-is-8115", SQL: "SELECT CAST(CAST(3000000000 AS bigint) AS int)", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Name: "conv/cast-a-float-past-an-int-to-int-is-232", SQL: "SELECT CAST(1e10 AS int)", WantError: "Arithmetic overflow error for type int, value = 10000000000.000000."},
+	{Name: "conv/cast-a-decimal-to-int-is-cut", SQL: "SELECT CAST(CAST(300.7 AS decimal(10,2)) AS int)", Check: checks(wantType(types.Int32, ""), firstCol("300"))},
+	{Name: "conv/try-cast-a-text-that-is-no-number-to-int-is-null", SQL: "SELECT TRY_CAST('abc' AS int)", Want: []any{P(isNull)}},
+	{Name: "conv/try-cast-past-an-int-to-int-is-null", SQL: "SELECT TRY_CAST(3000000000 AS int)", Want: []any{P(isNull)}},
 }

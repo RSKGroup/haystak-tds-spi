@@ -44,6 +44,17 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			return convertValue(text, ve.Cast, ve.CastLen, sqlvalue.NoStyle), nil
 		}
 	}
+	if v != nil {
+		if out, handled, err := castNumber(ve, v, env); handled {
+			if err != nil {
+				if ve.Try {
+					return nil, nil
+				}
+				return nil, err
+			}
+			return out, nil
+		}
+	}
 	if decimalKind(ve.Cast) && v != nil {
 		out := convertDecimal(v, ve.CastPrec, ve.CastScale)
 		if out == nil && !ve.Try {
