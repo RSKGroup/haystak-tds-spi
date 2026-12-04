@@ -8,6 +8,7 @@ import "github.com/RSKGroup/haystak-tds-spi/tds/types"
 func init() {
 	conversionCases = append(conversionCases, valueSurfaceCases...)
 	formatCases = append(formatCases, formatSurfaceCases...)
+	conversionCases = append(conversionCases, parseSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -86,4 +87,21 @@ var formatSurfaceCases = []Case{
 	{Element: "func:FORMAT", Name: "FORMAT/negative-smallint-as-hex", SQL: "SELECT FORMAT(CAST(-1 AS smallint), 'X')", Want: []any{"FFFF"}},
 	{Element: "func:FORMAT", Name: "FORMAT/time-as-timespan", SQL: "SELECT FORMAT(CAST('01:02:03' AS time(0)), 'hh\\:mm')", Want: []any{"01:02"}},
 	{Element: "func:FORMAT", Name: "FORMAT/type", SQL: "SELECT FORMAT(1, 'N2', 'de-DE')", Check: wantType(types.String, "")},
+}
+
+var parseSurfaceCases = []Case{
+	{Element: "parser:PARSE", Name: "PARSE/culture-decimal", SQL: "SELECT PARSE('1.234,56' AS decimal(10,2) USING 'de-DE')", Want: []any{"1234.56"}, Check: wantDecimal(10, 2)},
+	{Element: "parser:PARSE", Name: "PARSE/culture-date-day-first", SQL: "SELECT CONVERT(varchar(30), PARSE('06/03/2026' AS date USING 'en-GB'), 121)", Want: []any{"2026-03-06"}},
+	{Element: "parser:PARSE", Name: "PARSE/culture-long-date", SQL: "SELECT CONVERT(varchar(30), PARSE('Freitag, 6. M' + NCHAR(228) + 'rz 2026' AS date USING 'de-DE'), 121)", Want: []any{"2026-03-06"}},
+	{Element: "parser:PARSE", Name: "PARSE/culture-with-a-clock", SQL: "SELECT CONVERT(varchar(30), PARSE('3/6/2026 10:30 PM' AS datetime2(0) USING 'en-US'), 121)", Want: []any{"2026-03-06 22:30:00"}},
+	{Element: "parser:PARSE", Name: "PARSE/not-supported-culture-is-9818", SQL: "SELECT PARSE('1' AS int USING 'de_DE')", WantError: "The culture parameter 'de_DE' provided in the function call is not supported."},
+	{Element: "parser:PARSE", Name: "PARSE/NULL-culture-is-9818", SQL: "SELECT PARSE('1' AS int USING NULL)", WantError: "The culture parameter 'NULL' provided in the function call is not supported."},
+	{Element: "parser:PARSE", Name: "PARSE/failure-names-the-culture", SQL: "SELECT PARSE('abc' AS int USING 'de-DE')", WantError: "Error converting string value 'abc' into data type int using culture 'de-DE'."},
+	{Element: "parser:PARSE", Name: "PARSE/culture-is-a-number-is-8116", SQL: "SELECT PARSE('1' AS int USING 5)", WantError: "Argument data type int is invalid for argument 2 of parse function."},
+	{Element: "parser:PARSE", Name: "PARSE/a-hex-literal-is-a-varbinary", SQL: "SELECT PARSE(0x01 AS int)", WantError: "Argument data type varbinary is invalid for argument 1 of parse function."},
+	{Element: "parser:CAST", Name: "CAST/a-month-and-a-year-is-the-first-of-it", SQL: "SELECT CONVERT(varchar(30), CAST('Mar 2026' AS date), 121)", Want: []any{"2026-03-01"}},
+	{Element: "parser:CAST", Name: "CAST/an-ISO-date-with-a-Z-is-a-date", SQL: "SELECT CONVERT(varchar(30), CAST('2026-03-06Z' AS date), 121)", Want: []any{"2026-03-06"}},
+	{Element: "parser:CAST", Name: "CAST/an-ISO-datetime-with-a-Z-keeps-its-time", SQL: "SELECT CONVERT(varchar(30), CAST('2026-03-06T10:00:00Z' AS datetime), 121)", Want: []any{"2026-03-06 10:00:00.000"}},
+	{Element: "parser:CAST", Name: "CAST/a-datetime-text-with-an-offset-is-241", SQL: "SELECT CAST('2026-03-06T10:00:00+02:00' AS datetime)", WantError: "Conversion failed when converting date and/or time from character string."},
+	{Element: "parser:CAST", Name: "CAST/an-ISO-datetime-with-no-seconds-and-a-Z-is-241", SQL: "SELECT CAST('2026-03-06T10:00Z' AS datetime2)", WantError: "Conversion failed when converting date and/or time from character string."},
 }

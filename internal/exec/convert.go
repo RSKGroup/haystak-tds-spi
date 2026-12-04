@@ -6,7 +6,6 @@ package exec
 import (
 	"fmt"
 	"math/big"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +24,9 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 	if err != nil {
 		return nil, err
 	}
+	if ve.Parse {
+		return parseValue(idx, row, ve, v, env)
+	}
 	style := sqlvalue.NoStyle
 	if len(ve.Args) > 0 {
 		sv, err := evalValue(idx, row, ve.Args[0], env)
@@ -34,9 +36,6 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		if n, ok := toInt(sv); ok {
 			style = int(n)
 		}
-	}
-	if ve.Parse {
-		return parseValue(idx, row, ve, v, env)
 	}
 	if t, ok := v.(time.Time); ok && textType(ve.Cast) {
 		src, scale := temporalType(ve.Left, env)
@@ -169,8 +168,6 @@ func convertValue(v any, typ string, length, style int) any {
 	return castValue(v, typ)
 }
 
-var reOffset = regexp.MustCompile(`\s*(Z|[+-]\d{1,2}:\d{2})$`)
-
 // toDateValue reads v as a date/time type: DATE drops the clock, TIME keeps only it (on 1900-01-01), DATETIMEOFFSET a zone.
 func toDateValue(v any, typ string, scale, style int) any {
 	var t time.Time
@@ -178,13 +175,15 @@ func toDateValue(v any, typ string, scale, style int) any {
 	case time.Time:
 		t = x
 	case string:
-		off, hasOff := 0, false
-		if typ == "DATETIMEOFFSET" {
-			if m := reOffset.FindStringSubmatchIndex(x); m != nil {
-				off, hasOff = offsetSeconds(x[m[2]:m[3]]), true
-				x = x[:m[0]]
-			}
+		core, zone, ok := splitZone(x, typ)
+		if !ok || zone != "" && style == 126 && (typ == "DATETIME" || typ == "SMALLDATETIME") {
+			return nil
 		}
+		off, hasOff := 0, false
+		if typ == "DATETIMEOFFSET" && zone != "" {
+			off, hasOff = offsetSeconds(zone), true
+		}
+		x = core
 		p, ok := sqlvalue.ParseDate(x, style)
 		if !ok {
 			return nil

@@ -29,3 +29,30 @@ func TestParseAndTryParseAreMarkedApartFromTheTryCasts(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUsingKeepsTheCultureExpression(t *testing.T) {
+	for _, c := range []struct {
+		sql     string
+		culture bool
+	}{
+		{"PARSE('1' AS int)", false},
+		{"PARSE('1' AS int USING 'de-DE')", true},
+		{"TRY_PARSE('1' AS decimal(10,2) USING 'de-DE')", true},
+		{"PARSE('1' AS int USING col)", true},
+		{"PARSE('1' AS int USING NULL)", true},
+	} {
+		q, err := Parse("SELECT " + c.sql + " FROM t")
+		if err != nil {
+			t.Fatalf("%s: %v", c.sql, err)
+		}
+		ve := q.Select[0].Expr
+		if got := len(ve.Args) == 1; got != c.culture {
+			t.Errorf("%s: culture argument %v, want %v", c.sql, got, c.culture)
+		}
+	}
+	for _, sql := range []string{"PARSE('1' AS int USING)", "PARSE('1' AS int USING 'a' 'b')", "PARSE('1' USING 'de-DE')"} {
+		if _, err := Parse("SELECT " + sql); err == nil {
+			t.Errorf("%s: want a syntax error", sql)
+		}
+	}
+}

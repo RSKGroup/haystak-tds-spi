@@ -992,7 +992,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			return ve, err
 		}
 		if (strings.EqualFold(t.text, "PARSE") || strings.EqualFold(t.text, "TRY_PARSE")) && p.peekN(1).kind == tLParen {
-			ve, err := p.castExpr() // PARSE(expr AS type) shares CAST's shape
+			ve, err := p.parseExpr()
 			if ve != nil {
 				ve.Parse, ve.Try = true, strings.EqualFold(t.text, "TRY_PARSE")
 			}
@@ -1226,6 +1226,37 @@ func (p *parser) castExpr() (*tds.ValueExpr, error) {
 	}
 	p.next()
 	return &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n, CastPrec: prec, CastScale: scale}, nil
+}
+
+// parseExpr is PARSE(expr AS type [USING culture]) and TRY_PARSE: CAST's shape, the culture held as the one argument.
+func (p *parser) parseExpr() (*tds.ValueExpr, error) {
+	p.next() // PARSE
+	p.next() // (
+	inner, err := p.valueExpr()
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectKeyword("AS"); err != nil {
+		return nil, err
+	}
+	typ, n, err := p.castType()
+	if err != nil {
+		return nil, err
+	}
+	ve := &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n, CastPrec: p.castPrec, CastScale: p.castScale}
+	if strings.EqualFold(p.peek().text, "USING") {
+		p.next()
+		culture, err := p.valueExpr()
+		if err != nil {
+			return nil, err
+		}
+		ve.Args = []*tds.ValueExpr{culture}
+	}
+	if p.peek().kind != tRParen {
+		return nil, fmt.Errorf("tsql: expected ')' after PARSE, got %q", p.peek().text)
+	}
+	p.next()
+	return ve, nil
 }
 
 func (p *parser) convertExpr() (*tds.ValueExpr, error) {

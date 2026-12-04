@@ -16,13 +16,27 @@ const NoStyle = -1
 var (
 	reYearFirst = regexp.MustCompile(`^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]+(.+))?$`)
 	reNumeric   = regexp.MustCompile(`^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?:\s+(.+))?$`)
-	reUnsep     = regexp.MustCompile(`^(\d{8}|\d{6}|\d{4})(?:[ T]+(.+))?$`)
+	reUnsep     = regexp.MustCompile(`^(\d{8}|\d{6}|\d{4})(?:\s+(.+))?$`)
+	reMonYear   = regexp.MustCompile(`^([A-Za-z]{3,9}),?\s+(\d{4})(?:\s+(.+))?$`)
+	reYearMon   = regexp.MustCompile(`^(\d{4})\s+([A-Za-z]{3,9})(?:\s+(.+))?$`)
 	reMonFirst  = regexp.MustCompile(`^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4}|\d{2})(?:\s+(.+))?$`)
 	reDayFirst  = regexp.MustCompile(`^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4}|\d{2})(?:\s+(.+))?$`)
 	reClock     = regexp.MustCompile(`^(\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}))?(?:[.:](\d{1,9}))?\s*([AaPp][Mm])?Z?$`)
 )
 
 var monthAbbr = [...]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+
+var monthFull = [...]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
+
+// monthExact is the month a text names in full or by its three-letter abbreviation, which is what a month and a year read.
+func monthExact(s string) (int, bool) {
+	for i := range monthAbbr {
+		if strings.EqualFold(s, monthAbbr[i]) || strings.EqualFold(s, monthFull[i]) {
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
 
 // styleOrder is the field order a style reads m/d/y text in; year-first text reads the same under every style.
 func styleOrder(style int) string {
@@ -60,6 +74,11 @@ func ParseDate(s string, style int) (time.Time, bool) {
 		}
 		return time.Time{}, false
 	}
+	if m := reYearMon.FindStringSubmatch(s); m != nil {
+		if mon, ok := monthExact(m[2]); ok {
+			return dateAt(atoi(m[1]), mon, 1, m[3])
+		}
+	}
 	if m := reUnsep.FindStringSubmatch(s); m != nil {
 		d := m[1]
 		switch len(d) {
@@ -78,6 +97,11 @@ func ParseDate(s string, style int) (time.Time, bool) {
 	if m := reDayFirst.FindStringSubmatch(s); m != nil {
 		if mon, ok := monthNumber(m[2]); ok {
 			return dateAt(fullYear(m[3]), mon, atoi(m[1]), m[4])
+		}
+	}
+	if m := reMonYear.FindStringSubmatch(s); m != nil {
+		if mon, ok := monthExact(m[1]); ok {
+			return dateAt(atoi(m[2]), mon, 1, m[3])
 		}
 	}
 	if strings.Contains(s, ":") || strings.HasSuffix(strings.ToUpper(s), "M") {
