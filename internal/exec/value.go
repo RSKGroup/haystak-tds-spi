@@ -441,7 +441,7 @@ func evalBinary(op string, l, r any) any {
 	return nil
 }
 
-// dateArithmetic is a time beside a number under + or - (n + time and time - n too, not n - time), typed as SQL Server types the time: a datetime moves by the days, a fraction counted in ticks, a smalldatetime stays on its minute, and a date, time, datetime2 or datetimeoffset is the type clash of error 206; a result outside years 1 to 9999 is NULL. ok is false when the operands are not a time and a number.
+// dateArithmetic is a time beside a number under + or - (n + time and time - n too, not n - time), typed as SQL Server types the time: a datetime moves by the days, a fraction counted in ticks, a smalldatetime stays on its minute and reads the number as a smalldatetime first (error 8115 for one below 1900-01-01), and a date, time, datetime2 or datetimeoffset is the type clash of error 206; a result outside the type is error 8115. ok is false when the operands are not a time and a number.
 func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, err error) {
 	if ve.Op != "+" && ve.Op != "-" {
 		return nil, false, nil
@@ -467,10 +467,17 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	case "date", "time", "datetime2", "datetimeoffset":
 		return nil, true, &sqlError{206, "Operand type clash: " + name + " is incompatible with " + numberTypeName(numSide, n, env)}
 	}
+	small := name == "smalldatetime"
+	if small {
+		if own, ok := daysTicks(f); !ok {
+			return nil, true, overflowTo("smalldatetime")
+		} else if _, err := ticksTime(own, true); err != nil {
+			return nil, true, overflowTo("smalldatetime")
+		}
+	}
 	if ve.Op == "-" {
 		f = -f
 	}
-	small := name == "smalldatetime"
 	ticks, ok := daysTicks(f)
 	if !ok {
 		return nil, true, overflowTo(datetimeKind(small))
@@ -1037,7 +1044,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
 		if arithOp(ve.Op) && (lt.Kind == types.Bool || lt.Kind == types.String || rt.Kind == types.Bool || rt.Kind == types.String) {
-			if c := arithCast(ve, &Env{srcCols: cols, srcIdx: idx, plans: &typePlans{}}); c != ve {
+			if c := arithCast(ve, typingEnv(cols, idx)); c != ve {
 				return exprType(c, cols, idx)
 			}
 		}
@@ -1060,6 +1067,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				return nationalText255
 			}
 			return types.Type{Kind: types.String, MaxLen: 255}
+		}
+		if t, ok := nullTimeType(ve, lt, rt); ok {
+			return t
 		}
 		if t, ok := plusDaysType(ve.Op, lt, rt); ok {
 			return t

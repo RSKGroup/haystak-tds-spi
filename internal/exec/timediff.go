@@ -48,7 +48,7 @@ func timeDifference(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	case rok && ve.Op == "-":
 		rn, _ := temporalType(ve.Right, env)
 		f, nok := dayCount(l)
-		if !nok || !isDatetimeName(rn) || math.IsNaN(f) || math.Abs(f) > 1e9 {
+		if !nok || !isDatetimeName(rn) || math.IsNaN(f) {
 			return nil, false, nil
 		}
 		lticks, rticks = int64(math.Round(f*ticksPerDay)), datetimeTicks(rt)
