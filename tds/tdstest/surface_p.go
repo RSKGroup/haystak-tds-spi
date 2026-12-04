@@ -69,6 +69,8 @@ var valueSurfaceCases = []Case{
 	{Name: "setop/datetime2-union-a-number-is-206", SQL: "SELECT CAST('2026-03-06 10:00' AS datetime2) UNION ALL SELECT 1", WantError: "Operand type clash: int is incompatible with datetime2"},
 	{Name: "setop/a-number-union-a-time-is-206", SQL: "SELECT 1 UNION ALL SELECT CAST('10:00' AS time)", WantError: "Operand type clash: int is incompatible with time"},
 	{Name: "setop/date-union-a-text-that-is-no-date-is-241", SQL: "SELECT CAST('2026-03-06' AS date) UNION ALL SELECT 'abc'", WantError: "Conversion failed when converting date and/or time from character string."},
+	{Name: "case/a-stored-time-beside-a-text-reads-the-text", SQL: "SELECT CONVERT(varchar(30), CASE WHEN id = 99 THEN made ELSE '2020-01-02 10:30' END, 121) FROM items", Want: []any{"2020-01-02 10:30:00.000"}},
+	{Name: "setop/a-stored-time-union-a-number-is-days", SQL: "SELECT CONVERT(varchar(30), x, 121) FROM (SELECT made AS x FROM items UNION ALL SELECT 1) t ORDER BY 1", Check: firstCol("1900-01-02 00:00:00.000", "2026-06-10 00:00:00.000")},
 	{Name: "setop/date-union-a-datetime-text-is-a-date", SQL: "SELECT CONVERT(varchar(30), x, 121) FROM (SELECT CAST('2026-03-06' AS date) AS x UNION ALL SELECT '2026-03-07 10:30:00') t ORDER BY 1", Check: firstCol("2026-03-06", "2026-03-07")},
 }
 

@@ -18,13 +18,14 @@ func UnionTimes(out []catalog.Column, armCols [][]catalog.Column, armSel [][]tds
 	for j := range out {
 		var best types.Type
 		for _, cols := range armCols {
-			if j < len(cols) && cols[j].Type.Kind == types.Time && timeRank(cols[j].Type.Name) > timeRank(best.Name) {
+			if j < len(cols) && cols[j].Type.Kind == types.Time && (best.Kind != types.Time || timeRank(timeTypeName(cols[j].Type)) > timeRank(timeTypeName(best))) {
 				best = cols[j].Type
 			}
 		}
 		if best.Kind != types.Time {
 			continue
 		}
+		bestName := timeTypeName(best)
 		for a, cols := range armCols {
 			if j >= len(cols) {
 				continue
@@ -37,7 +38,7 @@ func UnionTimes(out []catalog.Column, armCols [][]catalog.Column, armSel [][]tds
 			switch {
 			case t.Kind == types.Time, t.Kind == types.Unknown:
 			case t.Kind == types.String && !isBytes(t):
-				cast := &tds.ValueExpr{Kind: tds.ValCast, Left: expr, Cast: strings.ToUpper(best.Name), CastLen: best.Scale}
+				cast := &tds.ValueExpr{Kind: tds.ValCast, Left: expr, Cast: strings.ToUpper(bestName), CastLen: best.Scale}
 				if err := convertColumnArm(armRows[a], j, func(v any) (any, bool, error) {
 					s, ok := v.(string)
 					if !ok {
@@ -49,10 +50,10 @@ func UnionTimes(out []catalog.Column, armCols [][]catalog.Column, armSel [][]tds
 					return nil, err
 				}
 			case numberKind(t):
-				if best.Name != "datetime" && best.Name != "smalldatetime" {
-					return nil, &sqlError{206, "Operand type clash: " + armNumberName(t, expr) + " is incompatible with " + best.Name}
+				if bestName != "datetime" && bestName != "smalldatetime" {
+					return nil, &sqlError{206, "Operand type clash: " + armNumberName(t, expr) + " is incompatible with " + bestName}
 				}
-				cast := &tds.ValueExpr{Kind: tds.ValCast, Left: expr, Cast: strings.ToUpper(best.Name)}
+				cast := &tds.ValueExpr{Kind: tds.ValCast, Left: expr, Cast: strings.ToUpper(bestName)}
 				if err := convertColumnArm(armRows[a], j, func(v any) (any, bool, error) {
 					d, err := castNumberToDate(cast, v, nil)
 					return d, err == nil, err

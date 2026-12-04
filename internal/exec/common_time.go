@@ -13,6 +13,17 @@ import (
 
 // A CASE, COALESCE or IIF with a date or time type among its branches answers that type (the highest by data type precedence) and reads each text branch as it, which is error 241 for a text no date reads; an ISNULL answers the type of its first argument.
 
+// timeTypeName is the name of a date or time type, a datetime for one that has none (a time a store gave) and a datetime2 for one whose scale its source declared.
+func timeTypeName(t types.Type) string {
+	if n := strings.ToLower(t.Name); n != "" {
+		return n
+	}
+	if t.ScaleDeclared {
+		return "datetime2"
+	}
+	return "datetime"
+}
+
 func timeRank(name string) int {
 	switch name {
 	case "time":
@@ -38,7 +49,7 @@ func timeResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Typ
 		if len(branches) != 2 || t(branches[0]).Kind != types.Time || !isText(branches[1], t(branches[1])) {
 			return types.Type{}, false
 		}
-		return t(branches[0]), timeRank(t(branches[0]).Name) > 0
+		return t(branches[0]), timeRank(timeTypeName(t(branches[0]))) > 0
 	}
 	var best types.Type
 	texts := false
@@ -48,8 +59,8 @@ func timeResult(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Typ
 		}
 		bt := t(b)
 		switch {
-		case bt.Kind == types.Time && timeRank(bt.Name) > 0:
-			if timeRank(bt.Name) > timeRank(best.Name) {
+		case bt.Kind == types.Time && timeRank(timeTypeName(bt)) > 0:
+			if best.Kind != types.Time || timeRank(timeTypeName(bt)) > timeRank(timeTypeName(best)) {
 				best = bt
 			}
 		case isText(b, bt):
@@ -81,7 +92,7 @@ func (e *Env) chosenTime(ve *tds.ValueExpr, v any) (any, bool, error) {
 			break
 		}
 	}
-	cast := &tds.ValueExpr{Kind: tds.ValCast, Left: left, Cast: strings.ToUpper(typ.Name), CastLen: typ.Scale}
+	cast := &tds.ValueExpr{Kind: tds.ValCast, Left: left, Cast: strings.ToUpper(timeTypeName(typ)), CastLen: typ.Scale}
 	out, err := castDate(cast, s, sqlvalue.NoStyle, e)
 	return out, true, err
 }
