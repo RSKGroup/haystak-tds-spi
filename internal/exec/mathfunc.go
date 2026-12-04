@@ -387,7 +387,19 @@ func mathArgClash(ve *tds.ValueExpr, env *Env) error {
 	if ve.Kind != tds.ValFunc || env == nil || env.plans == nil || (!floatFuncs[ve.Func] && ve.Func != "ROUND") {
 		return nil
 	}
-	for i, a := range ve.Args {
+	order := make([]int, 0, len(ve.Args))
+	for i := range ve.Args {
+		if ve.Func == "ROUND" && i > 0 {
+			order = append(order, i)
+		}
+	}
+	for i := range ve.Args {
+		if ve.Func != "ROUND" || i == 0 {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		a := ve.Args[i]
 		t := env.typeOf(a)
 		name := ""
 		switch t.Kind {

@@ -72,3 +72,17 @@ var textLengthSurfaceCases = []Case{
 	{Element: "func:ISNULL", Name: "ISNULL/a-replacement-within-the-first-argument-is-whole", SQL: "SELECT ISNULL(CAST(NULL AS varchar(10)), 'abcdef')", Want: []any{"abcdef"}},
 	{Element: "func:UPPER", Name: "UPPER/a-text-past-255-characters-is-answered-whole", SQL: "SELECT UPPER(REPLICATE('x', 300))", Want: []any{strings.Repeat("X", 300)}},
 }
+
+func init() {
+	logicalCases = append(logicalCases, guidFuncSurfaceCases...)
+}
+
+// A uniqueidentifier given to a function that takes none is error 206 or 8116 at compile (1385).
+var guidFuncSurfaceCases = []Case{
+	{Element: "func:SUBSTRING", Name: "SUBSTRING/a-uniqueidentifier-is-8116", SQL: "SELECT SUBSTRING(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), 1, 8)", WantError: "Argument data type uniqueidentifier is invalid for argument 1 of substring function."},
+	{Element: "func:YEAR", Name: "YEAR/a-uniqueidentifier-is-206", SQL: "SELECT YEAR(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Operand type clash: uniqueidentifier is incompatible with datetime"},
+	{Element: "func:CHAR", Name: "CHAR/a-uniqueidentifier-is-206", SQL: "SELECT CHAR(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+	{Element: "func:HASHBYTES", Name: "HASHBYTES/a-uniqueidentifier-is-8116", SQL: "SELECT HASHBYTES('MD5', CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Argument data type uniqueidentifier is invalid for argument 2 of hashbytes function."},
+	{Element: "func:DATEADD", Name: "DATEADD/a-uniqueidentifier-amount-is-8116", SQL: "SELECT DATEADD(day, CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), GETDATE())", WantError: "Argument data type uniqueidentifier is invalid for argument 2 of dateadd function."},
+	{Element: "func:UPPER", Name: "UPPER/a-uniqueidentifier-is-answered", SQL: "SELECT UPPER(CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier))", Want: []any{"6F9619FF-8B86-D011-B42D-00C04FC964FF"}},
+}

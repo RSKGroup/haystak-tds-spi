@@ -59,6 +59,9 @@ func fromPartsClash(ve *tds.ValueExpr, env *Env) error {
 	if len(ve.Args) != f.args {
 		return &sqlError{174, "The " + strings.ToLower(ve.Func) + " function requires " + strconv.Itoa(f.args) + " argument(s)."}
 	}
+	if err := guidFuncClash(ve, env); err != nil {
+		return err
+	}
 	if f.scale < 0 {
 		return nil
 	}
