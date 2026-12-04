@@ -2107,16 +2107,26 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 		return &tds.Expr{Pred: &tds.Predicate{Op: tds.OpExists, Sub: sub}}, nil
 	}
 	if p.peek().kind == tLParen {
+		start := p.pos
 		p.next()
 		e, err := p.orExpr()
-		if err != nil {
+		if err == nil && p.peek().kind != tRParen {
+			err = p.syntaxNear()
+		}
+		if err == nil {
+			p.next()
+			return e, nil
+		}
+		stopped := p.pos
+		p.pos = start
+		e, perr := p.predicate()
+		if perr == nil {
+			return e, nil
+		}
+		if err != nil && stopped >= p.pos {
 			return nil, err
 		}
-		if p.peek().kind != tRParen {
-			return nil, p.syntaxNear()
-		}
-		p.next()
-		return e, nil
+		return nil, perr
 	}
 	return p.predicate()
 }
