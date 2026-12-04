@@ -892,8 +892,8 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 		if f.Kind == tds.ValLit && f.Dec != nil {
 			neg := f.Dec.Neg()
 			if n, whole := f.Lit.(int64); whole {
-				if -n >= math.MinInt32 && -n <= math.MaxInt32 {
-					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int
+				if n == -math.MinInt32 {
+					return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n}, nil // -2147483648 is an int, however many zeros it is written with
 				}
 				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg}, nil
 			}
@@ -954,9 +954,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 				ve.Dec = &d
 			}
 		}
-		if n, whole := v.(int64); whole && t.kind == tNumber && !strings.ContainsAny(t.text, "xX.") && (n > math.MaxInt32 || n < math.MinInt32) {
-			d := sqlvalue.WholeDecimal(n, len(strings.TrimLeft(t.text, "0")))
-			ve.Dec = &d // an integer past an int is a numeric of its digits, as in SQL Server; Lit stays the int for a backend that filters on it
+		if n, whole := v.(int64); whole && t.kind == tNumber && !strings.ContainsAny(t.text, "xX.") && (n > math.MaxInt32 || n < math.MinInt32 || len(t.text) > maxIntLiteralText) {
+			d := sqlvalue.WholeDecimal(n, max(len(strings.TrimLeft(t.text, "0")), 1))
+			ve.Dec = &d // an integer past an int, or written in more than 11 characters, is a numeric of its digits, as in SQL Server; Lit stays the int for a backend that filters on it
 		}
 		return ve, nil
 	case p.identLike():
@@ -2148,6 +2148,9 @@ func (p *parser) literal() (any, error) {
 	}
 }
 
+// maxIntLiteralText is the longest an integer literal is written, zeros included, and still read as an int.
+const maxIntLiteralText = 11
+
 // negated is the minus of a number literal.
 func negated(v any) any {
 	switch x := v.(type) {
@@ -2188,7 +2191,7 @@ func bigWhole(text string, parseErr error) (any, error) {
 		return nil, parseErr
 	}
 	if len(strings.TrimLeft(text, "0")) > sqlvalue.MaxPrecision {
-		return nil, &outOfRange{strings.TrimLeft(text, "0")}
+		return nil, &outOfRange{text}
 	}
 	d, ok := sqlvalue.ParseDecimal(text)
 	if !ok {
