@@ -28,7 +28,7 @@ func isDecimal(v any) bool { _, ok := v.(sqlvalue.Decimal); return ok }
 
 // wholePrecision is the precision SQL Server reads a whole number operand with beside a decimal: the digits of a literal, the width of the type of any other expression, an int where the engine cannot tell and the value fits one, else a bigint.
 func wholePrecision(ve *tds.ValueExpr, n int64, env *Env) int {
-	if ve != nil && ve.Kind == tds.ValLit {
+	if ve != nil && ve.Kind == tds.ValLit && ve.LitType == nil {
 		return max(len(strconv.FormatInt(absInt(n), 10)), 1)
 	}
 	if ve != nil && ve.Kind == tds.ValCol && env != nil && env.colType != nil {
@@ -181,6 +181,9 @@ func decimalType(prec, scale int) types.Type {
 func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, scale int, decimal, ok bool) {
 	switch ve.Kind {
 	case tds.ValLit:
+		if ve.LitType != nil {
+			return typeDigits(t(ve))
+		}
 		if ve.Dec != nil {
 			return ve.Dec.Precision(), ve.Dec.Scale(), true, true
 		}

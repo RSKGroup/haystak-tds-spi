@@ -325,7 +325,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if ve.Sub == nil || env == nil || env.Sub == nil {
 			return nil, nil
 		}
-		rows, err := env.Sub(row, idx, ve.Sub)
+		rows, err := env.Sub(row, idx, env.srcCols, ve.Sub)
 		if err != nil {
 			return nil, err
 		}
@@ -434,6 +434,27 @@ func dateArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, er
 	return res, true, nil
 }
 
+// typeName is the SQL name of a number type, "" for any other.
+func typeName(t types.Type) string {
+	switch {
+	case t.Name != "" && isNumberType(t.Kind):
+		return strings.ToLower(t.Name)
+	case t.Kind == types.Int8:
+		return "tinyint"
+	case t.Kind == types.Int16:
+		return "smallint"
+	case t.Kind == types.Int32:
+		return "int"
+	case t.Kind == types.Int64:
+		return "bigint"
+	case t.Kind == types.Decimal:
+		return "decimal"
+	case t.Kind == types.Float64:
+		return "float"
+	}
+	return ""
+}
+
 // numberTypeName is the SQL type of a number operand as error 206 names it: the type a cast or a column declares, else the one SQL Server gives the literal or the value (int, bigint, numeric or float).
 func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 	switch ve.Kind {
@@ -441,6 +462,12 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 		switch c := strings.ToLower(ve.Cast); c {
 		case "tinyint", "smallint", "int", "bigint", "real", "float", "money", "smallmoney", "decimal", "numeric":
 			return c
+		}
+	case tds.ValLit:
+		if ve.LitType != nil {
+			if name := typeName(*ve.LitType); name != "" {
+				return name
+			}
 		}
 	case tds.ValCol:
 		if env != nil && env.colType != nil {
@@ -902,6 +929,9 @@ func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
 func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
 	switch ve.Kind {
 	case tds.ValLit:
+		if ve.LitType != nil {
+			return *ve.LitType
+		}
 		switch n := ve.Lit.(type) {
 		case nil:
 			return types.Type{Kind: types.Unknown, Nullable: true} // untyped NULL — ISNULL/COALESCE takes the other arg's type

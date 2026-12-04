@@ -3,7 +3,10 @@
 
 package tds
 
-import "github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+import (
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
 
 // Op is a predicate comparison or membership operator.
 type Op int
@@ -124,6 +127,7 @@ type ValueExpr struct {
 	Whens     []CaseWhen        // ValCase
 	Else      *ValueExpr        // ValCase
 	Dec       *sqlvalue.Decimal // ValLit: the exact value of a decimal literal such as 2.50, whose Lit is the nearest float64
+	LitType   *types.Type       // ValLit: the SQL type of a value bound from a column or a sub-select, which a backend filter ignores
 	Cast      string            // ValCast: target type name (INT, VARCHAR, ...)
 	CastLen   int               // ValCast: string length (30 if not given, 0 for MAX), or time/datetime2/datetimeoffset scale; style is Args[0]
 	CastPrec  int               // ValCast to DECIMAL or NUMERIC: the precision (18 if not given)

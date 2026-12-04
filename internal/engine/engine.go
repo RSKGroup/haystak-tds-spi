@@ -603,8 +603,8 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 // makeSubFn runs a correlated subquery for one row of q; joined says q's rows name columns alias.col.
 func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubFn {
 	quals := sourceQuals(q, false)
-	return func(outerRow []any, idx map[string]int, sub *tds.Query) ([][]any, error) {
-		bound := bindOuter(sub, rowResolver(outerRow, idx, quals, joined))
+	return func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error) {
+		bound := bindOuter(sub, rowResolver(outerRow, idx, quals, joined), rowTyper(cols, idx, joined))
 		_, data, err := runMaterialize(ctx, b, bound)
 		return data, err
 	}
@@ -626,7 +626,7 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		if isCorrelated(ve.Sub, quals) {
 			return nil // correlated: leave for exec's per-row SubFn
 		}
-		_, data, err := runMaterialize(ctx, b, ve.Sub)
+		cols, data, err := runMaterialize(ctx, b, ve.Sub)
 		if err != nil {
 			return err
 		}
@@ -637,6 +637,10 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		ve.Kind = tds.ValLit
 		ve.Lit = val
 		ve.Sub = nil
+		if len(cols) > 0 && cols[0].Type.Kind != types.Unknown {
+			t := cols[0].Type
+			ve.LitType = &t
+		}
 		return nil
 	}
 	for _, sub := range []*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else} {
@@ -952,9 +956,9 @@ func applyRight(ctx context.Context, b tds.Backend, j tds.Join, lr []any, lcols 
 	case j.FromValues != nil:
 		return exec.EvalValues(lcols, lr, j.FromValues.Columns, j.FromValues.Rows)
 	case j.FromSub != nil:
-		return runMaterialize(ctx, b, bindOuter(j.FromSub, resolve))
+		return runMaterialize(ctx, b, bindOuter(j.FromSub, resolve, leftTyper(lcols, leftIdx)))
 	case j.FromFunc != nil:
-		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve}.vals(j.FromFunc.Args, nil))
+		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve, nil}.vals(j.FromFunc.Args, nil))
 	}
 	return nil, nil, fmt.Errorf("engine: APPLY requires a subquery or table-valued function")
 }

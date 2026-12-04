@@ -7,15 +7,18 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 // binder puts an enclosing row's values into a subquery at any depth; a name the subquery defines shadows it.
 type binder struct {
 	resolve func(string) (any, bool)
+	typeOf  func(string) (types.Type, bool) // the type of a column resolve reads; nil leaves the bound value as a bare literal
 }
 
-func bindOuter(sub *tds.Query, resolve func(string) (any, bool)) *tds.Query {
-	return binder{resolve}.query(sub, nil)
+func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
+	return binder{resolve, typeOf}.query(sub, nil)
 }
 
 // isCorrelated reports whether sub reads any of the enclosing query's sources, anywhere inside it.
@@ -26,7 +29,7 @@ func isCorrelated(sub *tds.Query, quals map[string]bool) bool {
 			found = true
 		}
 		return nil, false
-	})
+	}, nil)
 	return found
 }
 
@@ -85,6 +88,17 @@ func (b binder) lookup(col string, local map[string]bool) (any, bool) {
 
 func litVal(v any) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: v} }
 
+// lit is the value of the enclosing column col as a literal that keeps the column's type, which exec reads and a backend's filter ignores.
+func (b binder) lit(col string, v any) *tds.ValueExpr {
+	ve := litVal(v)
+	if b.typeOf != nil {
+		if t, ok := b.typeOf(col); ok && t.Kind != types.Unknown {
+			ve.LitType = &t
+		}
+	}
+	return ve
+}
+
 func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 	if q == nil {
 		return nil
@@ -99,7 +113,7 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 					if it.Alias == "" {
 						it.Alias = it.Column[strings.LastIndex(it.Column, ".")+1:]
 					}
-					it.Expr, it.Column = litVal(v), ""
+					it.Expr, it.Column = b.lit(it.Column, v), ""
 				}
 			}
 			it.Expr = b.val(it.Expr, inner)
@@ -119,7 +133,7 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 		for i, o := range q.OrderBy {
 			if o.Column != "" {
 				if v, ok := b.lookup(o.Column, inner); ok {
-					o.Expr, o.Column = litVal(v), ""
+					o.Expr, o.Column = b.lit(o.Column, v), ""
 				}
 			}
 			o.Expr = b.val(o.Expr, inner)
@@ -181,7 +195,7 @@ func (b binder) val(ve *tds.ValueExpr, local map[string]bool) *tds.ValueExpr {
 	}
 	if ve.Kind == tds.ValCol {
 		if v, ok := b.lookup(ve.Col, local); ok {
-			return litVal(v)
+			return b.lit(ve.Col, v)
 		}
 		return ve
 	}
@@ -215,14 +229,14 @@ func (b binder) expr(e *tds.Expr, local map[string]bool) *tds.Expr {
 		p := *e.Pred
 		if p.Column != "" {
 			if v, ok := b.lookup(p.Column, local); ok {
-				p.LeftExpr, p.Column = litVal(v), ""
+				p.LeftExpr, p.Column = b.lit(p.Column, v), ""
 			}
 		}
 		p.LeftExpr = b.val(p.LeftExpr, local)
 		switch v := p.Value.(type) {
 		case tds.ColRef:
 			if x, ok := b.lookup(v.Name, local); ok {
-				p.Value = litVal(x)
+				p.Value = b.lit(v.Name, x)
 			}
 		case *tds.ValueExpr:
 			p.Value = b.val(v, local)
@@ -261,6 +275,38 @@ func rowResolver(row []any, idx map[string]int, quals map[string]bool, joined bo
 			return nil, false
 		}
 		return colValue(row, idx, col)
+	}
+}
+
+// rowTyper is rowResolver's type: the declared type of the column of cols that col names in the outer row.
+func rowTyper(cols []catalog.Column, idx map[string]int, joined bool) func(string) (types.Type, bool) {
+	return func(col string) (types.Type, bool) {
+		q := qualifierOf(col)
+		if q == "" {
+			return types.Type{}, false
+		}
+		var i int
+		var ok bool
+		if joined {
+			i, ok = colIndex(idx, col)
+		} else {
+			i, ok = idx[col[len(q)+1:]]
+		}
+		if !ok || i >= len(cols) {
+			return types.Type{}, false
+		}
+		return cols[i].Type, true
+	}
+}
+
+// leftTyper is leftRowResolver's type.
+func leftTyper(cols []catalog.Column, idx map[string]int) func(string) (types.Type, bool) {
+	return func(col string) (types.Type, bool) {
+		i, ok := colIndex(idx, col)
+		if !ok || i >= len(cols) {
+			return types.Type{}, false
+		}
+		return cols[i].Type, true
 	}
 }
 

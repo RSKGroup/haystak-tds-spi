@@ -156,6 +156,22 @@ func offsetSeconds(s string) int {
 	return sign * (hh*3600 + mm*60)
 }
 
+// declaredTime is the SQL time type a source declared, with its scale; false for a time that names none and gave no scale.
+func declaredTime(t types.Type) (string, int, bool) {
+	if t.Kind != types.Time {
+		return "", 0, false
+	}
+	switch n := strings.ToLower(t.Name); n {
+	case "date", "smalldatetime", "time", "datetime2", "datetimeoffset":
+		return n, timeScale(t), true
+	case "":
+		if t.ScaleDeclared {
+			return "datetime2", t.Scale, true // a time the source gave a scale: a datetime2 with its digits
+		}
+	}
+	return "", 0, false
+}
+
 // temporalType is the SQL type a datetime-valued expression has, with its scale, for CAST's default text.
 func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 	if ve == nil {
@@ -169,16 +185,17 @@ func temporalType(ve *tds.ValueExpr, env *Env) (string, int) {
 		case "TIME", "DATETIME2", "DATETIMEOFFSET":
 			return strings.ToLower(ve.Cast), ve.CastLen
 		}
+	case tds.ValLit:
+		if ve.LitType != nil {
+			if name, scale, ok := declaredTime(*ve.LitType); ok {
+				return name, scale
+			}
+		}
 	case tds.ValCol:
 		if env != nil && env.colType != nil {
-			if t, ok := env.colType(ve.Col); ok && t.Kind == types.Time {
-				switch n := strings.ToLower(t.Name); n {
-				case "date", "smalldatetime", "time", "datetime2", "datetimeoffset":
-					return n, timeScale(t)
-				case "":
-					if t.ScaleDeclared {
-						return "datetime2", t.Scale // a time the source gave a scale: a datetime2 with its digits
-					}
+			if t, ok := env.colType(ve.Col); ok {
+				if name, scale, ok := declaredTime(t); ok {
+					return name, scale
 				}
 			}
 		}

@@ -70,7 +70,7 @@ func (e *Env) replacementName(ve *tds.ValueExpr) string {
 	r := ve.Args[1]
 	t := exprType(r, e.srcCols, e.srcIdx)
 	switch {
-	case t.Kind == types.Int64 && r.Kind == tds.ValLit:
+	case t.Kind == types.Int64 && r.Kind == tds.ValLit && r.LitType == nil:
 		if n, ok := r.Lit.(int64); ok && (n > math.MaxInt32 || n < math.MinInt32) {
 			return "numeric"
 		}
@@ -106,7 +106,7 @@ func branchesOf(ve *tds.ValueExpr) []*tds.ValueExpr {
 }
 
 func isNullLit(ve *tds.ValueExpr) bool {
-	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil
+	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil && ve.LitType == nil
 }
 
 // numericResult is the type of a CASE, a COALESCE (every branch) or an ISNULL (its first argument, or the replacement where the first is the NULL itself) when every branch is a number the engine can type.

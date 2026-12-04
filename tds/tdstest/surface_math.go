@@ -70,5 +70,11 @@ var mathCases = []Case{
 	{Name: "lit/exponent-1E-2", SQL: "SELECT 1E-2", Want: []any{approx(0.01)}},
 	{Name: "lit/exponent-then-arithmetic", SQL: "SELECT 1e3 + 1", Want: []any{approx(1001)}},
 	{Name: "lit/exponent-past-a-double-is-error-168", SQL: "SELECT 1e309", WantError: "The floating point value '1e309' is out of the range of computer representation (8 bytes)."},
+	{Name: "bound/a-bigint-from-an-outer-column-is-not-an-int", SQL: "SELECT (SELECT o.amount * 20000000) FROM orders o WHERE o.id = 11", Check: firstCol("4000000000")},
+	{Name: "bound/a-bigint-from-a-sub-select-is-not-an-int", SQL: "SELECT (SELECT MAX(amount) FROM orders) * 20000000", Check: checks(wantType(types.Int64, ""), firstCol("4000000000"))},
+	{Name: "bound/a-date-from-a-sub-select-casts-as-a-date", SQL: "SELECT CAST((SELECT MAX(born) FROM typed) AS varchar(30))", Want: []any{"2026-01-01"}},
+	{Name: "bound/a-decimal-from-a-sub-select-keeps-its-digits", SQL: "SELECT i * 100.0 / (SELECT SUM(i) FROM (VALUES (1),(2),(3)) r(i)) FROM (VALUES (1)) s(i)", Check: checks(wantDecimal(26, 12), firstCol("16.666666666666"))},
+	{Name: "bound/an-int-from-a-sub-select-overflows-as-an-int", SQL: "SELECT (SELECT MAX(level) FROM typed) * 1000000000", WantError: "Arithmetic overflow error converting expression to data type int."},
+	{Name: "bound/a-bound-value-is-still-a-filter", SQL: "SELECT id FROM orders WHERE amount = (SELECT MAX(amount) FROM orders)", Want: []any{11}},
 	{Name: "lit/a-name-that-starts-with-e-after-a-number", SQL: "SELECT CASE WHEN 1 = 1 THEN 5 ELSE 6 END", Want: []any{5}},
 }

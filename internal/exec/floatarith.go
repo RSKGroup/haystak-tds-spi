@@ -33,6 +33,17 @@ func floatOperandName(ve *tds.ValueExpr, env *Env) string {
 	}
 	switch ve.Kind {
 	case tds.ValLit:
+		if ve.LitType != nil {
+			if ve.LitType.Kind == types.Float64 {
+				switch strings.ToLower(ve.LitType.Name) {
+				case "", "float":
+					return "float"
+				case "real":
+					return "real"
+				}
+			}
+			return ""
+		}
 		if _, isFloat := ve.Lit.(float64); isFloat && ve.Dec == nil {
 			return "float"
 		}

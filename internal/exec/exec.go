@@ -289,7 +289,7 @@ func pick(row []any, proj []int) []any {
 }
 
 // SubFn evaluates a correlated subquery against the current outer row.
-type SubFn func(outerRow []any, idx map[string]int, sub *tds.Query) ([][]any, error)
+type SubFn func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error)
 
 // Env carries query-time context the pure evaluator can't infer: the correlated-subquery runner plus
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
@@ -330,7 +330,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if sub == nil {
 			return truthFalse, nil
 		}
-		rows, err := sub(row, idx, p.Sub)
+		rows, err := sub(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}
@@ -354,7 +354,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if sub == nil {
 			return truthFalse, nil
 		}
-		rows, err := sub(row, idx, p.Sub)
+		rows, err := sub(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}

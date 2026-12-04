@@ -61,7 +61,7 @@ func kindOfClass(c wholeClass) types.Kind {
 
 // literalValue is the number an integer literal stands for; false for any other expression.
 func literalValue(ve *tds.ValueExpr) (int64, bool) {
-	if ve.Kind != tds.ValLit {
+	if ve.Kind != tds.ValLit || ve.LitType != nil {
 		return 0, false
 	}
 	n, ok := ve.Lit.(int64)

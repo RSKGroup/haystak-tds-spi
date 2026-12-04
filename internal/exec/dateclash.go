@@ -30,7 +30,7 @@ func timeName(ve *tds.ValueExpr, env *Env) string {
 }
 
 func isNullLiteral(ve *tds.ValueExpr) bool {
-	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil
+	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil && ve.LitType == nil
 }
 
 func isNumberType(k types.Kind) bool {
@@ -80,6 +80,9 @@ func timePairClash(ve *tds.ValueExpr, ln, rn string) error {
 func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 	switch ve.Kind {
 	case tds.ValLit:
+		if ve.LitType != nil {
+			return typedOperandName(*ve.LitType, "varchar")
+		}
 		if _, text := ve.Lit.(string); text {
 			return "varchar", true
 		}
@@ -89,17 +92,7 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 			return strings.ToLower(c), true
 		}
 	case tds.ValCol:
-		t := exprType(ve, env.srcCols, env.srcIdx)
-		switch t.Kind {
-		case types.Bool:
-			return "bit", true
-		case types.UUID:
-			return "uniqueidentifier", true
-		case types.Bytes:
-			return fallbackName(t.Name, "varbinary"), true
-		case types.String:
-			return fallbackName(t.Name, "nvarchar"), true
-		}
+		return typedOperandName(exprType(ve, env.srcCols, env.srcIdx), "nvarchar")
 	case tds.ValFunc:
 		switch ve.Func {
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
@@ -113,6 +106,21 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 		case "FORMAT", "NCHAR":
 			return "nvarchar", true
 		}
+	}
+	return "", false
+}
+
+// typedOperandName names a bit, text, binary or uniqueidentifier type; text is the name of a text that declares none.
+func typedOperandName(t types.Type, text string) (string, bool) {
+	switch t.Kind {
+	case types.Bool:
+		return "bit", true
+	case types.UUID:
+		return "uniqueidentifier", true
+	case types.Bytes:
+		return fallbackName(t.Name, "varbinary"), true
+	case types.String:
+		return fallbackName(t.Name, text), true
 	}
 	return "", false
 }
