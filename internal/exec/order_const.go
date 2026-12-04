@@ -20,14 +20,14 @@ var constOrderFuncs = map[string]bool{
 	"SQUARE": true, "STR": true, "STUFF": true, "SUBSTRING": true, "TRIM": true, "UNICODE": true, "YEAR": true,
 }
 
-// isConstOrderExpr reports whether SQL Server calls ve a constant expression in an ORDER BY (Msg 408): literals joined by operators, casts, CASE and the functions above, with no column, sub-query or variable part. A CASE is folded to the branch a constant condition picks, and an expression that fails when it is folded (1/0) is left to be read per row.
+// isConstOrderExpr reports whether SQL Server calls ve a constant expression in an ORDER BY (Msg 408): literals joined by operators, casts, CASE and the functions above, with no column, sub-query, variable or outer column part. A CASE is folded to the branch a constant condition picks, and an expression that fails when it is folded (1/0) is left to be read per row.
 func isConstOrderExpr(ve *tds.ValueExpr, env *Env) bool {
 	if ve == nil {
 		return true
 	}
 	switch ve.Kind {
 	case tds.ValLit:
-		return true
+		return !ve.Bound
 	case tds.ValBinary:
 		return isConstOrderExpr(ve.Left, env) && isConstOrderExpr(ve.Right, env)
 	case tds.ValCast:

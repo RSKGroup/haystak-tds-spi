@@ -73,6 +73,8 @@ var aggregateCases = []Case{
 	{Name: "where/a-parenthesized-column-begins-a-comparison", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2), (3)) v(n) WHERE (n) > 1", Want: []any{2}},
 	{Name: "where/a-scalar-sub-select-begins-a-comparison", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2), (3)) v(n) WHERE (SELECT MAX(m) FROM (VALUES (2), (3)) w(m)) = 3", Want: []any{3}},
 	{Name: "where/a-correlated-sub-select-of-a-date-is-a-date", SQL: "SELECT CAST((SELECT v.d) AS varchar(10)) FROM (VALUES (CAST('2026-03-01' AS date))) v(d)", Want: []any{"2026-03-01"}},
+	{Name: "order/an-outer-column-in-a-sub-select-order-by-is-not-a-constant", SQL: "SELECT COUNT(*) FROM (SELECT v.n, (SELECT TOP 1 w.m FROM (VALUES (5), (6)) w(m) ORDER BY v.n) AS s FROM (VALUES (1), (2)) v(n)) d", Want: []any{2}},
+	{Name: "order/a-variable-in-an-order-by-is-not-a-constant", SQL: "DECLARE @v int = 1; SELECT TOP 1 n FROM (VALUES (1), (2)) v(n) ORDER BY @v + 1", Want: []any{1}},
 	{Name: "agg/an-unaliased-count-has-no-name", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2)) v(n)", Check: wantNames("")},
 	{Name: "agg/an-unaliased-sum-and-max-have-no-name", SQL: "SELECT n, SUM(m), MAX(m) FROM (VALUES (1, 5), (2, 6)) v(n, m) GROUP BY n", Check: wantNames("n", "", "")},
 	{Name: "agg/an-alias-beside-an-unaliased-aggregate", SQL: "SELECT COUNT(*) AS c, MAX(n) FROM (VALUES (1), (2)) v(n)", Check: wantNames("c", "")},

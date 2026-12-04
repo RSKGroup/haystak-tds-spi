@@ -86,7 +86,7 @@ func (b binder) lookup(col string, local map[string]bool) (any, bool) {
 	return b.resolve(col)
 }
 
-func litVal(v any) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: v} }
+func litVal(v any) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: v, Bound: true} }
 
 // lit is the value of the enclosing column col as a literal that keeps the column's type, which exec reads and a backend's filter ignores.
 func (b binder) lit(col string, v any) *tds.ValueExpr {
