@@ -390,7 +390,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if err != nil {
 			return nil, err
 		}
-		return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+		return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 	}
 
 	if q.FromFunc != nil && len(q.Joins) == 0 {
@@ -398,7 +398,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if err != nil {
 			return nil, err
 		}
-		return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+		return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 	}
 
 	if q.Table == "" && len(q.Joins) == 0 {
@@ -446,7 +446,7 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			} else if cols, data, err = materialize(raw); err != nil {
 				return nil, err
 			}
-			return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, false)))
+			return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 		}
 	}
 	return nil, fmt.Errorf("engine: backend cannot answer query for %q", q.Table)
@@ -530,6 +530,12 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 			env.RoutineDef = exec.RoutineDefs(rts)
 		}
 	}
+	return env
+}
+
+func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec.Env {
+	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, joined))
+	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	return env
 }
 
@@ -627,6 +633,26 @@ func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) ex
 	}
 }
 
+// makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.
+func makeSubTypeFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubTypeFn {
+	quals := sourceQuals(q, false)
+	return func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (types.Type, bool) {
+		probe := bindOuter(sub, rowResolver(make([]any, len(cols)), idx, quals, joined), rowTyper(cols, idx, joined))
+		for arm := probe; arm != nil; arm = arm.Union {
+			arm.Limit, arm.LimitTop, arm.LimitPercent, arm.Offset = 0, true, false, 0
+		}
+		out, _, err := runMaterialize(ctx, b, probe)
+		if err != nil || len(out) == 0 {
+			return types.Type{}, false
+		}
+		t := out[0].Type
+		if t.Kind == types.Unknown {
+			t = types.Type{Kind: types.Int32}
+		}
+		return t, true
+	}
+}
+
 func leftColIndex(cols []catalog.Column) map[string]int {
 	m := make(map[string]int, len(cols))
 	for i, c := range cols {
@@ -654,8 +680,12 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		ve.Kind = tds.ValLit
 		ve.Lit = val
 		ve.Sub = nil
-		if len(cols) > 0 && cols[0].Type.Kind != types.Unknown {
+		if len(cols) > 0 {
 			t := cols[0].Type
+			if t.Kind == types.Unknown {
+				t = types.Type{Kind: types.Int32}
+			}
+			t.Nullable = true
 			ve.LitType = &t
 		}
 		return nil
@@ -816,7 +846,7 @@ func cancelled(ctx context.Context, where string) error {
 }
 
 func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
-	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, true))
+	env := subEnv(ctx, b, q, true)
 	qualifyBareWhere(ctx, b, q)
 	fromAlias := effAlias(q.FromAlias, q.Table)
 	var cols []catalog.Column

@@ -72,6 +72,7 @@ var aggregateCases = []Case{
 	{Name: "top/a-top-of-zero-over-groups-answers-no-row", SQL: "SELECT COUNT(*) FROM (SELECT TOP 0 n, COUNT(*) AS c FROM (VALUES (1), (2)) v(n) GROUP BY n) d", Want: []any{0}},
 	{Name: "where/a-parenthesized-column-begins-a-comparison", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2), (3)) v(n) WHERE (n) > 1", Want: []any{2}},
 	{Name: "where/a-scalar-sub-select-begins-a-comparison", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2), (3)) v(n) WHERE (SELECT MAX(m) FROM (VALUES (2), (3)) w(m)) = 3", Want: []any{3}},
+	{Name: "where/a-correlated-sub-select-of-a-date-is-a-date", SQL: "SELECT CAST((SELECT v.d) AS varchar(10)) FROM (VALUES (CAST('2026-03-01' AS date))) v(d)", Want: []any{"2026-03-01"}},
 	{Name: "agg/an-unaliased-count-has-no-name", SQL: "SELECT COUNT(*) FROM (VALUES (1), (2)) v(n)", Check: wantNames("")},
 	{Name: "agg/an-unaliased-sum-and-max-have-no-name", SQL: "SELECT n, SUM(m), MAX(m) FROM (VALUES (1, 5), (2, 6)) v(n, m) GROUP BY n", Check: wantNames("n", "", "")},
 	{Name: "agg/an-alias-beside-an-unaliased-aggregate", SQL: "SELECT COUNT(*) AS c, MAX(n) FROM (VALUES (1), (2)) v(n)", Check: wantNames("c", "")},

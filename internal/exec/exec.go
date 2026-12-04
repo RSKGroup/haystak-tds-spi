@@ -44,6 +44,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.srcTypes(cols, idx)
 		env = &e
 	}
+	typeSubSelects(cols, idx, q, env)
 	if err := staticChecks(q, env); err != nil {
 		return nil, err
 	}
@@ -348,10 +349,14 @@ func pick(row []any, proj []int) []any {
 // SubFn evaluates a correlated subquery against the current outer row.
 type SubFn func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error)
 
+// SubTypeFn reads the type of the one column a correlated scalar sub-select answers, from the sub-query bound to a NULL of each outer column's type.
+type SubTypeFn func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (types.Type, bool)
+
 // Env carries query-time context the pure evaluator can't infer: the correlated-subquery runner plus
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
 type Env struct {
 	Sub        SubFn
+	SubType    SubTypeFn
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)

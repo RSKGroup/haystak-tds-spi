@@ -39,6 +39,24 @@ func (e *Env) srcTypes(cols []catalog.Column, idx map[string]int) {
 	e.srcCols, e.srcIdx, e.plans = cols, idx, &typePlans{}
 }
 
+// typeSubSelects gives each correlated scalar sub-select of the select list the type of its column, which SQL Server reads before any row.
+func typeSubSelects(cols []catalog.Column, idx map[string]int, q *tds.Query, env *Env) {
+	if env.SubType == nil {
+		return
+	}
+	for _, it := range q.Select {
+		anyValue(it.Expr, func(n *tds.ValueExpr) bool {
+			if n.Kind == tds.ValSubquery && n.Sub != nil && n.SubType == nil {
+				if t, ok := env.SubType(cols, idx, n.Sub); ok {
+					t.Nullable = true
+					n.SubType = &t
+				}
+			}
+			return false
+		})
+	}
+}
+
 // resultType is the type a CASE, a COALESCE, an ISNULL or a CHOOSE answers, and whether the text beside its numbers is an nvarchar; false where a branch is not a number or a text, which keeps the answer as it was.
 func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool, bool) {
 	if e == nil || e.plans == nil {

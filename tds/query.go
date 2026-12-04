@@ -161,6 +161,7 @@ type ValueExpr struct {
 	Parse     bool              // ValCast: PARSE or TRY_PARSE, which read a text as .NET does and raise Msg 9819 where a CAST raises its own error
 	AggDist   bool              // ValFunc: an aggregate over DISTINCT values, as in COUNT(DISTINCT x) + 1
 	Sub       *Query            // ValSubquery: scalar subquery, resolved to a literal before exec
+	SubType   *types.Type       // ValSubquery: the type of the column its select list answers, read from the sub-query with its outer columns as typed NULLs
 	Window    *WindowSpec       // ValWindow: the window function call, as in x * 100.0 / SUM(x) OVER ()
 }
 

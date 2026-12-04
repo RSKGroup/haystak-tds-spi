@@ -489,6 +489,12 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 				return name
 			}
 		}
+	case tds.ValSubquery:
+		if ve.SubType != nil {
+			if name := typeName(*ve.SubType); name != "" {
+				return name
+			}
+		}
 	case tds.ValCol:
 		if env != nil && env.colType != nil {
 			if t, ok := env.colType(ve.Col); ok {
@@ -975,6 +981,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValCol:
 		if i, ok := resolveCol(idx, ve.Col); ok {
 			return cols[i].Type
+		}
+		return types.Type{Kind: types.String, MaxLen: 255}
+	case tds.ValSubquery:
+		if ve.SubType != nil {
+			return *ve.SubType
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValBinary:
