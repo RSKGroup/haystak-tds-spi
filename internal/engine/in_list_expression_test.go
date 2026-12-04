@@ -124,6 +124,10 @@ var inListExpressionCases = []struct{ sql, want string }{
 	{"SELECT id FROM W WHERE g IN (LOWER('B') COLLATE Latin1_General_CS_AS, 'y') ORDER BY id", "5 ; 6 ; 7"},
 	{"SELECT id FROM W WHERE g COLLATE Latin1_General_CS_AS IN (UPPER('b'), 'y') ORDER BY id", ""},
 	{"SELECT id FROM W WHERE g COLLATE Latin1_General_CS_AS IN (LOWER('B'), 'y') ORDER BY id", "5 ; 6 ; 7"},
+	{"SELECT a.id, b.id AS bid FROM (SELECT * FROM W) a JOIN (SELECT * FROM W) b ON b.id IN (a.id) ORDER BY a.id", "1|1 ; 2|2 ; 3|3 ; 4|4 ; 5|5 ; 6|6 ; 7|7"},
+	{"SELECT a.id, b.id AS bid FROM (SELECT * FROM W) a JOIN (SELECT * FROM W) b ON a.id IN (b.id + 0) ORDER BY a.id", "1|1 ; 2|2 ; 3|3 ; 4|4 ; 5|5 ; 6|6 ; 7|7"},
+	{"SELECT a.id, b.id AS bid FROM (SELECT * FROM W) a JOIN (SELECT * FROM W) b ON a.id IN (b.id) AND a.id > 5 ORDER BY a.id", "6|6 ; 7|7"},
+	{"SELECT a.id, b.id AS bid FROM (SELECT * FROM W) a LEFT JOIN (SELECT * FROM W) b ON a.id IN (b.id - 1) ORDER BY a.id", "1|2 ; 2|3 ; 3|4 ; 4|5 ; 5|6 ; 6|7 ; 7|NULL"},
 }
 
 var inListExpressionErrors = []struct {
