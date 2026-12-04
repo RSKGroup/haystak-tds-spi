@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -42,6 +43,22 @@ var orderOrdinalCases = []struct{ sql, want string }{
 	{"SELECT n * 2 AS d, n FROM (VALUES (3), (1), (2)) v(n) ORDER BY 1 DESC", "6|3 ; 4|2 ; 2|1"},
 	{"SELECT s, COUNT(*) + 1 FROM (VALUES ('a'), ('b'), ('a')) v(s) GROUP BY s ORDER BY 2 DESC, 1", "a|3 ; b|2"},
 	{"SELECT UPPER(s), COUNT(*) FROM (VALUES ('a'), ('b'), ('a')) v(s) GROUP BY UPPER(s) ORDER BY 1 DESC", "B|1 ; A|2"},
+	{"SELECT cash FROM (VALUES (3)) t(cash) UNION ALL SELECT petty FROM (VALUES (1)) u(petty) ORDER BY 1", "1 ; 3"},
+	{"SELECT x + 1 FROM (VALUES (3)) v(x) UNION ALL SELECT x FROM (VALUES (1)) w(x) ORDER BY 1", "1 ; 4"},
+	{"SELECT s, n FROM (VALUES ('a', 2)) v(s, n) UNION ALL SELECT t, m FROM (VALUES ('b', 1)) w(t, m) ORDER BY 2", "b|1 ; a|2"},
+	{"SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 1 DESC", "2 ; 1"},
+	{"SELECT 1 AS a, 2 AS b UNION ALL SELECT 4, 3 ORDER BY 2 DESC, 1", "4|3 ; 1|2"},
+	{"SELECT x FROM (VALUES (3), (5)) v(x) UNION SELECT y FROM (VALUES (1), (5)) w(y) ORDER BY 1 DESC", "5 ; 3 ; 1"},
+	{"SELECT x FROM (VALUES (3), (5)) v(x) EXCEPT SELECT y FROM (VALUES (1), (5)) w(y) ORDER BY 1", "3"},
+	{"SELECT x FROM (VALUES (3), (5)) v(x) INTERSECT SELECT y FROM (VALUES (3), (5)) w(y) ORDER BY 1 DESC", "5 ; 3"},
+	{"SELECT t.*, 'k' AS c FROM (VALUES ('b', 1), ('a', 2)) t(s, n) ORDER BY 2 DESC", "a|2|k ; b|1|k"},
+	{"SELECT 'k' AS c, t.* FROM (VALUES ('b', 1), ('a', 2)) t(s, n) ORDER BY 3 DESC", "k|a|2 ; k|b|1"},
+	{"SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY n DESC", "2 ; 1"},
+	{"SELECT n FROM (SELECT 1 AS n UNION ALL SELECT 2 AS m) d ORDER BY 1 DESC", "2 ; 1"},
+	{"SELECT * FROM (SELECT 1 AS n UNION ALL SELECT 2 AS m) d ORDER BY 1 DESC", "2 ; 1"},
+	{"SELECT x FROM (VALUES (3)) v(x) UNION ALL SELECT x FROM (VALUES (1)) w(x) ORDER BY 1", "1 ; 3"},
+	{"SELECT TOP 1 x FROM (VALUES (3), (5)) v(x) UNION ALL SELECT y FROM (VALUES (1)) w(y) ORDER BY 1 DESC", "3 ; 1"},
+	{"SELECT x FROM (VALUES (3), (5)) v(x) UNION ALL SELECT y FROM (VALUES (1)) w(y) ORDER BY 1 OFFSET 1 ROWS", "3 ; 5"},
 }
 
 func TestAnOrderByPositionNamesTheItemAtThatPosition(t *testing.T) {
@@ -57,10 +74,32 @@ func TestAnOrderByPositionNamesTheItemAtThatPosition(t *testing.T) {
 	}
 }
 
-func TestAnOrderByPositionPastTheSelectListStillStops(t *testing.T) {
-	rs, err := queryText("SELECT s + 'z' FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2")
-	if err == nil {
-		rs.Close()
-		t.Fatal("ORDER BY 2 over one item answered rows, SQL Server stops with Msg 108")
+func TestAnOrderByPositionPastTheSelectListIsMsg108(t *testing.T) {
+	cases := []struct {
+		sql string
+		pos int
+	}{
+		{"SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", 2},
+		{"SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 5", 5},
+		{"SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 0", 0},
+		{"SELECT s + 'z' FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", 2},
+		{"SELECT * FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", 2},
+		{"SELECT DISTINCT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", 2},
+		{"SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 3", 3},
+		{"SELECT s FROM (VALUES ('b'), ('a')) v(s) UNION ALL SELECT 'c' ORDER BY 2", 2},
+		{"SELECT s, COUNT(*) FROM (VALUES ('b'), ('a'), ('a')) v(s) GROUP BY s ORDER BY 3", 3},
+		{"SELECT COUNT(*) FROM (VALUES ('b'), ('a'), ('a')) v(s) ORDER BY 2", 2},
+	}
+	for _, c := range cases {
+		_, err := runToError(c.sql)
+		var num interface{ SQLNumber() int }
+		if err == nil || !errors.As(err, &num) || num.SQLNumber() != 108 {
+			t.Errorf("%s: error %v, want Msg 108", c.sql, err)
+			continue
+		}
+		want := fmt.Sprintf("The ORDER BY position number %d is out of range of the number of items in the select list.", c.pos)
+		if err.Error() != want {
+			t.Errorf("%s: message %q, want %q", c.sql, err.Error(), want)
+		}
 	}
 }

@@ -87,7 +87,10 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	cols, filtered, idx = mCols, mRows, indexCols(mCols)
 
 	if len(wOrder) > 0 {
-		order := resolveOrdinals(resolveOrderAliases(wOrder, mSel), cols, idx, mSel)
+		order, err := resolveOrdinals(resolveOrderAliases(wOrder, mSel), cols, idx, mSel)
+		if err != nil {
+			return nil, err
+		}
 		if hasOrderExpr(order) {
 			var err error
 			cols, filtered, idx, order, err = materializeOrderExprs(cols, idx, filtered, order, env)
@@ -279,30 +282,38 @@ func resolveOrderAliases(order []tds.OrderItem, sel []tds.SelectItem) []tds.Orde
 	return out
 }
 
-// A position the parser could not name (an expression, a window, a constant or a star has no column of its own) is the column at that position of the projection.
-func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) []tds.OrderItem {
+// A position is the column at that place of the projection, whatever name the parser read it as: an expression, a window, a constant or a star has none, and the last arm of a UNION names the column otherwise than the first arm, whose names the result carries.
+func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) ([]tds.OrderItem, error) {
 	var proj []int
 	var projected bool
 	for i, o := range order {
-		if o.Ordinal <= 0 || o.Column != "" || o.Expr != nil {
+		if o.Expr != nil || (o.Ordinal <= 0 && o.Column != "") {
 			continue
 		}
 		if !projected {
 			_, p, err := projectItems(cols, idx, sel)
 			if err != nil {
-				return order
+				return order, nil
 			}
 			proj, projected = p, true
 		}
-		if o.Ordinal > len(proj) {
-			continue
+		if err := orderPositionError(o, len(proj)); err != nil {
+			return nil, err
 		}
 		at := proj[o.Ordinal-1]
 		if j, ok := resolveCol(idx, cols[at].Name); ok && j == at {
 			order[i].Column = cols[at].Name
 		}
 	}
-	return order
+	return order, nil
+}
+
+// orderPositionError is SQL Server's error 108 for an ORDER BY position outside the select list; a literal 0 reaches here as a term with neither a position nor a column.
+func orderPositionError(o tds.OrderItem, items int) error {
+	if o.Expr != nil || (o.Ordinal <= 0 && o.Column != "") || (o.Ordinal >= 1 && o.Ordinal <= items) {
+		return nil
+	}
+	return &sqlError{108, "The ORDER BY position number " + strconv.Itoa(o.Ordinal) + " is out of range of the number of items in the select list."}
 }
 
 func pick(row []any, proj []int) []any {

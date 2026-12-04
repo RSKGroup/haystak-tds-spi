@@ -341,6 +341,11 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		rowsOut = kept
 	}
 
+	for _, o := range q.OrderBy {
+		if err := orderPositionError(o, len(outCols)); err != nil {
+			return nil, err
+		}
+	}
 	if len(q.OrderBy) > 0 {
 		keys := make([][]any, len(rowsOut))
 		for i, ar := range rowsOut {
