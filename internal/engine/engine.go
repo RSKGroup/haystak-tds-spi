@@ -370,7 +370,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err := exec.StarSourceError(q); err != nil {
 		return nil, err
 	}
-	if probing(ctx) && !(q.LimitTop && q.Limit == 0) {
+	if probing(ctx) && (!q.LimitTop || q.Limit != 0) {
 		c := *q
 		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
 		q = &c
@@ -1203,7 +1203,7 @@ func withCrossOn(q *tds.Query) []tds.Join {
 				continue
 			}
 			if isQualified(b, own, own) {
-				a, b = b, a
+				b = a
 			}
 			other := false
 			prior := []string{effAlias(q.FromAlias, q.Table)}
