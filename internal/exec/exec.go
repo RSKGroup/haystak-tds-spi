@@ -414,19 +414,20 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		}
 		v = row[i]
 	}
+	if p.Op == tds.OpAny || p.Op == tds.OpAll {
+		set, err := subValues(idx, row, env.srcCols, p, env)
+		if err != nil {
+			return truthFalse, err
+		}
+		return quantifiedTruth(env, p, v, set)
+	}
 	if p.Op == tds.OpIn && p.Sub != nil {
 		if sub == nil {
 			return truthFalse, nil
 		}
-		rows, err := sub(row, idx, env.srcCols, p.Sub)
+		vals, err := subValues(idx, row, env.srcCols, p, env)
 		if err != nil {
 			return truthFalse, err
-		}
-		vals := make([]any, 0, len(rows))
-		for _, r := range rows {
-			if len(r) > 0 {
-				vals = append(vals, r[0])
-			}
 		}
 		return inTruth(v, vals, p.CaseSensitive), nil
 	}
@@ -466,24 +467,75 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			}
 			rhs = row[j]
 		}
-		lGUID, rGUID := uuidOperandOf(env, p.LeftExpr, p.Column), false
-		switch r := p.Value.(type) {
-		case *tds.ValueExpr:
-			rGUID = uuidOperandOf(env, r, "")
-		case tds.ColRef:
-			rGUID = uuidOperandOf(env, nil, r.Name)
-		}
-		if lGUID || rGUID {
-			return guidTruth(p.Op, v, rhs, lGUID, rGUID, guidPartnerName(env, p, lGUID))
-		}
-		var err error
-		if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
+		return compareOperands(env, p, p.Op, v, rhs)
+	}
+}
+
+// compareOperands is `v op rhs` for the left side and the right side of p once both are values, read as SQL Server reads their types.
+func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, error) {
+	lGUID, rGUID := uuidOperandOf(env, p.LeftExpr, p.Column), false
+	switch r := p.Value.(type) {
+	case *tds.ValueExpr:
+		rGUID = uuidOperandOf(env, r, "")
+	case tds.ColRef:
+		rGUID = uuidOperandOf(env, nil, r.Name)
+	}
+	if lGUID || rGUID {
+		return guidTruth(op, v, rhs, lGUID, rGUID, guidPartnerName(env, p, lGUID))
+	}
+	var err error
+	if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
+		return truthFalse, err
+	}
+	v, rhs = binaryWholeOperands(env, p, v, rhs)
+	v, rhs = realOperands(env, p, v, rhs)
+	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
+}
+
+// quantifiedTruth is `v op ANY (set)` and `v op ALL (set)`: ANY is true for one true comparison, else unknown for one unknown, else false; ALL is false for one false, else unknown for one unknown, else true; an empty set is false for ANY and true for ALL.
+func quantifiedTruth(env *Env, p *tds.Predicate, v any, set []any) (truth, error) {
+	isAny := p.Op == tds.OpAny
+	unknown := false
+	for _, m := range set {
+		t, err := compareOperands(env, p, p.Cmp, v, m)
+		if err != nil {
 			return truthFalse, err
 		}
-		v, rhs = binaryWholeOperands(env, p, v, rhs)
-		v, rhs = realOperands(env, p, v, rhs)
-		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
+		switch {
+		case t == truthUnknown:
+			unknown = true
+		case (t == truthTrue) == isAny:
+			return truthOf(isAny), nil
+		}
 	}
+	if unknown {
+		return truthUnknown, nil
+	}
+	return truthOf(!isAny), nil
+}
+
+// subValues is the values a sub-select of IN, ANY, SOME or ALL answers for this row: the first column of each row it answers, or the list already read.
+func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Predicate, env *Env) ([]any, error) {
+	if p.Sub == nil {
+		list, _ := p.Value.([]any)
+		return list, nil
+	}
+	sub := env.subFn()
+	if sub == nil {
+		return nil, nil
+	}
+	rows, err := sub(row, idx, cols, p.Sub)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, len(rows))
+	for _, r := range rows {
+		if len(r) != 1 {
+			return nil, OneColumnError()
+		}
+		out = append(out, r[0])
+	}
+	return out, nil
 }
 
 // likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none).

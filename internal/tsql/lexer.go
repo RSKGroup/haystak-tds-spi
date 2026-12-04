@@ -45,7 +45,7 @@ var keywords = map[string]bool{
 	"PIVOT": true, "UNPIVOT": true, "TABLESAMPLE": true,
 	"OFFSET": true, "FETCH": true, "NEXT": true, "FIRST": true, "ROWS": true, "ROW": true, "ONLY": true,
 	"CASE": true, "WHEN": true, "THEN": true, "ELSE": true, "END": true,
-	"UNION": true, "ALL": true, "INTERSECT": true, "EXCEPT": true,
+	"UNION": true, "ALL": true, "ANY": true, "SOME": true, "INTERSECT": true, "EXCEPT": true,
 	"INSERT": true, "INTO": true, "VALUES": true, "UPDATE": true, "SET": true,
 	"DELETE": true, "CREATE": true, "DROP": true, "TABLE": true, "DATABASE": true,
 	"ALTER": true, "ADD": true, "COLUMN": true, "CURRENT_TIMESTAMP": true,

@@ -23,6 +23,8 @@ const (
 	OpIsNull
 	OpIsNotNull
 	OpExists // Sub returns ≥1 row
+	OpAny    // Cmp holds between the left side and at least one value of Sub (or of Value, a []any, once Sub is read); SOME is the same
+	OpAll    // Cmp holds between the left side and every value of Sub (or of Value), and for none
 )
 
 // Predicate is one comparison in a WHERE expression: Column (or LeftExpr) Op Value.
@@ -32,6 +34,7 @@ type Predicate struct {
 	Op       Op
 	Value    any
 	Sub      *Query // IN (subquery): resolved to a value list before exec
+	Cmp      Op     // OpAny, OpAll: the comparison made with each value
 	Escape   rune   // OpLike: the ESCAPE character, 0 for none; such a pattern comes as a *ValueExpr, not pushable text
 
 	// CaseSensitive is set by a _CS_ COLLATE. False means ASCII case-insensitive, which a pushing backend must match.

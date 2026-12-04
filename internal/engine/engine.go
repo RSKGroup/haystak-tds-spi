@@ -389,6 +389,14 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	if err := resolveSubqueries(ctx, b, q.Where, quals); err != nil {
 		return nil, err
 	}
+	if err := resolveSubqueries(ctx, b, q.Having, quals); err != nil {
+		return nil, err
+	}
+	for _, j := range q.Joins {
+		if err := resolveSubqueries(ctx, b, j.On, quals); err != nil {
+			return nil, err
+		}
+	}
 	foldLikePatterns(q.Where)
 	for _, it := range q.Select {
 		if it.Expr != nil {
@@ -484,19 +492,23 @@ func resolveSubqueries(ctx context.Context, b tds.Backend, e *tds.Expr, quals ma
 			v := len(data) > 0
 			e.Const = &v
 			e.Pred = nil
-		case p.Sub != nil: // IN (subquery)
+		case p.Sub != nil: // IN, ANY, SOME or ALL (subquery)
 			if isCorrelated(p.Sub, quals) {
+				if err := checkStarColumns(ctx, b, p.Sub, quals); err != nil {
+					return err
+				}
 				break
 			}
-			_, data, err := runMaterialize(ctx, b, p.Sub)
+			cols, data, err := runMaterialize(ctx, b, p.Sub)
 			if err != nil {
 				return err
 			}
+			if len(cols) != 1 {
+				return exec.OneColumnError()
+			}
 			var vals []any
 			for _, row := range data {
-				if len(row) > 0 {
-					vals = append(vals, row[0])
-				}
+				vals = append(vals, row[0])
 			}
 			p.Value = vals
 			p.Sub = nil
@@ -654,6 +666,22 @@ func probing(ctx context.Context) bool {
 	return p
 }
 
+// checkStarColumns is Msg 116 for a correlated sub-select of a lone * or t.* over a source with more than one column, which SQL Server raises before it reads an outer row.
+func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals map[string]bool) error {
+	if len(sub.Select) > 1 || (len(sub.Select) == 1 && !strings.HasSuffix(sub.Select[0].Column, "*")) {
+		return nil
+	}
+	probe := bindOuter(sub, func(col string) (any, bool) { return nil, quals[strings.ToLower(qualifierOf(col))] }, nil)
+	for arm := probe; arm != nil; arm = arm.Union {
+		arm.Limit, arm.LimitTop, arm.LimitPercent, arm.Offset = 0, true, false, 0
+	}
+	cols, _, err := runMaterialize(context.WithValue(ctx, probeKey{}, true), b, probe)
+	if err == nil && len(cols) != 1 {
+		return exec.OneColumnError()
+	}
+	return nil
+}
+
 // makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.
 func makeSubTypeFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubTypeFn {
 	quals := sourceQuals(q, false)
@@ -688,11 +716,14 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 	}
 	if ve.Kind == tds.ValSubquery && ve.Sub != nil {
 		if isCorrelated(ve.Sub, quals) {
-			return nil // correlated: leave for exec's per-row SubFn
+			return checkStarColumns(ctx, b, ve.Sub, quals) // correlated: the rest is left for exec's per-row SubFn
 		}
 		cols, data, err := runMaterialize(ctx, b, ve.Sub)
 		if err != nil {
 			return err
+		}
+		if len(cols) != 1 {
+			return exec.OneColumnError()
 		}
 		var val any
 		if len(data) > 0 && len(data[0]) > 0 {

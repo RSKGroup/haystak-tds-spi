@@ -65,8 +65,14 @@ func (p *parser) queryBody() (*tds.Query, error) {
 	if p.peek().kind != tEOF {
 		return nil, p.syntaxNear()
 	}
+	if p.orderErr != nil {
+		return nil, p.orderErr
+	}
 	if p.bindErr != nil {
 		return nil, p.bindErr
+	}
+	if p.colErr != nil {
+		return nil, p.colErr
 	}
 	if p.frameErr != nil {
 		return nil, p.frameErr
@@ -114,6 +120,7 @@ func (p *parser) subquery() (*tds.Query, error) {
 	if err := p.unionTail(q); err != nil {
 		return nil, err
 	}
+	p.holdOrder(q)
 	return q, nil
 }
 
@@ -147,6 +154,7 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 		if err := p.unionTail(sub); err != nil {
 			return nil, err
 		}
+		p.holdOrder(sub)
 		if p.peek().kind != tRParen {
 			return nil, p.syntaxNear()
 		}
@@ -175,6 +183,10 @@ type parser struct {
 
 	bindErr  error // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
 	frameErr error // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
+	orderErr error // the first nested query with an ORDER BY and no TOP or OFFSET (1033), which SQL Server raises before any other bind error
+	colErr   error // the first sub-select that answers a value or a list with more or fewer than one column (116)
+
+	offsets map[*tds.Query]bool // the SELECTs that wrote an OFFSET
 
 	castPrec, castScale int // the precision and scale castType read for the last DECIMAL or NUMERIC
 }
@@ -242,7 +254,7 @@ func (p *parser) holdAliasErr() {
 }
 
 // clauseWords are the keywords that start or join a clause, which are never a function name.
-var clauseWords = map[string]bool{"FROM": true, "WHERE": true, "GROUP": true, "HAVING": true, "ORDER": true, "UNION": true, "INTERSECT": true, "EXCEPT": true, "JOIN": true, "ON": true, "AS": true, "AND": true, "OR": true, "INNER": true, "FULL": true, "CROSS": true, "OUTER": true, "WHEN": true, "THEN": true, "ELSE": true, "END": true}
+var clauseWords = map[string]bool{"FROM": true, "WHERE": true, "GROUP": true, "HAVING": true, "ORDER": true, "UNION": true, "INTERSECT": true, "EXCEPT": true, "JOIN": true, "ON": true, "AS": true, "AND": true, "OR": true, "INNER": true, "FULL": true, "CROSS": true, "OUTER": true, "WHEN": true, "THEN": true, "ELSE": true, "END": true, "ALL": true, "ANY": true, "SOME": true}
 
 func tableClauseWord(s string) bool {
 	switch strings.ToUpper(s) {
@@ -689,6 +701,10 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 			return nil, err
 		}
 		q.Offset = n
+		if p.offsets == nil {
+			p.offsets = map[*tds.Query]bool{}
+		}
+		p.offsets[q] = true
 		if !p.isKeyword("ROWS") && !p.isKeyword("ROW") {
 			return nil, p.syntaxNear()
 		}
@@ -1161,6 +1177,7 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 				return nil, p.syntaxNear()
 			}
 			p.next()
+			p.holdOneColumn(sub)
 			return &tds.ValueExpr{Kind: tds.ValSubquery, Sub: sub}, nil
 		}
 		e, err := p.valueExpr()
@@ -2256,7 +2273,14 @@ func (p *parser) predicate() (*tds.Expr, error) {
 				return nil, p.syntaxNear()
 			}
 			p.next()
+			p.holdOneColumn(sub)
 			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
+		}
+		if p.peek().kind == tLParen {
+			if sub, ok := p.nestedQuery(); ok {
+				p.holdOneColumn(sub)
+				return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
+			}
 		}
 		var vals []any
 		var exprs []*tds.ValueExpr
@@ -2353,6 +2377,14 @@ func (p *parser) predicate() (*tds.Expr, error) {
 	op, err := mapOp(opTok.text)
 	if err != nil {
 		return nil, err
+	}
+	if word := p.quantifier(); word != "" {
+		p.next()
+		sub, err := p.quantifiedQuery()
+		if err != nil {
+			return nil, err
+		}
+		return quantified(col, leftExpr, op, word, sub, cs), nil
 	}
 	rhs, err := p.valueExpr()
 	if err != nil {

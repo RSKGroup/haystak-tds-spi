@@ -534,9 +534,16 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 	switch p.Op {
 	case tds.OpIsNull, tds.OpIsNotNull:
 		return nullTruth(p.Op, v), nil
-	case tds.OpIn:
-		list, _ := p.Value.([]any)
-		return inTruth(v, list, p.CaseSensitive), nil
+	case tds.OpIn, tds.OpAny, tds.OpAll:
+		scope, row := aggScope(origIdx, group, outIdx, outRow)
+		set, err := subValues(scope, row, nil, p, env)
+		if err != nil {
+			return truthFalse, err
+		}
+		if p.Op == tds.OpIn {
+			return inTruth(v, set, p.CaseSensitive), nil
+		}
+		return quantifiedTruth(env, p, v, set)
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
