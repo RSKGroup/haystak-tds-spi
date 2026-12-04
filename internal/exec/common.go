@@ -81,8 +81,8 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 		return out, err
 	}
 	if cast := e.isnullText(ve); cast != nil {
-		if _, isText := v.(string); isText {
-			return v, nil
+		if s, isText := v.(string); isText {
+			return cutText(s, e.isnullCut(ve, branch)), nil
 		}
 		return convertCall(idx, row, cast, e)
 	}
