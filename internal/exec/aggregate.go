@@ -868,35 +868,13 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		if !ok {
 			return nil, unknownColumn(idx, arg)
 		}
-		var vals []float64
+		var acc varAcc
 		for _, r := range rows {
 			if r[i] != nil {
-				vals = append(vals, toFloat(r[i]))
+				acc.add(toFloat(r[i]))
 			}
 		}
-		sample := fn == tds.AggStdev || fn == tds.AggVar
-		if len(vals) == 0 || (sample && len(vals) < 2) {
-			return nil, nil
-		}
-		var mean float64
-		for _, v := range vals {
-			mean += v
-		}
-		mean /= float64(len(vals))
-		var ss float64
-		for _, v := range vals {
-			d := v - mean
-			ss += d * d
-		}
-		denom := float64(len(vals))
-		if sample {
-			denom = float64(len(vals) - 1)
-		}
-		variance := ss / denom
-		if fn == tds.AggVar || fn == tds.AggVarp {
-			return variance, nil
-		}
-		return math.Sqrt(variance), nil
+		return acc.result(fn), nil
 	case tds.AggSum, tds.AggAvg:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
@@ -1137,4 +1115,35 @@ func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env 
 	}
 	sort.SliceStable(out, func(i, j int) bool { return less(nidx, out[i], out[j], terms, env) })
 	return out, nidx, nil
+}
+
+// varAcc is STDEV, STDEVP, VAR and VARP as SQL Server computes them: the count, the sum and the sum of squares of the cells in row order, a variance below zero by rounding read as 0; the float64 keeps the product from fusing into the add.
+type varAcc struct {
+	n       int64
+	sum, sq float64
+}
+
+func (a *varAcc) add(f float64) {
+	a.n++
+	a.sum += f
+	a.sq += float64(f * f)
+}
+
+func (a *varAcc) result(fn tds.AggFunc) any {
+	sample := fn == tds.AggStdev || fn == tds.AggVar
+	if a.n == 0 || sample && a.n < 2 {
+		return nil
+	}
+	denom := float64(a.n)
+	if sample {
+		denom--
+	}
+	variance := (a.sq - a.sum*a.sum/float64(a.n)) / denom
+	if variance < 0 {
+		variance = 0
+	}
+	if fn == tds.AggVar || fn == tds.AggVarp {
+		return variance
+	}
+	return math.Sqrt(variance)
 }

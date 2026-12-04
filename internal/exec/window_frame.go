@@ -189,6 +189,21 @@ func (a *floatFrame) result() (any, error) {
 	return a.sum, nil
 }
 
+// varFrame is STDEV, STDEVP, VAR and VARP: the frame is summed again from its first row, as SQL Server sums it.
+type varFrame struct {
+	fn  tds.AggFunc
+	acc varAcc
+}
+
+func (a *varFrame) add(v any) error {
+	if f, ok := toFloatOk(v); ok {
+		a.acc.add(f)
+	}
+	return nil
+}
+
+func (a *varFrame) result() (any, error) { return a.acc.result(a.fn), nil }
+
 // extremeFrame is MIN and MAX.
 type extremeFrame struct {
 	min  bool
