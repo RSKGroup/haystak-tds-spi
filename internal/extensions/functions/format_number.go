@@ -425,6 +425,15 @@ func scientific(n number, kind byte, given bool, places int, c *culture.Culture)
 	if !given {
 		places = 6
 	}
+	if n.float {
+		usual, most := 15, 17
+		if n.single {
+			usual, most = 7, 9
+		}
+		if places+1 > usual {
+			n = n.at(most)
+		}
+	}
 	d, exp := n.digits, len(n.digits)-n.scale-1
 	if n.isZero() {
 		d, exp = "0", 0

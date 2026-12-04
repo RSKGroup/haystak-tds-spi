@@ -121,6 +121,10 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @g uniqueidentifier = '6f9619ff-8b86-d011-b42d-00c04fc964ff'; SELECT @g", "SELECT CAST(('6f9619ff-8b86-d011-b42d-00c04fc964ff') AS uniqueidentifier)"},
 		{"DECLARE @g uniqueidentifier; SELECT @g", "SELECT CAST(NULL AS uniqueidentifier)"},
 		{"DECLARE @g uniqueidentifier = NULL; SET @g = '6f9619ff-8b86-d011-b42d-00c04fc964ff'; SELECT @g", "SELECT CAST(('6f9619ff-8b86-d011-b42d-00c04fc964ff') AS uniqueidentifier)"},
+		{"DECLARE @r real = 0.1; SELECT @r", "SELECT CAST((0.1) AS real)"},
+		{"DECLARE @r REAL; SELECT @r", "SELECT CAST(NULL AS REAL)"},
+		{"DECLARE @r real = NULL; SET @r = 1234.5678; SELECT @r + 1", "SELECT CAST((1234.5678) AS real) + 1"},
+		{"DECLARE @f float = 0.1; SELECT @f", "SELECT 0.1"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)

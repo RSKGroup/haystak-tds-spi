@@ -947,8 +947,10 @@ func declType(decl string) types.Type {
 		t.Kind = types.Int32
 	case "bigint":
 		t.Kind = types.Int64
-	case "real", "float":
+	case "float":
 		t.Kind = types.Float64
+	case "real":
+		t = types.Type{Kind: types.Float64, Name: "real"}
 	case "decimal", "dec", "numeric":
 		t.Kind = types.Decimal
 	case "money":

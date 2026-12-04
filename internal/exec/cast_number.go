@@ -96,7 +96,7 @@ func wholeOfFloat(x float64, name string) (int64, error) {
 	return int64(t), nil
 }
 
-// castFloat is v as a float or a real: a text is read as a number, and a real keeps the value of a double unless it is past the range of a real (error 232) or so small a real reads it as 0.
+// castFloat is v as a float or a real: a text is read as a number, and a real is the float32 nearest the value, error 232 past the range of a real and a zero (kept with its sign) where it is too small.
 func castFloat(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, error) {
 	var f float64
 	switch x := v.(type) {
@@ -117,12 +117,11 @@ func castFloat(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 		return nil, false, nil
 	}
 	if name == "real" && !math.IsInf(f, 0) {
-		switch g := float32(f); {
-		case math.IsInf(float64(g), 0):
+		g := float32(f)
+		if math.IsInf(float64(g), 0) {
 			return nil, true, &sqlError{232, "Arithmetic overflow error for type real, value = " + floatText(f) + "."}
-		case g == 0:
-			return float64(0), true, nil
 		}
+		return float64(g), true, nil
 	}
 	return f, true, nil
 }

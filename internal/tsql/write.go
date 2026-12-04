@@ -359,8 +359,10 @@ func sqlTypeToKind(t string) types.Type {
 		return types.Type{Kind: types.Int64}
 	case "BIT":
 		return types.Type{Kind: types.Bool}
-	case "FLOAT", "REAL":
+	case "FLOAT":
 		return types.Type{Kind: types.Float64}
+	case "REAL":
+		return types.Type{Kind: types.Float64, Name: "real"}
 	case "DECIMAL", "NUMERIC":
 		return types.Type{Kind: types.Decimal, Precision: 18, Scale: 2}
 	case "MONEY":

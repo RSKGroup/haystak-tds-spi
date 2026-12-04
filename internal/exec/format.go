@@ -83,6 +83,10 @@ func formatArgument(ve *tds.ValueExpr, v any, env *Env) any {
 	case int64:
 		bits := map[types.Kind]int{types.Int8: 8, types.Int16: 16, types.Int32: 32, types.Int64: 64}[t.Kind]
 		return functions.Whole{V: x, Bits: bits}
+	case float64:
+		if isRealType(t) {
+			return float32(x)
+		}
 	case time.Time:
 		name, _ := temporalType(ve, env)
 		switch name {

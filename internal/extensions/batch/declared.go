@@ -24,7 +24,7 @@ func DeclaredTextType(typ string) (string, bool) {
 	return word + "(1)", true
 }
 
-// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier is a CAST to it, so it is typed.
+// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier or a real is a CAST to it, so it is typed.
 func fitDeclared(value, typ string) string {
 	cast, ok := DeclaredTextType(typ)
 	v := strings.TrimSpace(value)
@@ -33,6 +33,9 @@ func fitDeclared(value, typ string) string {
 	}
 	if v != "" && strings.EqualFold(firstWord(strings.ReplaceAll(strings.TrimSpace(typ), "(", " (")), "UNIQUEIDENTIFIER") {
 		return "CAST((" + v + ") AS uniqueidentifier)"
+	}
+	if v != "" && strings.EqualFold(firstWord(strings.TrimSpace(typ)), "REAL") {
+		return "CAST((" + v + ") AS real)"
 	}
 	if !ok || v == "" {
 		return value

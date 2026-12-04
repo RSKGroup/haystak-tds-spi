@@ -42,6 +42,7 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	if err := staticChecks(q, env); err != nil {
 		return nil, err
 	}
+	data = realRows(cols, data)
 
 	var filtered [][]any
 	for _, row := range data {
@@ -410,7 +411,8 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if uuidOperandOf(env, p.LeftExpr, p.Column) {
 			return guidIn(v, list)
 		}
-		return inTruth(v, binaryWholeList(env, p, v, list), p.CaseSensitive), nil
+		v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
+		return inTruth(v, list, p.CaseSensitive), nil
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
@@ -452,6 +454,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			return truthFalse, err
 		}
 		v, rhs = binaryWholeOperands(env, p, v, rhs)
+		v, rhs = realOperands(env, p, v, rhs)
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
 }

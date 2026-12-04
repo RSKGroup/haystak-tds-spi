@@ -100,7 +100,7 @@ func overflowWhole(text, typ string, national bool) error {
 	return &Error{244, "The conversion of the " + typeOf(national) + " value '" + text + "' overflowed an " + overflowText[typ] + " column. Use a larger integer column."}
 }
 
-// Float is text read as a float or a real (typ); white space in front of it and spaces after it are ignored, an empty text is 0, d is read as an exponent mark as e is, a value too small for the type is 0, and one too large is error 8115.
+// Float is text read as a float or a real (typ); white space in front of it and spaces after it are ignored, an empty text is 0, d is read as an exponent mark as e is, a value too small for the type is 0, and one too large is error 8115; a real is the float32 nearest the text.
 func Float(text, typ string, national bool) (float64, error) {
 	s := strings.TrimRight(strings.TrimLeftFunc(text, IsSpace), " ")
 	if s == "" {
@@ -123,9 +123,6 @@ func Float(text, typ string, national bool) (float64, error) {
 	}
 	if f == 0 {
 		return 0, nil
-	}
-	if bits == 32 {
-		f, _ = strconv.ParseFloat(s, 64)
 	}
 	if typ == "float" && math.Abs(f) < minNormal {
 		return 0, nil

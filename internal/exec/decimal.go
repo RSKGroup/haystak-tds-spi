@@ -381,7 +381,7 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		}
 		type digits struct{ prec, scale int }
 		per := make([]digits, len(armCols))
-		var decimals, floats, bits, texts, nationals, moneys int
+		var decimals, floats, reals, bits, texts, nationals, moneys int
 		widest := types.Unknown
 		moneyOf := ""
 		ok := true
@@ -403,6 +403,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 				per[a] = digits{t.Precision, t.Scale}
 			case t.Kind == types.Float64:
 				floats++
+				if isRealType(t) {
+					reals++
+				}
 			case t.Kind == types.Bool:
 				bits++
 				per[a] = digits{1, 0}
@@ -448,6 +451,9 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 		switch {
 		case floats > 0:
 			typ = types.Type{Kind: types.Float64, Nullable: out[j].Type.Nullable}
+			if reals == floats {
+				typ.Name = "real"
+			}
 		case decimals > 0:
 			scale, whole := 0, 0
 			for _, d := range per {
@@ -532,9 +538,9 @@ func unionCell(v any, typ types.Type, national bool) (any, bool, error) {
 	case types.Float64:
 		switch x := v.(type) {
 		case sqlvalue.Decimal:
-			return x.Float64(), true, nil
+			return roundTo(typ, x.Float64()), true, nil
 		case int64:
-			return float64(x), true, nil
+			return roundTo(typ, float64(x)), true, nil
 		case bool:
 			return float64(boolToInt(x)), true, nil
 		}

@@ -789,6 +789,7 @@ func materialize(rows tds.Rows) ([]catalog.Column, [][]any, error) {
 		data = append(data, v)
 	}
 	exec.DecimalCells(cols, data)
+	data = exec.RealCells(cols, data)
 	return cols, data, rows.Err()
 }
 

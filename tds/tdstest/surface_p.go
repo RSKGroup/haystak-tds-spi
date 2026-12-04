@@ -12,6 +12,7 @@ func init() {
 	conversionCases = append(conversionCases, guidSurfaceCases...)
 	mathCases = append(mathCases, mathSurfaceCases...)
 	conversionCases = append(conversionCases, nameSurfaceCases...)
+	conversionCases = append(conversionCases, realSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -187,4 +188,35 @@ var nameSurfaceCases = []Case{
 	{Name: "names/a-uniqueidentifier-beside-a-date-names-the-date-first", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = CAST('2026-03-06' AS date) THEN 1 ELSE 0 END", WantError: "Operand type clash: date is incompatible with uniqueidentifier"},
 	{Name: "names/a-uniqueidentifier-beside-a-numeric-literal", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = 1.5 THEN 1 ELSE 0 END", WantError: "Operand type clash: uniqueidentifier is incompatible with numeric"},
 	{Name: "names/a-uniqueidentifier-beside-a-smalldatetime-names-it-second", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = CAST('2026-03-06' AS smalldatetime) THEN 1 ELSE 0 END", WantError: "Operand type clash: uniqueidentifier is incompatible with smalldatetime"},
+}
+
+// A real is a float32: the cast keeps seven digits, the arithmetic of reals rounds to a real, a stored real column reads as one, and the wire type is real.
+var realSurfaceCases = []Case{
+	{Name: "real/a-cast-is-the-float32", SQL: "SELECT CAST(0.1 AS real)", Want: []any{0.10000000149011612}},
+	{Name: "real/a-cast-type", SQL: "SELECT CAST(0.1 AS real)", Check: wantType(types.Float64, "real")},
+	{Name: "real/past-a-real-is-232", SQL: "SELECT CAST(1e39 AS real)", WantError: "Arithmetic overflow error for type real, value = 999999999999999940000000000000000000000.000000."},
+	{Name: "real/beside-a-whole-number-is-a-real", SQL: "SELECT CAST(0.1 AS real) + 1", Check: wantType(types.Float64, "real")},
+	{Name: "real/beside-a-float-is-a-float", SQL: "SELECT CAST(0.1 AS real) + 1e0", Check: wantType(types.Float64, "")},
+	{Name: "real/beside-a-decimal-is-a-real", SQL: "SELECT CAST(0.1 AS real) * CAST(2 AS decimal(5,2))", Check: wantType(types.Float64, "real")},
+	{Name: "real/arithmetic-rounds-to-a-real", SQL: "SELECT CAST(CAST(16777216 AS real) + 1 AS bigint)", Want: []any{16777216}},
+	{Name: "real/past-a-real-in-arithmetic-is-8115", SQL: "SELECT CAST(3.4028235e38 AS real) + CAST(2e31 AS real)", WantError: "Arithmetic overflow error converting expression to data type real."},
+	{Name: "real/as-text-is-six-digits", SQL: "SELECT CAST(CAST(1234.5678 AS real) AS varchar(30))", Want: []any{"1234.57"}},
+	{Name: "real/convert-style-2-is-sixteen-digits", SQL: "SELECT CONVERT(varchar(40), CAST(1234.5678 AS real), 2)", Want: []any{"1.234567749023438e+003"}},
+	{Name: "real/as-text-too-short-is-232", SQL: "SELECT CAST(CAST(1234.5678 AS real) AS varchar(3))", WantError: "Arithmetic overflow error for type varchar, value = 1234.567749."},
+	{Name: "real/as-a-decimal-is-its-exact-value", SQL: "SELECT CAST(CAST(0.1 AS real) AS decimal(38,20))", Want: []any{"0.10000000149011611938"}},
+	{Name: "real/as-a-decimal-that-does-not-fit-names-real", SQL: "SELECT CAST(CAST(1234.5678 AS real) AS decimal(5,2))", WantError: "Arithmetic overflow error converting real to data type numeric."},
+	{Name: "real/a-window-SUM-of-floats-past-a-double-is-8115", SQL: "SELECT TOP 1 SUM(x) OVER () FROM (VALUES (CAST(1e308 AS float)), (CAST(1e308 AS float))) v(x)", WantError: "Arithmetic overflow error converting expression to data type float."},
+	{Name: "real/a-stored-column-type", SQL: "SELECT level FROM readings", Check: wantType(types.Float64, "real")},
+	{Name: "real/a-stored-column-is-the-float32", SQL: "SELECT level FROM readings WHERE id = 2", Want: []any{1234.5677490234375}},
+	{Name: "real/a-stored-column-beside-a-whole-number-is-a-real", SQL: "SELECT level + 1 FROM readings WHERE id = 3", Check: wantType(types.Float64, "real")},
+	{Name: "real/a-stored-column-plus-1-rounds-to-a-real", SQL: "SELECT CAST(level + 1 AS bigint) FROM readings WHERE id = 3", Want: []any{16777216}},
+	{Name: "real/a-stored-column-beside-a-float-column-is-a-float", SQL: "SELECT level + ratio FROM readings WHERE id = 1", Check: wantType(types.Float64, "")},
+	{Name: "real/a-stored-column-equals-a-decimal-literal", SQL: "SELECT id FROM readings WHERE level = 0.1", Want: []any{1}},
+	{Name: "real/a-stored-column-is-not-the-float-column", SQL: "SELECT COUNT(*) FROM readings WHERE level = ratio", Want: []any{0}},
+	{Name: "real/a-stored-column-in-a-list", SQL: "SELECT id FROM readings WHERE level IN (0.1, 0.2)", Want: []any{1}},
+	{Name: "real/a-stored-column-max-is-a-real", SQL: "SELECT MAX(level) FROM readings", Check: wantType(types.Float64, "real")},
+	{Name: "real/a-stored-column-sum-is-a-float", SQL: "SELECT SUM(level) FROM readings", Check: wantType(types.Float64, "")},
+	{Name: "real/a-derived-table-keeps-the-real", SQL: "SELECT level FROM (SELECT level FROM readings) t", Check: wantType(types.Float64, "real")},
+	{Name: "real/a-set-operation-with-a-whole-number-is-a-real", SQL: "SELECT CAST(0.1 AS real) UNION ALL SELECT 1", Check: wantType(types.Float64, "real")},
+	{Name: "real/FORMAT-has-seven-digits", SQL: "SELECT FORMAT(CAST(1234.5678 AS real), 'N7')", Want: []any{"1,234.5680000"}},
 }

@@ -101,6 +101,13 @@ func floatArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (any, bool, error) {
 	if !aok || !bok {
 		return nil, false, nil
 	}
+	name, ln, rn := "float", floatOperandName(ve.Left, env), floatOperandName(ve.Right, env)
+	if ln != "float" && rn != "float" && (ln == "real" || rn == "real") || env.isReal(ve) {
+		name = "real"
+	}
+	if name == "real" && !math.IsInf(a, 0) && !math.IsInf(b, 0) {
+		a, b = toReal(a), toReal(b)
+	}
 	var out float64
 	switch ve.Op {
 	case "+":
@@ -120,11 +127,10 @@ func floatArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (any, bool, error) {
 	if math.IsInf(a, 0) || math.IsInf(b, 0) {
 		return out, true, nil
 	}
-	name, ln, rn := "float", floatOperandName(ve.Left, env), floatOperandName(ve.Right, env)
-	if ln != "float" && rn != "float" && (ln == "real" || rn == "real") {
-		name = "real"
+	if name == "real" {
+		out = toReal(out)
 	}
-	if math.IsInf(out, 0) || name == "real" && math.Abs(out) > math.MaxFloat32 {
+	if math.IsInf(out, 0) {
 		return nil, true, floatOverflow(name)
 	}
 	return out, true, nil

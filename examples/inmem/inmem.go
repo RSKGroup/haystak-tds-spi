@@ -164,6 +164,21 @@ func (b *Backend) seedRich() {
 		{int64(1), "ABC", "A", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), int64(5)},
 	})
 
+	// readings holds a real beside a float, each given as the double it was written as, so the engine rounds the real to its float32.
+	b.add(catalog.Table{
+		Name: "readings",
+		Columns: []catalog.Column{
+			{Name: "id", Type: types.Type{Kind: types.Int64}},
+			{Name: "level", Type: types.Type{Kind: types.Float64, Name: "real", Nullable: true}},
+			{Name: "ratio", Type: types.Type{Kind: types.Float64, Nullable: true}},
+		},
+		PrimaryKey: []string{"id"},
+	}, [][]any{
+		{int64(1), 0.1, 0.1},
+		{int64(2), 1234.5678, 1234.5678},
+		{int64(3), 16777217.0, 16777217.0},
+	})
+
 	// sales has two categorical dimensions for ROLLUP/CUBE/GROUPING SETS subtotal tests.
 	b.add(catalog.Table{
 		Name: "sales",

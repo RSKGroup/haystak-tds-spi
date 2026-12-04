@@ -326,9 +326,9 @@ func convertNumber(v any, typ types.Type, narrowing bool, src string, national b
 	case types.Float64:
 		switch x := v.(type) {
 		case sqlvalue.Decimal:
-			return x.Float64(), nil
+			return roundTo(typ, x.Float64()), nil
 		case int64:
-			return float64(x), nil
+			return roundTo(typ, float64(x)), nil
 		case bool:
 			return float64(boolToInt(x)), nil
 		case string:

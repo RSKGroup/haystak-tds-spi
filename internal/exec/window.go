@@ -423,7 +423,11 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 		return nil
 	}
 	for p, m := range members {
-		out[m] = aggregateOver(w.Func, vals[:ends[p]+1], countStar)
+		v, err := aggregateOver(w.Func, vals[:ends[p]+1], countStar)
+		if err != nil {
+			return err
+		}
+		out[m] = v
 	}
 	return nil
 }
@@ -460,7 +464,7 @@ func decimalCells(vals []any) bool {
 	return found
 }
 
-func aggregateOver(fn string, vals []any, countStar bool) any {
+func aggregateOver(fn string, vals []any, countStar bool) (any, error) {
 	switch fn {
 	case "COUNT", "COUNT_BIG":
 		n := int64(0)
@@ -469,22 +473,27 @@ func aggregateOver(fn string, vals []any, countStar bool) any {
 				n++
 			}
 		}
-		return n
+		return n, nil
 	case "SUM", "AVG":
 		sum, n := float64(0), int64(0)
+		finite := true
 		for _, v := range vals {
 			if f, ok := toFloatOk(v); ok {
+				finite = finite && !math.IsInf(f, 0) && !math.IsNaN(f)
 				sum += f
 				n++
 			}
 		}
 		if n == 0 {
-			return nil
+			return nil, nil
+		}
+		if finite && (math.IsInf(sum, 0) || math.IsNaN(sum)) {
+			return nil, floatOverflow("float")
 		}
 		if fn == "AVG" {
-			return sum / float64(n)
+			return sum / float64(n), nil
 		}
-		return sum
+		return sum, nil
 	default: // MIN, MAX
 		var best any
 		for _, v := range vals {
@@ -503,7 +512,7 @@ func aggregateOver(fn string, vals []any, countStar bool) any {
 				best = v
 			}
 		}
-		return best
+		return best, nil
 	}
 }
 

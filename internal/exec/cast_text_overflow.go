@@ -44,11 +44,11 @@ func castTextOverflow(ve *tds.ValueExpr, v any, env *Env) error {
 	if national {
 		name = "nvarchar"
 	}
-	switch v.(type) {
+	switch x := v.(type) {
 	case sqlvalue.Decimal:
 		return &sqlError{8115, "Arithmetic overflow error converting numeric to data type " + name + "."}
 	case float64:
-		return &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + full + "."}
+		return floatTooShort(x, ve.Cast)
 	}
 	if national {
 		return &sqlError{8115, "Arithmetic overflow error converting expression to data type " + name + "."}
@@ -64,4 +64,12 @@ func convertValueText(v any) string {
 		return s
 	}
 	return ""
+}
+
+// floatTooShort is the error for a real or a float whose text is wider than the declared length: 232 for a varchar or char, 8115 for a national type.
+func floatTooShort(f float64, cast string) error {
+	if cast == "NVARCHAR" || cast == "NCHAR" {
+		return &sqlError{8115, "Arithmetic overflow error converting expression to data type nvarchar."}
+	}
+	return &sqlError{232, "Arithmetic overflow error for type varchar, value = " + floatText(f) + "."}
 }

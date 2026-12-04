@@ -1054,6 +1054,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return decimalType(p, s)
 		}
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
+			if realArithmetic(lt, rt) {
+				return types.Type{Kind: types.Float64, Name: "real"}
+			}
 			return types.Type{Kind: types.Float64}
 		}
 		if lc, ok := wholeClassOf(ve.Op, lt.Kind); ok {
