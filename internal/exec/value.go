@@ -339,7 +339,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 			return nil, errDatediffOverflow
 		}
 		if ve.Func == "ISNULL" || ve.Func == "COALESCE" || ve.Func == "CHOOSE" {
-			return env.chosen(idx, row, ve, out, nil)
+			return env.chosen(idx, row, ve, out, chosenArg(ve, args))
 		}
 		return out, nil
 	case tds.ValCase:

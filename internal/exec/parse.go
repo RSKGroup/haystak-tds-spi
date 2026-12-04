@@ -10,6 +10,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/culture"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
 var parseTargets = map[string]bool{
@@ -67,6 +68,9 @@ func parseValue(idx map[string]int, row []any, ve *tds.ValueExpr, v any, env *En
 		if out, _ := convertCall(idx, row, &cp, env); out != nil {
 			return out, nil
 		}
+		if d, ok := sqlvalue.ParseDate(text, sqlvalue.NoStyle); ok && ve.Cast == "SMALLDATETIME" && pastDateRange(d, "SMALLDATETIME") {
+			return nil, errParseSmalldate
+		}
 	}
 	if ve.Try {
 		return nil, nil
@@ -77,6 +81,9 @@ func parseValue(idx map[string]int, row []any, ve *tds.ValueExpr, v any, env *En
 	}
 	return nil, &sqlError{9819, "Error converting string value '" + s + "' into data type " + target + " using culture '" + name + "'."}
 }
+
+// errParseSmalldate is what SQL Server raises from PARSE and TRY_PARSE of a date outside a smalldatetime: its own cast of the .NET value, with the stack.
+var errParseSmalldate = &sqlError{6521, "A .NET Framework error occurred during statement execution: \r\nSystem.InvalidCastException: Specified cast is not valid.\r\nSystem.InvalidCastException: \r\n   at System.Data.SqlServer.Internal.CXVariantBase.SqlDateTimeToSmallDate(SqlDateTime sdt)\r\n   at System.Data.SqlServer.Internal.SqlParseIntrinsicImpl.<>c.<ParseSmalldate>b__10_0(CXVariantBase* pxvar, String strParse, CultureInfo ci)\r\n."}
 
 func parseCulture(name string) error {
 	return &sqlError{9818, "The culture parameter '" + name + "' provided in the function call is not supported."}

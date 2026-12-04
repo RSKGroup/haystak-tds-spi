@@ -9,6 +9,7 @@ var oracleErrors = []struct {
 	msg          string
 	class, state uint8
 }{
+	{6521, "A .NET Framework error occurred during statement execution: \r\nSystem.InvalidCastException: Specified cast is not valid.", 16, 2},
 	{289, "Cannot construct data type date, some of the arguments have values which are not valid.", 16, 1},
 	{289, "Cannot construct data type datetime, some of the arguments have values which are not valid.", 16, 3},
 	{289, "Cannot construct data type time, some of the arguments have values which are not valid.", 16, 2},

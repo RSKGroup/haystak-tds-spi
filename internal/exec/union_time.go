@@ -17,13 +17,27 @@ func UnionTimes(out []catalog.Column, armCols [][]catalog.Column, armSel [][]tds
 	out = append([]catalog.Column(nil), out...)
 	for j := range out {
 		var best types.Type
+		scale, hasTime, hasDate, above := 0, false, false, false
 		for _, cols := range armCols {
-			if j < len(cols) && cols[j].Type.Kind == types.Time && (best.Kind != types.Time || timeRank(timeTypeName(cols[j].Type)) > timeRank(timeTypeName(best))) {
+			if j >= len(cols) || cols[j].Type.Kind != types.Time {
+				continue
+			}
+			name := timeTypeName(cols[j].Type)
+			scale = max(scale, timeScale(cols[j].Type))
+			hasTime, hasDate, above = hasTime || name == "time", hasDate || name == "date", above || timeRank(name) > 2
+			if best.Kind != types.Time || timeRank(name) > timeRank(timeTypeName(best)) {
 				best = cols[j].Type
 			}
 		}
 		if best.Kind != types.Time {
 			continue
+		}
+		if hasTime && hasDate && !above {
+			return nil, &sqlError{206, "Operand type clash: time is incompatible with date"}
+		}
+		switch timeTypeName(best) {
+		case "time", "datetime2", "datetimeoffset":
+			best.Scale = scale
 		}
 		bestName := timeTypeName(best)
 		for a, cols := range armCols {
@@ -36,7 +50,14 @@ func UnionTimes(out []catalog.Column, armCols [][]catalog.Column, armSel [][]tds
 				expr = armSel[a][j].Expr
 			}
 			switch {
-			case t.Kind == types.Time, t.Kind == types.Unknown:
+			case t.Kind == types.Unknown:
+			case t.Kind == types.Time:
+				if err := convertColumnArm(armRows[a], j, func(v any) (any, bool, error) {
+					d, err := timeBranchValue(v, t, best)
+					return d, err == nil && !sameTimeType(t, best), err
+				}); err != nil {
+					return nil, err
+				}
 			case t.Kind == types.String && !isBytes(t):
 				cast := &tds.ValueExpr{Kind: tds.ValCast, Left: expr, Cast: strings.ToUpper(bestName), CastLen: best.Scale}
 				if err := convertColumnArm(armRows[a], j, func(v any) (any, bool, error) {
