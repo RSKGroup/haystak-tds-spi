@@ -302,7 +302,7 @@ func (b *Backend) Scan(ctx context.Context, q *tds.Query) (tds.Rows, error) {
 	defer b.mu.Unlock()
 	t, ok := b.tables[q.Table]
 	if !ok {
-		return nil, fmt.Errorf("inmem: unknown table %q", q.Table)
+		return nil, fmt.Errorf("inmem: unknown table %q: %w", q.Table, tds.ErrNoTable)
 	}
 	snap := make([][]any, len(t.rows))
 	copy(snap, t.rows)

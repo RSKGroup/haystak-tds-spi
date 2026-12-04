@@ -28,6 +28,11 @@ func Parse(sql string) (*tds.Query, error) {
 	toks, tail := lex(sql)
 	p := &parser{toks: toks, tail: tail}
 	q, err := p.query()
+	if se, ok := err.(*syntaxError); ok && tail == nil {
+		if rest := p.following(se.pos); len(rest) > 0 {
+			err = &errorList{list: append([]error{se}, rest...)}
+		}
+	}
 	if err = withTail(err, tail); err != nil {
 		return nil, err
 	}
@@ -51,18 +56,16 @@ func (p *parser) queryBody() (*tds.Query, error) {
 			return nil, err
 		}
 	}
-	q, err := p.selectStmt()
+	q, err := p.queryExpr()
 	if err != nil {
 		return nil, err
 	}
 	q.CTEs = ctes
-	if err := p.unionTail(q); err != nil {
+	q.CTEOrder = p.cteOrder
+	if err := p.optionClause(q); err != nil {
 		return nil, err
 	}
-	if err := p.optionClause(); err != nil {
-		return nil, err
-	}
-	if p.peek().kind != tEOF {
+	if p.peek().kind != tEOF && !(p.more && startsStatement(p.peek())) {
 		return nil, p.syntaxNear()
 	}
 	if p.orderErr != nil {
@@ -77,11 +80,146 @@ func (p *parser) queryBody() (*tds.Query, error) {
 	if p.frameErr != nil {
 		return nil, p.frameErr
 	}
+	if len(ctes) > 0 && !p.hasOption && bareSelect(q) {
+		return nil, &sqlError{422, "Common table expression defined but not used."}
+	}
+	if p.dupCTE != "" {
+		return nil, &sqlError{239, "Duplicate common table expression name '" + p.dupCTE + "' was specified."}
+	}
 	return q, nil
 }
 
-func (p *parser) unionTail(q *tds.Query) error {
+// bareSelect is a statement of nothing but a select list with no sub-select in it, which is where SQL Server finds a WITH clause that nothing reads (Msg 422); with any other clause it lets the names go unread.
+func bareSelect(q *tds.Query) bool {
+	if q.Union != nil || q.Table != "" || q.FromSub != nil || q.FromFunc != nil || len(q.Joins) > 0 || q.Pivot != nil || q.Unpivot != nil {
+		return false
+	}
+	if q.Distinct || q.Where != nil || q.Having != nil || len(q.GroupBy) > 0 || len(q.GroupingSets) > 0 || len(q.OrderBy) > 0 || q.Limit != 0 || q.LimitTop || q.Offset != 0 {
+		return false
+	}
+	for _, it := range q.Select {
+		if hasSubquery(it.Expr) || hasSubquery(it.ArgExpr) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSubquery(ve *tds.ValueExpr) bool {
+	if ve == nil {
+		return false
+	}
+	if ve.Sub != nil {
+		return true
+	}
+	for _, v := range append([]*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else}, ve.Args...) {
+		if hasSubquery(v) {
+			return true
+		}
+	}
+	for _, w := range ve.Whens {
+		if exprHasSubquery(w.Cond) || hasSubquery(w.Match) || hasSubquery(w.Result) {
+			return true
+		}
+	}
+	return false
+}
+
+func exprHasSubquery(e *tds.Expr) bool {
+	if e == nil {
+		return false
+	}
+	if p := e.Pred; p != nil {
+		if p.Sub != nil || hasSubquery(p.LeftExpr) {
+			return true
+		}
+		if ve, ok := p.Value.(*tds.ValueExpr); ok && hasSubquery(ve) {
+			return true
+		}
+	}
+	for _, c := range append(append([]*tds.Expr{}, e.And...), e.Or...) {
+		if exprHasSubquery(c) {
+			return true
+		}
+	}
+	return exprHasSubquery(e.Not)
+}
+
+// queryExpr reads query primaries joined by UNION, INTERSECT and EXCEPT, then the ORDER BY and OFFSET that follow a parenthesized last primary.
+func (p *parser) queryExpr() (*tds.Query, error) {
+	q, err := p.queryPrimary(false)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.unionArms(q, false); err != nil {
+		return nil, err
+	}
+	return p.trailingOrder(q)
+}
+
+// queryPrimary is a SELECT or a parenthesized query; inside parentheses a SELECT of the statement itself takes no ORDER BY, which SQL Server answers at the ORDER (inside a sub-select, a derived table or a WITH query it may, with a TOP or an OFFSET).
+func (p *parser) queryPrimary(inParen bool) (*tds.Query, error) {
+	if p.peek().kind == tLParen {
+		return p.parenQuery()
+	}
+	p.noOrder = inParen && p.nest == 0
+	return p.selectStmt()
+}
+
+// parenQuery reads ( query ): a lone SELECT stands for itself, and a set operation inside the parentheses becomes one derived table so its arms combine before the arms outside do.
+func (p *parser) parenQuery() (*tds.Query, error) {
+	p.next()
+	q, err := p.queryPrimary(true)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.unionArms(q, true); err != nil {
+		return nil, err
+	}
+	if p.peek().kind != tRParen {
+		return nil, p.syntaxNear()
+	}
+	p.next()
+	if q.Union != nil {
+		return &tds.Query{FromSub: q}, nil
+	}
+	if p.nest > 0 && (len(q.OrderBy) > 0 || p.offsets[q]) && (p.isKeyword("UNION") || p.isKeyword("INTERSECT") || p.isKeyword("EXCEPT")) {
+		p.holdOrder(q)
+		return &tds.Query{FromSub: q}, nil
+	}
+	return q, nil
+}
+
+// trailingOrder reads the ORDER BY and OFFSET that follow a parenthesized last primary and gives them to the whole result.
+func (p *parser) trailingOrder(q *tds.Query) (*tds.Query, error) {
+	if !p.isKeyword("ORDER") && !p.isKeyword("OFFSET") {
+		return q, nil
+	}
+	last := q
+	for last.Union != nil {
+		last = last.Union
+	}
+	if last == q && (q.LimitTop || q.Offset != 0 || q.Limit != 0) {
+		q = &tds.Query{FromSub: q}
+		last = q
+	}
+	if err := p.orderOffset(last); err != nil {
+		return nil, err
+	}
+	return q, nil
+}
+
+func (p *parser) unionTail(q *tds.Query) error { return p.unionArms(q, false) }
+
+func (p *parser) unionArms(q *tds.Query, inParen bool) error {
 	for p.isKeyword("UNION") || p.isKeyword("INTERSECT") || p.isKeyword("EXCEPT") {
+		tail := q
+		for tail.Union != nil {
+			tail = tail.Union
+		}
+		if len(tail.OrderBy) > 0 || p.offsets[tail] {
+			return p.syntaxNear()
+		}
 		op := tds.SetUnion
 		switch {
 		case p.isKeyword("UNION"):
@@ -97,13 +235,9 @@ func (p *parser) unionTail(q *tds.Query) error {
 			p.next()
 			op = tds.SetExcept
 		}
-		next, err := p.selectStmt()
+		next, err := p.queryPrimary(inParen)
 		if err != nil {
 			return err
-		}
-		tail := q
-		for tail.Union != nil {
-			tail = tail.Union
 		}
 		tail.Union = next
 		tail.SetOp = op
@@ -111,13 +245,12 @@ func (p *parser) unionTail(q *tds.Query) error {
 	return nil
 }
 
-// subquery parses a parenthesized query body: a SELECT and any set-operation arms after it.
+// subquery parses a parenthesized query body: query primaries joined by set operations.
 func (p *parser) subquery() (*tds.Query, error) {
-	q, err := p.selectStmt()
+	p.nest++
+	defer func() { p.nest-- }()
+	q, err := p.queryExpr()
 	if err != nil {
-		return nil, err
-	}
-	if err := p.unionTail(q); err != nil {
 		return nil, err
 	}
 	p.holdOrder(q)
@@ -127,12 +260,20 @@ func (p *parser) subquery() (*tds.Query, error) {
 func (p *parser) cteList() (map[string]*tds.Query, error) {
 	p.next() // WITH
 	ctes := map[string]*tds.Query{}
+	p.ctes = ctes
 	for {
 		name := p.peek()
 		if name.kind != tIdent {
 			return nil, p.syntaxNear()
 		}
 		p.next()
+		for _, have := range p.cteOrder {
+			if p.dupCTE == "" && strings.EqualFold(have, name.text) {
+				p.dupCTE = name.text
+			}
+		}
+		ctes[name.text] = nil
+		p.cteOrder = append(p.cteOrder, name.text)
 		var cols []string
 		if p.peek().kind == tLParen {
 			var err error
@@ -147,14 +288,10 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 			return nil, p.syntaxNear()
 		}
 		p.next()
-		sub, err := p.selectStmt()
+		sub, err := p.subquery()
 		if err != nil {
 			return nil, err
 		}
-		if err := p.unionTail(sub); err != nil {
-			return nil, err
-		}
-		p.holdOrder(sub)
 		if p.peek().kind != tRParen {
 			return nil, p.syntaxNear()
 		}
@@ -187,6 +324,17 @@ type parser struct {
 	colErr   error // the first sub-select that answers a value or a list with more or fewer than one column (116)
 
 	offsets map[*tds.Query]bool // the SELECTs that wrote an OFFSET
+
+	ctes     map[string]*tds.Query // the names the WITH clause gives, which a FROM may read
+	cteOrder []string              // the names in the order the WITH clause wrote them
+
+	more bool // the text goes on after the statement with another one, which SQL Server reads where none is expected: the parser is reading what follows a syntax error
+
+	hasOption bool   // the statement ends with an OPTION clause
+	dupCTE    string // the first WITH name given twice
+	nest      int    // how many sub-selects, derived tables and WITH queries the parser is inside
+	written   string // the table name tableName read last, as the statement wrote it
+	noOrder   bool   // the SELECT read next stands inside parentheses as a query primary, where an ORDER BY is a syntax error
 
 	castPrec, castScale int // the precision and scale castType read for the last DECIMAL or NUMERIC
 }
@@ -237,6 +385,9 @@ func (p *parser) optTableAlias() string {
 	}
 	t := p.peek()
 	// A bare PIVOT/UNPIVOT/TABLESAMPLE after a table opens that clause; after AS it is a name.
+	if !as && t.kind == tIdent && strings.EqualFold(t.text, "OPTION") {
+		return ""
+	}
 	if t.kind == tIdent || (p.identLike() && (as || !tableClauseWord(t.text))) {
 		p.next()
 		return t.text
@@ -344,7 +495,7 @@ func valuesQuery(rows [][]*tds.ValueExpr, cols []string) *tds.Query {
 	for _, row := range rows {
 		arm := &tds.Query{}
 		for i, ve := range row {
-			name := fmt.Sprintf("col%d", i+1)
+			name := ""
 			if i < len(cols) {
 				name = cols[i]
 			}
@@ -433,6 +584,9 @@ func (p *parser) optJoin() (*tds.Join, error) {
 			return nil, err
 		}
 		jt = tds.JoinOuterApply
+	case p.peek().kind == tComma:
+		p.next()
+		jt = tds.JoinCross
 	default:
 		return nil, nil
 	}
@@ -481,7 +635,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		if err != nil {
 			return nil, err
 		}
-		j = &tds.Join{Type: jt, Database: db, Schema: sch, Table: tbl, Alias: p.optTableAlias()}
+		j = &tds.Join{Type: jt, Database: db, Schema: sch, Table: tbl, Written: p.written, Alias: p.optTableAlias()}
 	}
 	if err := p.tableHints(); err != nil {
 		return nil, err
@@ -521,6 +675,8 @@ func (p *parser) expectKeyword(kw string) error {
 }
 
 func (p *parser) selectStmt() (*tds.Query, error) {
+	noOrder := p.noOrder
+	p.noOrder = false
 	if err := p.expectKeyword("SELECT"); err != nil {
 		return nil, err
 	}
@@ -562,13 +718,11 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		}
 	}
 
-	if p.peek().kind == tStar {
-		p.next()
-	} else {
-		items, err := p.selectItems()
-		if err != nil {
-			return nil, err
-		}
+	items, err := p.selectItems()
+	if err != nil {
+		return nil, err
+	}
+	if len(items) != 1 || items[0].Column != "*" {
 		q.Select = items
 	}
 
@@ -589,6 +743,7 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 				return nil, err
 			}
 			q.FromSub, q.FromAlias = valuesQuery(vc.Rows, cols), alias
+			q.FromSub.AsName, q.FromSub.ColNames = alias, cols
 		} else if p.peek().kind == tLParen {
 			p.next()
 			sub, err := p.subquery()
@@ -621,6 +776,7 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 			q.Database = db
 			q.Schema = sch
 			q.Table = tbl
+			q.Written = p.written
 			q.FromAlias = p.optTableAlias()
 		}
 		if err := p.tableHints(); err != nil {
@@ -640,6 +796,8 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		}
 		q.Joins = append(q.Joins, *j)
 	}
+
+	q.FromClash = fromClash(q, p.ctes)
 
 	if p.isKeyword("WHERE") {
 		p.next()
@@ -669,14 +827,25 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		q.Having = h
 	}
 
+	if noOrder && (p.isKeyword("ORDER") || p.isKeyword("OFFSET")) {
+		return nil, p.syntaxNear()
+	}
+	if err := p.orderOffset(q); err != nil {
+		return nil, err
+	}
+	return q, nil
+}
+
+// orderOffset reads the ORDER BY and the OFFSET ... FETCH of a query into q.
+func (p *parser) orderOffset(q *tds.Query) error {
 	if p.isKeyword("ORDER") {
 		p.next()
 		if err := p.expectKeyword("BY"); err != nil {
-			return nil, err
+			return err
 		}
 		items, err := p.orderList(true)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for i := range items {
 			if items[i].Ordinal > 0 {
@@ -698,7 +867,7 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		p.next()
 		n, err := p.intLit()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		q.Offset = n
 		if p.offsets == nil {
@@ -706,30 +875,30 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		}
 		p.offsets[q] = true
 		if !p.isKeyword("ROWS") && !p.isKeyword("ROW") {
-			return nil, p.syntaxNear()
+			return p.syntaxNear()
 		}
 		p.next()
 		if p.isKeyword("FETCH") {
 			p.next()
 			if !p.isKeyword("NEXT") && !p.isKeyword("FIRST") {
-				return nil, p.syntaxNear()
+				return p.syntaxNear()
 			}
 			p.next()
 			m, err := p.intLit()
 			if err != nil {
-				return nil, err
+				return err
 			}
 			q.Limit = m
 			if !p.isKeyword("ROWS") && !p.isKeyword("ROW") {
-				return nil, p.syntaxNear()
+				return p.syntaxNear()
 			}
 			p.next()
 			if err := p.expectKeyword("ONLY"); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return q, nil
+	return nil
 }
 
 func (p *parser) selectItems() ([]tds.SelectItem, error) {
@@ -757,6 +926,10 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		p.next()
 	}
 	t := p.peek()
+	if t.kind == tStar && leadAlias == "" {
+		p.next()
+		return tds.SelectItem{Column: "*"}, nil
+	}
 	if t.kind == tIdent && p.peekN(1).kind == tDot && p.peekN(2).kind == tStar {
 		p.next()
 		p.next()
@@ -1168,7 +1341,7 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 		return &tds.ValueExpr{Kind: tds.ValFunc, Func: "GETDATE"}, nil
 	case t.kind == tLParen:
 		p.next()
-		if p.isKeyword("SELECT") {
+		if p.isKeyword("SELECT") || p.groupedQueryAhead() {
 			sub, err := p.subquery()
 			if err != nil {
 				return nil, err
@@ -1625,7 +1798,7 @@ func (p *parser) optAlias() string {
 		p.holdAliasErr()
 		return ""
 	}
-	if p.identLike() { // bare alias: `expr alias` with no AS
+	if p.identLike() && !p.peekIs("OPTION") { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints
 		a := p.peek().text
 		p.next()
 		return a
@@ -1730,13 +1903,197 @@ func (p *parser) tableHints() error {
 	}
 }
 
-// optionClause parses and discards a trailing OPTION (…) query hint.
-func (p *parser) optionClause() error {
-	if p.peekIs("OPTION") && p.peekN(1).kind == tLParen {
+// optionClause reads a trailing OPTION (hint, ...) clause. MAXRECURSION is kept on the query; the other hints SQL Server knows are read and dropped.
+func (p *parser) optionClause(q *tds.Query) error {
+	if !p.peekIs("OPTION") {
+		return nil
+	}
+	p.hasOption = true
+	p.next()
+	if p.peek().kind != tLParen {
+		return p.syntaxNear()
+	}
+	p.next()
+	h := &hintList{}
+	for {
+		if err := p.hint(h); err != nil {
+			return h.with(err)
+		}
+		switch p.peek().kind {
+		case tComma:
+			p.next()
+			continue
+		case tRParen:
+			p.next()
+			if h.maxRecursion != nil {
+				q.MaxRecursion = *h.maxRecursion
+				if q.MaxRecursion == 0 {
+					q.MaxRecursion = -1
+				}
+			}
+			return h.with(nil)
+		}
+		return h.with(p.afterHint(h.last))
+	}
+}
+
+// hintList is what an OPTION clause has said so far: the values it kept, and the errors SQL Server raises for a value it refuses before the clause is over.
+type hintList struct {
+	maxRecursion *int
+	maxDop       *int
+	errs         []error
+	last         int // the index of the first token of the hint just read
+	valued       bool
+}
+
+func (h *hintList) with(err error) error {
+	if err == nil && len(h.errs) == 0 {
+		return nil
+	}
+	list := h.errs
+	if err != nil {
+		list = append(append([]error{}, h.errs...), err)
+	}
+	if len(list) == 1 {
+		return list[0]
+	}
+	return &errorList{list: list}
+}
+
+func (h *hintList) conflict(name string) {
+	e := &sqlError{1042, "Conflicting " + name + " optimizer hints specified."}
+	for _, have := range h.errs {
+		if have.Error() == e.Error() {
+			return
+		}
+	}
+	h.errs = append(h.errs, e)
+}
+
+func isIntText(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+var queryHints = map[string]bool{"RECOMPILE": true, "FAST": true, "HASH": true, "ORDER": true, "MERGE": true, "CONCAT": true, "LOOP": true, "FORCE": true,
+	"KEEP": true, "KEEPFIXED": true, "EXPAND": true, "ROBUST": true, "OPTIMIZE": true, "PARAMETERIZATION": true, "USE": true, "LABEL": true, "QUERYTRACEON": true,
+	"TABLE": true, "NO_PERFORMANCE_SPOOL": true, "MIN_GRANT_PERCENT": true, "MAX_GRANT_PERCENT": true, "IGNORE_NONCLUSTERED_COLUMNSTORE_INDEX": true}
+
+// hint reads one hint of an OPTION clause, with the error SQL Server gives where it is not one.
+func (p *parser) hint(h *hintList) error {
+	t := p.peek()
+	h.last = p.pos
+	h.valued = false
+	name := strings.ToUpper(t.text)
+	if t.kind != tIdent && t.kind != tKeyword {
+		return p.syntaxNear()
+	}
+	if name != "MAXRECURSION" && name != "MAXDOP" {
+		if !queryHints[name] {
+			return p.syntaxNear()
+		}
 		p.next()
-		return p.skipParenGroup()
+		if name != "RECOMPILE" {
+			return p.skipHintArgs()
+		}
+		return nil
+	}
+	p.next()
+	h.valued = true
+	v := p.peek()
+	switch {
+	case v.kind == tNumber && isIntText(v.text):
+	case v.kind == tNumber && strings.HasSuffix(v.text, ".") && isIntText(strings.TrimSuffix(v.text, ".")):
+		return &sqlError{1080, "The integer value " + v.text + " is out of range."}
+	case v.kind == tLParen:
+		p.next()
+		return p.syntaxNear()
+	case v.kind == tString || v.kind == tComma || v.kind == tRParen || v.kind == tEOF || v.kind == tOp && v.text == "=" || v.kind == tIdent && !strings.HasPrefix(v.text, "@"):
+		p.pos = h.last
+		return p.syntaxNear()
+	default:
+		return p.syntaxNear()
+	}
+	n, err := strconv.ParseInt(v.text, 10, 32)
+	if err != nil {
+		return &sqlError{1080, "The integer value " + v.text + " is out of range."}
+	}
+	p.next()
+	switch name {
+	case "MAXRECURSION":
+		switch {
+		case n > 32767:
+			h.errs = append(h.errs, &sqlError{310, "The value " + v.text + " specified for the MAXRECURSION option exceeds the allowed maximum of 32767."})
+		case h.maxRecursion != nil && *h.maxRecursion != int(n):
+			h.conflict("maxrecursion")
+		default:
+			limit := int(n)
+			h.maxRecursion = &limit
+		}
+	default:
+		switch {
+		case n > 32767:
+			h.errs = append(h.errs, &sqlError{304, "'" + v.text + "' is out of range for index/statistics option 'MAXDOP'. See sp_configure option 'max degree of parallelism' for valid values."})
+		case h.maxDop != nil && *h.maxDop != int(n):
+			h.conflict("maxdop")
+		default:
+			dop := int(n)
+			h.maxDop = &dop
+		}
 	}
 	return nil
+}
+
+// skipHintArgs drops the rest of a hint SQL Server reads but this gateway does not act on, up to the comma or the bracket that ends it.
+func (p *parser) skipHintArgs() error {
+	depth := 0
+	for {
+		switch p.peek().kind {
+		case tEOF:
+			return p.syntaxNear()
+		case tLParen:
+			depth++
+		case tRParen:
+			if depth == 0 {
+				return nil
+			}
+			depth--
+		case tComma:
+			if depth == 0 {
+				return nil
+			}
+		}
+		p.next()
+	}
+}
+
+// afterHint is the error for a token that follows a hint where a comma or the closing bracket should: SQL Server names the token after a word it took for the next hint.
+func (p *parser) afterHint(first int) error {
+	t := p.peek()
+	word := (t.kind == tIdent || t.kind == tKeyword) && !reservedWords[strings.ToUpper(t.text)] && !strings.HasPrefix(t.text, "@")
+	hint := strings.ToUpper(p.toks[first].text)
+	switch {
+	case word && (hint == "MAXRECURSION" || hint == "MAXDOP") && (strings.EqualFold(t.text, "MAXRECURSION") || strings.EqualFold(t.text, "MAXDOP")) && p.peekN(1).kind == tNumber:
+		p.pos = first
+		return p.syntaxNear()
+	case word && (hint == "MAXRECURSION" || hint == "MAXDOP"):
+		p.next()
+		return p.syntaxNear()
+	case word && hint == "RECOMPILE" && (strings.EqualFold(t.text, "MAXRECURSION") || strings.EqualFold(t.text, "MAXDOP")):
+		p.next()
+		return p.syntaxNear()
+	case word || t.kind == tNumber && hint == "RECOMPILE":
+		p.pos = first
+		return p.syntaxNear()
+	}
+	return p.syntaxNear()
 }
 
 func (p *parser) pivotClause(q *tds.Query) error {
@@ -2097,12 +2454,17 @@ func (p *parser) tableName() (db, schema, table string, err error) {
 	p.next()
 	for p.peek().kind == tDot {
 		p.next()
+		if p.peek().kind == tDot && len(parts) == 1 {
+			parts = append(parts, "")
+			p.next()
+		}
 		if !p.identLike() {
 			return "", "", "", p.syntaxNear()
 		}
 		parts = append(parts, p.peek().text)
 		p.next()
 	}
+	p.written = strings.Join(parts, ".")
 	table = parts[len(parts)-1]
 	if len(parts) >= 2 {
 		schema = parts[len(parts)-2]

@@ -8,6 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
+	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 type numbered struct{ n int }
@@ -59,5 +64,50 @@ func TestAFollowedErrorIsSentAsEveryTokenInOrder(t *testing.T) {
 	}
 	if got := numbers(errorResponse(numbered{207})); len(got) != 1 || got[0] != 207 {
 		t.Errorf("an error with no followers: tokens %v, want [207]", got)
+	}
+}
+
+// rowsThenFail reads as rows that end in an error SQL Server raised while it sent them.
+type rowsThenFail struct {
+	rows [][]any
+	at   int
+	err  error
+}
+
+func (r *rowsThenFail) Columns() []catalog.Column {
+	return []catalog.Column{{Name: "n", Type: types.Type{Kind: types.Int32}}}
+}
+func (r *rowsThenFail) Next() bool { r.at++; return r.at <= len(r.rows) }
+func (r *rowsThenFail) Values() ([]any, error) {
+	return r.rows[r.at-1], nil
+}
+func (r *rowsThenFail) Err() error   { return r.err }
+func (r *rowsThenFail) Close() error { return nil }
+
+// A statement that fails after rows were read answers the rows and then the ERROR token; any other failed statement answers the error alone.
+func TestARowsThenErrorStatementIsSentAsItsRowsAndTheError(t *testing.T) {
+	failing := exec.AfterRows(exec.RecursionLimitError(100))
+	out, err := buildResponse([]engine.Result{{Rows: &rowsThenFail{rows: [][]any{{int32(1)}, {int32(2)}}, err: failing}}}, "")
+	if err != nil {
+		t.Fatalf("buildResponse: %v", err)
+	}
+	if out[0] != 0x81 {
+		t.Fatalf("the answer starts with %#x, want COLMETADATA", out[0])
+	}
+	rowTokens, errAt := 0, -1
+	for i := 0; i < len(out); i++ {
+		if out[i] == 0xAA && i+7 <= len(out) && binary.LittleEndian.Uint32(out[i+3:i+7]) == 530 {
+			errAt = i
+			break
+		}
+		if out[i] == 0xD1 {
+			rowTokens++
+		}
+	}
+	if errAt < 0 || rowTokens != 2 {
+		t.Errorf("%d rows before the error at %d, want 2 rows then Msg 530", rowTokens, errAt)
+	}
+	if _, err := buildResponse([]engine.Result{{Rows: &rowsThenFail{rows: [][]any{{int32(1)}}, err: exec.RecursionLimitError(100)}}}, ""); err == nil {
+		t.Error("an error that is not marked as after the rows still answers the rows")
 	}
 }

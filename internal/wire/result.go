@@ -89,6 +89,15 @@ type ErrorToken struct {
 	Msg    string
 }
 
+// BuildRowsThenErrors is a result set whose rows SQL Server sent before it raised the errors: COLMETADATA, the ROWs, an ERROR token for each error, and a DONE(error) that counts the rows.
+func BuildRowsThenErrors(cols []catalog.Column, rows [][]any, errs []ErrorToken) []byte {
+	out := BuildResultSet(cols, rows, true)
+	out = out[:len(out)-13]
+	out = append(out, BuildErrors(errs)...)
+	out = out[:len(out)-13]
+	return append(out, done(DoneFinal|0x0002|DoneCount, 0, uint64(len(rows)))...)
+}
+
 // BuildErrors is one ERROR token for each error, in order, and a DONE(error) after the last: SQL Server sends two errors for some statements (a position outside a UNION's select list is Msg 108 and then Msg 104).
 func BuildErrors(errs []ErrorToken) []byte {
 	var out []byte

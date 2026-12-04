@@ -78,6 +78,15 @@ func statementEnd(s string) int {
 		return len(s)
 	}
 	lead := strings.ToUpper(ws[0].text)
+	if lead == "SELECT" || lead == "WITH" {
+		if at := queryBoundary(s, lead == "WITH"); at >= 0 {
+			return min(at, queryStatementEnd(s, ws, lead))
+		}
+	}
+	return queryStatementEnd(s, ws, lead)
+}
+
+func queryStatementEnd(s string, ws []word, lead string) int {
 	values, ownSet := false, false
 	for k := 1; k < len(ws); k++ {
 		w := ws[k]
@@ -153,4 +162,98 @@ func setOpWord(s string) bool {
 		return true
 	}
 	return false
+}
+
+// queryBoundary is where a parenthesized query starts a statement of its own: a ( that opens a SELECT and follows a string, a [name], a number or a ), where no expression can go on, or -1; after a WITH list the main query may be that parenthesized query, so a WITH statement has none before its own SELECT.
+func queryBoundary(s string, with bool) int {
+	depth, prev, ws, we := 0, byte(0), 0, 0
+	main := !with
+	inBody, bodyClosed := false, false
+	for i := 0; i < len(s); {
+		if j := SkipComment(s, i); j > i {
+			i = j
+			continue
+		}
+		c := s[i]
+		if depth == 0 && bodyClosed && !main && !isSpace(c) && c != '(' && c != ')' {
+			if c == ',' {
+				bodyClosed = false
+			} else {
+				main = true
+			}
+		}
+		switch {
+		case isSpace(c):
+			i++
+			continue
+		case c == '\'':
+			i, prev = skipString(s, i), '\''
+			continue
+		case c == '[':
+			i, prev = skipBracket(s, i), ']'
+			continue
+		case c == '"':
+			i, prev = quotedEnd(s, i), ']'
+			continue
+		case c == '(':
+			asBody := depth == 0 && !main && !bodyClosed && strings.EqualFold(s[ws:we], "AS")
+			first := depth == 0 && bodyClosed && !main
+			if first {
+				main = true
+			}
+			if depth == 0 && main && !first && operandEnd(s[ws:we], prev) && opensQuery(s[i+1:]) {
+				return i
+			}
+			inBody = inBody || asBody
+			depth++
+		case c == ')':
+			depth = max(depth-1, 0)
+			if depth == 0 && inBody {
+				inBody, bodyClosed = false, true
+			}
+		case isWordByte(c):
+			if i == we {
+				we++
+			} else {
+				ws, we = i, i+1
+			}
+		}
+		prev = c
+		i++
+	}
+	return -1
+}
+
+// operandEnd is whether the token before a ( ends an operand: a string, a [name], a ) or a number, but not a name, which would be a call; word is the last run of name characters and prev the last character.
+func operandEnd(word string, prev byte) bool {
+	switch {
+	case prev == '\'' || prev == ']' || prev == ')':
+		return true
+	case isWordByte(prev):
+		return strings.Trim(word, "0123456789.") == ""
+	}
+	return false
+}
+
+// opensQuery is whether s, the text after a (, goes on with a SELECT, perhaps in more parentheses.
+func opensQuery(s string) bool {
+	i := 0
+	for i < len(s) {
+		if j := SkipComment(s, i); j > i {
+			i = j
+		} else if isSpace(s[i]) || s[i] == '(' {
+			i++
+		} else {
+			break
+		}
+	}
+	return len(s) >= i+6 && strings.EqualFold(s[i:i+6], "SELECT") && (len(s) == i+6 || !isWordByte(s[i+6]))
+}
+
+// quotedEnd is the index past the "name" that opens at i.
+func quotedEnd(s string, i int) int {
+	if j := strings.IndexByte(s[i+1:], '"'); j >= 0 {
+		return i + j + 2
+	}
+	return len(s)
 }

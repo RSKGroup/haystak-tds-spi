@@ -12,6 +12,7 @@ import (
 type syntaxError struct {
 	near    string
 	keyword bool
+	pos     int // the index of the token the parser stopped at
 }
 
 func (e *syntaxError) Error() string {
@@ -35,7 +36,7 @@ func (p *parser) syntaxNear() error {
 	if end {
 		t = p.toks[p.pos-1]
 	}
-	e := &syntaxError{near: t.text, keyword: !end && t.kind != tString && t.kind != tBad && t.kind != tOpenText && reservedWords[strings.ToUpper(t.text)]}
+	e := &syntaxError{near: t.text, keyword: !end && t.kind != tString && t.kind != tBad && t.kind != tOpenText && reservedWords[strings.ToUpper(t.text)], pos: p.pos}
 	if t.kind == tOpenText && p.tail != nil {
 		return &errorList{list: []error{p.tail, e}, tail: true}
 	}

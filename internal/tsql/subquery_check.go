@@ -38,45 +38,42 @@ func (p *parser) quantifier() string {
 	return ""
 }
 
-// quantifiedQuery reads the ( query ) after ANY, SOME or ALL; SQL Server takes the query in more parentheses than one.
+// quantifiedQuery reads the ( query ) after ANY, SOME or ALL; the query may stand in more parentheses than one.
 func (p *parser) quantifiedQuery() (*tds.Query, error) {
 	if p.peek().kind != tLParen {
 		return nil, p.syntaxNear()
 	}
-	depth := 0
-	for p.peek().kind == tLParen {
-		p.next()
-		depth++
-	}
+	p.next()
 	sub, err := p.subquery()
 	if err != nil {
 		return nil, err
 	}
-	for ; depth > 0; depth-- {
-		if p.peek().kind != tRParen {
-			return nil, p.syntaxNear()
-		}
-		p.next()
+	if p.peek().kind != tRParen {
+		return nil, p.syntaxNear()
 	}
+	p.next()
 	p.holdOneColumn(sub)
 	return sub, nil
 }
 
+// groupedQueryAhead is whether the parenthesis just read opens a query that starts with a parenthesized query and goes on with a set operation, as ((SELECT 1) UNION (SELECT 2)) does; one parenthesized query alone is a value in parentheses.
+func (p *parser) groupedQueryAhead() bool {
+	if p.peek().kind != tLParen {
+		return false
+	}
+	start := p.pos
+	q, err := p.subquery()
+	ok := err == nil && p.peek().kind == tRParen && (q.Union != nil || q.Select == nil && q.Table == "" && q.FromSub != nil && q.FromAlias == "")
+	p.pos = start
+	return ok
+}
+
 // nestedQuery reads ((query)) after the parenthesis of IN, which SQL Server takes as IN (query); IN ((query), 1) is a list.
 func (p *parser) nestedQuery() (*tds.Query, bool) {
-	start, depth := p.pos, 0
-	for p.peek().kind == tLParen {
+	start := p.pos
+	if sub, err := p.subquery(); err == nil && p.peek().kind == tRParen {
 		p.next()
-		depth++
-	}
-	if sub, err := p.subquery(); err == nil {
-		for ; depth > 0 && p.peek().kind == tRParen; depth-- {
-			p.next()
-		}
-		if p.peek().kind == tRParen {
-			p.next()
-			return sub, true
-		}
+		return sub, true
 	}
 	p.pos = start
 	return nil, false
