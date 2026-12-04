@@ -4,7 +4,6 @@
 package exec
 
 import (
-	"bytes"
 	"fmt"
 	"sort"
 	"strconv"
@@ -88,7 +87,10 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	cols, filtered, idx = mCols, mRows, indexCols(mCols)
 
 	if len(wOrder) > 0 {
-		order := resolveOrderAliases(wOrder, mSel)
+		order, err := resolveOrdinals(resolveOrderAliases(wOrder, mSel), cols, idx, mSel)
+		if err != nil {
+			return nil, err
+		}
 		if hasOrderExpr(order) {
 			var err error
 			cols, filtered, idx, order, err = materializeOrderExprs(cols, idx, filtered, order, env)
@@ -280,6 +282,40 @@ func resolveOrderAliases(order []tds.OrderItem, sel []tds.SelectItem) []tds.Orde
 	return out
 }
 
+// A position is the column at that place of the projection, whatever name the parser read it as: an expression, a window, a constant or a star has none, and the last arm of a UNION names the column otherwise than the first arm, whose names the result carries.
+func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) ([]tds.OrderItem, error) {
+	var proj []int
+	var projected bool
+	for i, o := range order {
+		if o.Expr != nil || (o.Ordinal <= 0 && o.Column != "") {
+			continue
+		}
+		if !projected {
+			_, p, err := projectItems(cols, idx, sel)
+			if err != nil {
+				return order, nil
+			}
+			proj, projected = p, true
+		}
+		if err := orderPositionError(o, len(proj)); err != nil {
+			return nil, err
+		}
+		at := proj[o.Ordinal-1]
+		if j, ok := resolveCol(idx, cols[at].Name); ok && j == at {
+			order[i].Column = cols[at].Name
+		}
+	}
+	return order, nil
+}
+
+// orderPositionError is SQL Server's error 108 for an ORDER BY position outside the select list; a literal 0 reaches here as a term with neither a position nor a column.
+func orderPositionError(o tds.OrderItem, items int) error {
+	if o.Expr != nil || (o.Ordinal <= 0 && o.Column != "") || (o.Ordinal >= 1 && o.Ordinal <= items) {
+		return nil
+	}
+	return &sqlError{108, "The ORDER BY position number " + strconv.Itoa(o.Ordinal) + " is out of range of the number of items in the select list."}
+}
+
 func pick(row []any, proj []int) []any {
 	out := make([]any, len(proj))
 	for j, i := range proj {
@@ -374,7 +410,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if uuidOperandOf(env, p.LeftExpr, p.Column) {
 			return guidIn(v, list)
 		}
-		return inTruth(v, list, p.CaseSensitive), nil
+		return inTruth(v, binaryWholeList(env, p, v, list), p.CaseSensitive), nil
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
@@ -411,6 +447,11 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if lGUID || rGUID {
 			return guidTruth(p.Op, v, rhs, lGUID, rGUID)
 		}
+		var err error
+		if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
+			return truthFalse, err
+		}
+		v, rhs = binaryWholeOperands(env, p, v, rhs)
 		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
 	}
 }
@@ -558,6 +599,9 @@ func compareCS(a, b any, exact bool) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false
 	}
+	if c, ok, handled := cmpBinary(a, b); handled {
+		return c, ok
+	}
 	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a number/string coerces both to bit
 		ab, aok := boolish(a)
 		bb, bok := boolish(b)
@@ -612,10 +656,6 @@ func compareCS(a, b any, exact bool) (int, bool) {
 				return 0, true
 			}
 		}
-	case []byte:
-		if bv, ok := b.([]byte); ok {
-			return bytes.Compare(av, bv), true
-		}
 	}
 	// SQL Server converts the lower-precedence operand; it does not compare the two as text.
 	// Formatting both with %v and comparing the strings returned a CONFIDENT wrong answer:
@@ -663,17 +703,6 @@ func compareCoerced(a, b any, exact bool) (int, bool) {
 				return cmpTime(at, bt), true
 			}
 			return 0, false
-		}
-	}
-	// binary vs text compares the bytes, which is what the storage holds either way.
-	if ab, ok := a.([]byte); ok {
-		if s, ok := b.(string); ok {
-			return bytes.Compare(ab, []byte(s)), true
-		}
-	}
-	if bb, ok := b.([]byte); ok {
-		if s, ok := a.(string); ok {
-			return bytes.Compare([]byte(s), bb), true
 		}
 	}
 	return 0, false

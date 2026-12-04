@@ -361,8 +361,12 @@ func sqlTypeToKind(t string) types.Type {
 		return types.Type{Kind: types.Bool}
 	case "FLOAT", "REAL":
 		return types.Type{Kind: types.Float64}
-	case "DECIMAL", "NUMERIC", "MONEY":
+	case "DECIMAL", "NUMERIC":
 		return types.Type{Kind: types.Decimal, Precision: 18, Scale: 2}
+	case "MONEY":
+		return types.Type{Kind: types.Decimal, Precision: 19, Scale: 4, Name: "money"}
+	case "SMALLMONEY":
+		return types.Type{Kind: types.Decimal, Precision: 10, Scale: 4, Name: "smallmoney"}
 	case "DATE", "DATETIME", "DATETIME2", "TIME":
 		return types.Type{Kind: types.Time}
 	case "UNIQUEIDENTIFIER":

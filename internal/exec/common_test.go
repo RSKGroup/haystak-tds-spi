@@ -82,10 +82,10 @@ func TestABitBesideADecimalIsNotTypedAndBesideWholeNumbersIsTheWidest(t *testing
 
 func TestACaseOverNoTypesLeavesTheValueAsItWas(t *testing.T) {
 	var env *Env
-	if v, err := env.chosen(caseOf(wholeLit(1), wholeLit(2)), int64(1)); err != nil || v != int64(1) {
+	if v, err := env.chosen(nil, nil, caseOf(wholeLit(1), wholeLit(2)), int64(1), nil); err != nil || v != int64(1) {
 		t.Errorf("a nil env converted: %v %v", v, err)
 	}
-	if v, err := (&Env{}).chosen(caseOf(wholeLit(1), wholeLit(2)), "x"); err != nil || v != "x" {
+	if v, err := (&Env{}).chosen(nil, nil, caseOf(wholeLit(1), wholeLit(2)), "x", nil); err != nil || v != "x" {
 		t.Errorf("an env with no columns converted: %v %v", v, err)
 	}
 }
@@ -96,7 +96,7 @@ func TestABitChosenBesideAnIntIsAWholeNumber(t *testing.T) {
 	env := envOver(cols)
 	ve := caseOf(colOf("b"), colOf("i"))
 	for in, want := range map[any]int64{true: 1, false: 0} {
-		got, err := env.chosen(ve, in)
+		got, err := env.chosen(nil, nil, ve, in, nil)
 		if n, ok := got.(int64); err != nil || !ok || n != want {
 			t.Errorf("%v chosen is %#v (%v), want int64(%d)", in, got, err, want)
 		}

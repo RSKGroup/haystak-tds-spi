@@ -34,6 +34,7 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | --- | --- | --- |
 | `LEN` | `internal/extensions/functions/string.go` | Y |
 | `DATALEN` | `internal/extensions/functions/string.go` | Y |
+| `DATALENGTH` | `internal/extensions/functions/string.go` | Y |
 | `UPPER` | `internal/extensions/functions/string.go` | Y |
 | `LOWER` | `internal/extensions/functions/string.go` | Y |
 | `LTRIM` | `internal/extensions/functions/string.go` | Y |

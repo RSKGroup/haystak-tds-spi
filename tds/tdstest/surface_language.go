@@ -44,4 +44,11 @@ var languageCases = []Case{
 	{Name: "lang/collate-cs-like", SQL: "SELECT CASE WHEN 'ABC' LIKE 'a%' COLLATE Latin1_General_CS_AS THEN 1 ELSE 0 END", Want: []any{0}},
 	{Name: "lang/collate-ci-name", SQL: "SELECT CASE WHEN 'Smith' = 'SMITH' COLLATE SQL_Latin1_General_CP1_CI_AS THEN 1 ELSE 0 END", Want: []any{1}},
 	{Name: "lang/collate-cs-order-by", SQL: "SELECT 'b' AS v UNION ALL SELECT 'A' UNION ALL SELECT 'a' UNION ALL SELECT 'B' ORDER BY v COLLATE Latin1_General_CS_AS", Check: firstCol("A", "B", "a", "b")},
+	{Name: "lang/order-by-position-of-an-expression-with-no-alias", SQL: "SELECT CAST(n AS varchar(10)) FROM (VALUES (10), (9), (100)) v(n) ORDER BY 1", Check: firstCol("10", "100", "9")},
+	{Name: "lang/order-by-position-of-a-distinct-expression", SQL: "SELECT DISTINCT UPPER(s) FROM (VALUES ('b'), ('a'), ('b')) v(s) ORDER BY 1", Check: firstCol("A", "B")},
+	{Name: "lang/order-by-position-over-a-star", SQL: "SELECT * FROM (VALUES ('b'), ('a')) v(s) ORDER BY 1 DESC", Check: firstCol("b", "a")},
+	{Name: "lang/order-by-position-over-a-union-with-other-names", SQL: "SELECT cash FROM (VALUES (3)) t(cash) UNION ALL SELECT petty FROM (VALUES (1)) u(petty) ORDER BY 1", Check: firstCol("1", "3")},
+	{Name: "lang/order-by-position-of-a-union-is-the-first-arms-column", SQL: "SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 1 DESC", Check: firstCol("2", "1")},
+	{Name: "lang/order-by-position-past-the-list-is-108", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY 2", WantError: "The ORDER BY position number 2 is out of range of the number of items in the select list."},
+	{Name: "lang/order-by-position-past-a-union-is-108", SQL: "SELECT 1 AS n UNION ALL SELECT 2 AS m ORDER BY 3", WantError: "The ORDER BY position number 3 is out of range of the number of items in the select list."},
 }

@@ -23,8 +23,9 @@ import (
 
 // typePlans remembers the type a CASE, COALESCE or ISNULL answers, so a row does not work it out again.
 type typePlans struct {
-	m   sync.Map // a CASE, COALESCE or ISNULL by expression: its type
-	ops sync.Map // an operand of whole-number arithmetic by expression: its class
+	m     sync.Map // a CASE, COALESCE or ISNULL by expression: its type
+	ops   sync.Map // an operand of whole-number arithmetic by expression: its class
+	money sync.Map // an operation with a money side by expression: the money it answers
 }
 
 type plannedType struct {
@@ -52,13 +53,19 @@ func (e *Env) resultType(ve *tds.ValueExpr) (types.Type, bool, bool) {
 }
 
 // chosen converts the value a CASE, COALESCE or ISNULL answers to its type.
-func (e *Env) chosen(ve *tds.ValueExpr, v any) (any, error) {
+func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, branch *tds.ValueExpr) (any, error) {
 	if v == nil {
 		return nil, nil
 	}
 	typ, national, ok := e.resultType(ve)
 	if !ok {
 		return v, nil
+	}
+	if isBytes(typ) {
+		return binaryChosen(v, typ, branch, e), nil
+	}
+	if name := moneyName(typ); name != "" {
+		return convertMoney(v, name, e.chosenIntTyped(idx, row, ve, branch))
 	}
 	if ve.Kind == tds.ValFunc && ve.Func == "ISNULL" {
 		return convertNumber(v, typ, true, e.replacementName(ve), national)
@@ -144,19 +151,40 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		maxScale            int
 		maxWhole            int
 		counted             int
+		money               string
+		bin                 *types.Type
+		texts               bool
 	)
 	for _, b := range branches {
 		if isNullLit(b) {
 			continue
 		}
+		if bt := t(b); isBytes(bt) {
+			switch {
+			case bin == nil:
+				bin = &bt
+			case ve.Kind == tds.ValFunc && ve.Func == "ISNULL":
+			default:
+				u := binaryUnionType(*bin, bt)
+				bin = &u
+			}
+			continue
+		}
 		kind, prec, scale, ok := numberOf(b, t)
 		if !ok {
 			if isText(b, t(b)) {
+				texts = true
 				continue
 			}
 			return types.Type{}, false, false
 		}
 		counted++
+		if name := moneyName(t(b)); name != "" {
+			if money != "money" {
+				money = name
+			}
+			continue
+		}
 		switch kind {
 		case types.Float64:
 			float = true
@@ -174,6 +202,10 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		}
 	}
 	switch {
+	case bin != nil && counted == 0 && !texts:
+		return *bin, national, true
+	case bin != nil && (texts || float || decimal || bit):
+		return types.Type{}, false, false // a binary beside these has errors and a text of its own, which this does not model
 	case counted == 0, bit && (decimal || float): // SQL Server counts a bit beside a decimal by rules of its own, which this does not model
 		return types.Type{}, false, false
 	case float && realOnly:
@@ -181,8 +213,14 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 	case float:
 		return types.Type{Kind: types.Float64}, national, true
 	case decimal:
+		if money != "" {
+			maxScale = max(maxScale, moneyScale)
+			maxWhole = max(maxWhole, moneyType(money).Precision-moneyScale)
+		}
 		prec := min(maxWhole+maxScale, sqlvalue.MaxPrecision)
 		return decimalType(prec, min(maxScale, sqlvalue.MaxPrecision-maxWhole)), national, true
+	case money != "":
+		return moneyType(money), national, true
 	}
 	return types.Type{Kind: whole}, national, true
 }
@@ -258,6 +296,9 @@ func numberOf(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (kind types.
 
 // convertNumber is v converted to the number type typ the way SQL Server converts it, a decimal rounded half away from zero and a whole number cut toward zero; a value that does not fit is error 8115. ISNULL is the one place a wider value is cut to a narrower type, so it alone raises for a whole number.
 func convertNumber(v any, typ types.Type, narrowing bool, src string, national bool) (any, error) {
+	if name := moneyName(typ); name != "" {
+		return convertMoney(v, name, false)
+	}
 	switch typ.Kind {
 	case types.Decimal:
 		return toDecimalType(v, typ, src)
@@ -343,6 +384,9 @@ func toWholeType(v any, typ types.Type, narrowing bool, src string, national boo
 	switch x := v.(type) {
 	case bool:
 		return boolToInt(x), nil
+	case []byte:
+		c, _ := classOfKind(typ.Kind)
+		return binaryWhole(x, c), nil
 	case string:
 		return textnum.Whole(x, name, national)
 	case int64:
@@ -388,6 +432,8 @@ func chooseIndex(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 			return nil, &sqlError{257, "Implicit conversion from data type " + name + " to int is not allowed. Use the CONVERT function to run this query."}
 		}
 		return nil, &sqlError{206, "Operand type clash: " + name + " is incompatible with int"}
+	case []byte:
+		return binaryWhole(x, wcInt), nil
 	case string:
 		national := env != nil && nationalText([]*tds.ValueExpr{ve}, func(b *tds.ValueExpr) types.Type { return exprType(b, env.srcCols, env.srcIdx) })
 		return textnum.Whole(x, "int", national)

@@ -22,6 +22,8 @@ const (
 	wcSmall
 	wcInt
 	wcBig
+	wcMoney
+	wcSmallMoney
 )
 
 var wholeBounds = map[wholeClass][2]int64{
@@ -113,8 +115,14 @@ func wholeArithmetic(ve *tds.ValueExpr, l, r any, env *Env) (out any, ok bool, e
 	return n, true, nil
 }
 
-// sumClass is the class SQL Server sums and averages a whole-number type in: an int for a tinyint, a smallint and an int, a bigint for a bigint; 0 for any other type.
+// sumClass is the class SQL Server sums and averages a type in: an int for a tinyint, a smallint and an int, a bigint for a bigint, a money for a money and a smallmoney; 0 for any other type.
 func sumClass(t types.Type) wholeClass {
+	switch moneyName(t) {
+	case "money":
+		return wcMoney
+	case "smallmoney":
+		return wcSmallMoney
+	}
 	switch t.Kind {
 	case types.Int8, types.Int16, types.Int32:
 		return wcInt
@@ -267,4 +275,15 @@ func wholeOp(op string, a, b int64) (int64, error) {
 		return 0, nil
 	}
 	return a % b, nil
+}
+
+// moneyName is the money type a sum class stands for, "" for any other class.
+func (c wholeClass) moneyName() string {
+	switch c {
+	case wcMoney:
+		return "money"
+	case wcSmallMoney:
+		return "smallmoney"
+	}
+	return ""
 }

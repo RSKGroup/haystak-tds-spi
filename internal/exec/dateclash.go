@@ -195,6 +195,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := dateClash(ve, env); err != nil {
 			return err
 		}
+		if err := binaryClash(ve, env); err != nil {
+			return err
+		}
 		if err := parseTarget(ve); err != nil {
 			return err
 		}
@@ -205,6 +208,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 			return nil
 		}
 		if p := e.Pred; p != nil {
+			if err := binaryPredClash(p, env); err != nil {
+				return err
+			}
 			if err := walk(p.LeftExpr); err != nil {
 				return err
 			}

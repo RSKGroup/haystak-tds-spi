@@ -182,7 +182,7 @@ func TestAWholeNumberExpressionHasTheTypeSQLServerGivesIt(t *testing.T) {
 		{"CAST(1 AS int) + 2147483648", types.Decimal, 11, 0},
 		{"CAST(1 AS bigint) + 2147483648", types.Decimal, 20, 0},
 		{"-(5000000000)", types.Decimal, 10, 0},
-		{"0x100000000", types.Int64, 0, 0},
+		{"0x100000000 + CAST(0 AS bigint)", types.Int64, 0, 0},
 	}
 	for _, c := range cases {
 		rs, err := queryText("SELECT " + c.expr)

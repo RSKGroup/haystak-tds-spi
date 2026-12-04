@@ -29,7 +29,7 @@ type Type struct {
 	MaxLen    int
 	Precision int
 	Scale     int
-	Name      string // declared T-SQL type ("varchar", "money"); catalog reporters prefer it over the Kind default
+	Name      string // declared T-SQL type ("varchar", "money"); catalog reporters prefer it over the Kind default; a Decimal named "money" (19, 4) or "smallmoney" (10, 4) is the money kind
 
 	// ScaleDeclared says a time's Scale is the one its source declared, 0 included; a time with no name, a Scale of 0 and no declared scale is a datetime2(7), which holds what a store gives.
 	ScaleDeclared bool

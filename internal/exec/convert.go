@@ -48,6 +48,24 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 	}
 	if v != nil {
+		if out, handled, err := binaryConvert(ve, v, style, env); handled {
+			if err != nil {
+				if ve.Try && !isNotAllowed(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			return out, nil
+		}
+		if out, handled, err := moneyConvert(ve, v, style, env); handled {
+			if err != nil {
+				if ve.Try && !isNotAllowed(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			return out, nil
+		}
 		if out, handled, err := castNumber(ve, v, env); handled {
 			if err != nil {
 				if ve.Try && !isNotAllowed(err) {
@@ -276,16 +294,48 @@ func defaultText(t time.Time, typ string, scale int) string {
 	return s
 }
 
-// textArgs writes the date/time values a string function takes as text (pos, or AllArgs) as CAST with no style would.
-func textArgs(exprs []*tds.ValueExpr, args []any, pos []int, env *Env) {
+// textArgs writes the date/time values, the money and the binaries a string function takes as text (pos, or AllArgs) as CAST with no style would: a money has 2 decimals, and one a function takes no money for is error 8116; a binary is the text its bytes spell, which SUBSTRING keeps as bytes.
+func textArgs(fn string, exprs []*tds.ValueExpr, args []any, pos []int, env *Env) error {
 	for i, a := range args {
-		t, ok := a.(time.Time)
-		if !ok || i >= len(exprs) || (!slices.Contains(pos, i) && !slices.Contains(pos, functions.AllArgs)) {
+		if i >= len(exprs) || (!slices.Contains(pos, i) && !slices.Contains(pos, functions.AllArgs)) {
 			continue
 		}
-		src, scale := temporalType(exprs[i], env)
-		args[i] = defaultText(t, src, scale)
+		switch x := a.(type) {
+		case []byte:
+			if err := binaryTextArgError(fn, i, env.typeOf(exprs[i])); err != nil {
+				return err
+			}
+			if fn != "SUBSTRING" || i != 0 {
+				args[i] = binaryText(x, false)
+			}
+		case time.Time:
+			src, scale := temporalType(exprs[i], env)
+			args[i] = defaultText(x, src, scale)
+		case sqlvalue.Decimal:
+			name := moneyName(env.typeOf(exprs[i]))
+			if name == "" {
+				continue
+			}
+			if err := moneyTextArgError(fn, i, name); err != nil {
+				return err
+			}
+			args[i] = moneyText4(x.Unscaled(), sqlvalue.NoStyle)
+		}
 	}
+	return nil
+}
+
+// moneyTextArgError is error 8116 for a money in a place SQL Server takes no money: any argument of TRIM, the first of SUBSTRING, CHARINDEX and STRING_ESCAPE, and the second of PATINDEX.
+func moneyTextArgError(fn string, i int, name string) error {
+	label := strings.ToLower(fn)
+	switch {
+	case fn == "TRIM":
+		label = "Trim"
+	case (fn == "SUBSTRING" || fn == "STRING_ESCAPE") && i == 0, fn == "CHARINDEX" && i == 0, fn == "PATINDEX" && i == 1:
+	default:
+		return nil
+	}
+	return &sqlError{8116, "Argument data type " + name + " is invalid for argument " + strconv.Itoa(i+1) + " of " + label + " function."}
 }
 
 func fraction(t time.Time, scale int) string {
@@ -318,6 +368,11 @@ func decimalCastError(v any, src *tds.ValueExpr, env *Env) error {
 		}
 		return overflow("varchar")
 	case sqlvalue.Decimal:
+		if src != nil {
+			if name := moneyName(env.typeOf(src)); name != "" {
+				return overflow(name)
+			}
+		}
 		return overflow("numeric")
 	case int64:
 		return overflow(sourceTypeName(src, env, "int"))

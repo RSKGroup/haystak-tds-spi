@@ -6,6 +6,7 @@ package tdstest
 var stringCases = []Case{
 	{Element: "func:LEN", SQL: "SELECT LEN('hello')", Want: []any{5}},
 	{Element: "func:DATALEN", SQL: "SELECT DATALEN('hello')", Want: []any{5}},
+	{Element: "func:DATALENGTH", SQL: "SELECT DATALENGTH('hello')", Want: []any{5}},
 	{Element: "func:UPPER", SQL: "SELECT UPPER('aBc')", Want: []any{"ABC"}},
 	{Element: "func:LOWER", SQL: "SELECT LOWER('aBc')", Want: []any{"abc"}},
 	{Element: "func:LTRIM", SQL: "SELECT LTRIM('  x ')", Want: []any{"x "}},

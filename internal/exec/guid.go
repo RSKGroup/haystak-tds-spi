@@ -93,6 +93,8 @@ func guidOperand(v any) (any, error) {
 			return g, nil
 		}
 		return nil, errGUID
+	case []byte:
+		return binaryGUID(x), nil
 	}
 	return nil, &sqlError{206, "Operand type clash: uniqueidentifier is incompatible with " + typeNameOf(v)}
 }

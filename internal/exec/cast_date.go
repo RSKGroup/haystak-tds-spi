@@ -112,6 +112,9 @@ func numberSource(ve *tds.ValueExpr, v any, env *Env) (float64, string) {
 	case bool:
 		return float64(boolToInt(x)), "bit"
 	case sqlvalue.Decimal:
+		if name := moneyName(env.typeOf(ve.Left)); name != "" {
+			return x.Float64(), name
+		}
 		if ve.Left.Kind == tds.ValLit {
 			return x.Float64(), "numeric"
 		}

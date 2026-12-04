@@ -180,13 +180,14 @@ Predicates and operators:
 Functions:
 
 - Aggregate: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
-- String: `LEN`/`DATALEN`, `UPPER`, `LOWER`, `LTRIM`, `RTRIM`, `TRIM`, `SUBSTRING`, `REPLACE`, `CONCAT`; a date or time passed where a string function takes text is read as its default text, as `CAST` writes it (`LEFT(GETDATE(), 3)` is the month)
+- String: `LEN`/`DATALEN`/`DATALENGTH`, `UPPER`, `LOWER`, `LTRIM`, `RTRIM`, `TRIM`, `SUBSTRING`, `REPLACE`, `CONCAT`; a date or time passed where a string function takes text is read as its default text, as `CAST` writes it (`LEFT(GETDATE(), 3)` is the month)
 - Conditional: `ISNULL`, `COALESCE`, `NULLIF`, `CASE` (simple and searched)
 - Numeric: `ABS`
 - Date: `YEAR`, `MONTH`, `DAY`, `GETDATE`, `GETUTCDATE`, `SYSDATETIME`, `SYSUTCDATETIME`
 - `CAST`/`CONVERT` to int/bigint/smallint/tinyint, float/real/decimal/numeric/money, bit,
   char/varchar/nchar/nvarchar/text, plus the typed wire encodings (date, datetime,
   uniqueidentifier, varbinary)
+- A hex literal (`0x4142`) is a varbinary of its bytes, not a number: `CAST`/`CONVERT` take it to and from `binary(n)` and `varbinary(n)` (and to an int, a bit, a money, a uniqueidentifier and a text in styles 0, 1 and 2), `+` joins two binaries, a comparison pads the shorter with zero bytes, and `LEN`, `DATALENGTH`, `SUBSTRING`, `NULLIF` and `ISNULL` take one
 - `CAST`/`CONVERT`/`TRY_CONVERT` to date, datetime, datetime2, smalldatetime, time and datetimeoffset return a date/time value (time on 1900-01-01, datetimeoffset with its offset, time/datetime2/datetimeoffset rounded to their scale); text
   is read with `CONVERT`'s style (101 `mm/dd/yyyy`, 103 `dd/mm/yyyy`, 23 `yyyy-mm-dd`, and the rest; mdy without
   one) and `TRY_CONVERT` gives NULL when it does not parse. `CONVERT(varchar(n), <datetime>, style)`
@@ -215,7 +216,7 @@ Write statements are parsed over the wire and dispatched to the backend's `Write
 - `UPDATE t SET col = val [, …] [WHERE col op val [AND …]]`
 - `DELETE FROM t [WHERE col op val [AND …]]`
 - `CREATE TABLE t (col type [, …])` — types map to the SPI kinds: int/bigint/smallint/tinyint,
-  bit, float/real, decimal/numeric/money, date/datetime/time, uniqueidentifier, varbinary,
+  bit, float/real, decimal/numeric, money/smallmoney, date/datetime/time, uniqueidentifier, varbinary,
   anything else → varchar
 - `ALTER TABLE t ADD col type [, …]` and `ALTER TABLE t DROP COLUMN col [, …]`
 - `DROP TABLE t`

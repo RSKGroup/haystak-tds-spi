@@ -82,7 +82,7 @@ func TestATextChosenBesideANumberIsReadAsTheNumber(t *testing.T) {
 		{"a CHOOSE of a text and an int", funcOf("CHOOSE", colOf("i"), colOf("t"), colOf("i")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
 	}
 	for _, c := range cases {
-		got, err := env.chosen(c.ve, c.in)
+		got, err := env.chosen(nil, nil, c.ve, c.in, nil)
 		if c.errNum != 0 {
 			if sqlNumber(err) != c.errNum || err.Error() != c.errText {
 				t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
@@ -112,7 +112,7 @@ func TestATextBesideTextOrNoNumberIsNotRead(t *testing.T) {
 		"a function and an int":     caseOf(funcOf("UPPER", colOf("t")), colOf("i")),
 		"an ISNULL of a text first": funcOf("ISNULL", colOf("t"), colOf("i")),
 	} {
-		if got, err := env.chosen(ve, "a"); err != nil || got != "a" {
+		if got, err := env.chosen(nil, nil, ve, "a", nil); err != nil || got != "a" {
 			t.Errorf("%s: got %#v, %v; want a left as it was", name, got, err)
 		}
 	}

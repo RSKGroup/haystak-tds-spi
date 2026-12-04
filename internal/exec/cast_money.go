@@ -20,6 +20,15 @@ var moneyUnit = big.NewInt(10000)
 
 // castMoney is v as a money or a smallmoney: a text is read as an amount (a $ sign, commas and a sign in front are allowed), a value is rounded to 4 decimals, and one past the type is the error SQL Server raises for its source type.
 func castMoney(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, error) {
+	units, handled, err := moneyFromValue(ve, v, name, env)
+	if !handled || err != nil {
+		return nil, handled, err
+	}
+	return moneyValue(units, name), true, nil
+}
+
+// moneyFromValue is v, the value of ve.Left, in units of 0.0001 of the money type name; handled is false for a kind of value it does not read.
+func moneyFromValue(ve *tds.ValueExpr, v any, name string, env *Env) (*big.Int, bool, error) {
 	small := name == "smallmoney"
 	var units *big.Int
 	switch x := v.(type) {
@@ -34,14 +43,18 @@ func castMoney(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 		units = u
 	case bool:
 		units = big.NewInt(int64(boolToInt(x)) * 10000)
+	case []byte:
+		return binaryMoneyUnits(x, small), true, nil
 	case int:
-		return castMoneyFromInt(ve, int64(x), name, env)
+		return moneyFromInt(ve, int64(x), name, env)
 	case int64:
-		return castMoneyFromInt(ve, x, name, env)
+		return moneyFromInt(ve, x, name, env)
 	case sqlvalue.Decimal:
-		r := new(big.Rat).SetFrac(x.Unscaled(), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(x.Scale())), nil))
-		units = sqlvalue.RoundHalfAway(r, moneyScale)
+		units = sqlvalue.RoundHalfAway(ratOf(x), moneyScale)
 		if !moneyFits(units, small) {
+			if small && moneyName(env.typeOf(ve.Left)) == "money" {
+				return nil, true, &sqlError{237, "There is insufficient result space to convert a money value to smallmoney."}
+			}
 			return nil, true, &sqlError{8115, "Arithmetic overflow error converting numeric to data type " + name + "."}
 		}
 	case float64:
@@ -53,41 +66,49 @@ func castMoney(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 			units = sqlvalue.RoundHalfAway(r, moneyScale)
 		}
 		if units == nil || !moneyFits(units, small) {
-			if small && env.typeOf(ve.Left).Name == "money" {
-				return nil, true, &sqlError{237, "There is insufficient result space to convert a money value to smallmoney."}
-			}
 			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + floatText(f) + "."}
 		}
 	case time.Time:
 		src, _ := temporalType(ve.Left, env)
 		if src == "datetime" || src == "smalldatetime" {
-			return nil, false, nil
+			units = daysUnits(x)
+			if !moneyFits(units, small) {
+				return nil, true, overflowExpression(name)
+			}
+			return units, true, nil
 		}
 		return nil, true, notAllowed(src, name)
 	default:
 		return nil, false, nil
 	}
-	return moneyFloat(units), true, nil
+	return units, true, nil
 }
 
-func castMoneyFromInt(ve *tds.ValueExpr, n int64, name string, env *Env) (any, bool, error) {
+// daysUnits is the days since 1900-01-01 a datetime counts, to 4 decimals, in units of 0.0001.
+func daysUnits(t time.Time) *big.Int {
+	base := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	ns := new(big.Int).SetInt64(t.Sub(base).Nanoseconds())
+	return sqlvalue.RoundHalfAway(new(big.Rat).SetFrac(ns, big.NewInt(86400e9)), moneyScale)
+}
+
+func moneyFromInt(ve *tds.ValueExpr, n int64, name string, env *Env) (*big.Int, bool, error) {
+	units, err := moneyIntUnits(n, name, env.intTyped(ve.Left))
+	return units, true, err
+}
+
+// moneyIntUnits is a whole number as units of 0.0001 of a money or a smallmoney; a smallmoney's overflow of an int-typed number names the value, any other the expression.
+func moneyIntUnits(n int64, name string, intTyped bool) (*big.Int, error) {
 	limit := int64(922337203685477)
 	if name == "smallmoney" {
 		limit = 214748
 	}
 	if n > limit || n < -limit {
-		if name == "smallmoney" && env.intTyped(ve.Left) {
-			return nil, true, &sqlError{220, "Arithmetic overflow error for data type smallmoney, value = " + strconv.FormatInt(n, 10) + "."}
+		if name == "smallmoney" && intTyped {
+			return nil, &sqlError{220, "Arithmetic overflow error for data type smallmoney, value = " + strconv.FormatInt(n, 10) + "."}
 		}
-		return nil, true, overflowExpression(name)
+		return nil, overflowExpression(name)
 	}
-	return float64(n), true, nil
-}
-
-// moneyFloat is units of 0.0001 as the float the gateway carries a money in.
-func moneyFloat(units *big.Int) float64 {
-	f, _ := new(big.Rat).SetFrac(units, moneyUnit).Float64()
-	return f
+	return new(big.Int).Mul(big.NewInt(n), moneyUnit), nil
 }
 
 // moneyFits says units of 0.0001 are in the range of a money (a bigint of them) or a smallmoney (an int of them).
