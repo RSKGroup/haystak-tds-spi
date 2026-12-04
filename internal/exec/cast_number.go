@@ -25,6 +25,8 @@ func castNumber(ve *tds.ValueExpr, v any, env *Env) (out any, handled bool, err 
 		return castWhole(ve, v, "tinyint", env)
 	case "BIGINT":
 		return castWhole(ve, v, "bigint", env)
+	case "BIT":
+		return castBit(ve, v, env)
 	}
 	return nil, false, nil
 }
@@ -65,6 +67,26 @@ func castWhole(ve *tds.ValueExpr, v any, name string, env *Env) (any, bool, erro
 			return nil, true, &sqlError{232, "Arithmetic overflow error for type " + name + ", value = " + strconv.FormatFloat(x, 'f', 6, 64) + "."}
 		}
 		return int64(t), true, nil
+	}
+	return nil, false, nil
+}
+
+// castBit is v as a bit: a text is read as a number (or true and false) and anything but 0 is 1, whatever its size.
+func castBit(ve *tds.ValueExpr, v any, env *Env) (any, bool, error) {
+	switch x := v.(type) {
+	case string:
+		n, err := textnum.Whole(x, "bit", env.nationalOf(ve.Left))
+		return n != 0, true, err
+	case bool:
+		return x, true, nil
+	case int:
+		return x != 0, true, nil
+	case int64:
+		return x != 0, true, nil
+	case sqlvalue.Decimal:
+		return x.Unscaled().Sign() != 0, true, nil
+	case float64:
+		return x != 0, true, nil
 	}
 	return nil, false, nil
 }

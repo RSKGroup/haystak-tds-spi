@@ -69,4 +69,10 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-numeric-past-a-bigint-is-8115", SQL: "SELECT CAST(9223372036854775808 AS bigint)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
 	{Name: "conv/cast-a-float-past-a-bigint-is-8115", SQL: "SELECT CAST(1e19 AS bigint)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
 	{Name: "conv/try-cast-a-text-that-is-no-number-to-bigint-is-null", SQL: "SELECT TRY_CAST('abc' AS bigint)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-the-text-2-to-bit-is-1", SQL: "SELECT CAST('2' AS bit)", Check: checks(wantType(types.Bool, ""), firstCol("true"))},
+	{Name: "conv/cast-the-text-false-to-bit-is-0", SQL: "SELECT CAST(' FALSE ' AS bit)", Check: checks(wantType(types.Bool, ""), firstCol("false"))},
+	{Name: "conv/cast-an-empty-text-to-bit-is-0", SQL: "SELECT CAST('' AS bit)", Check: checks(wantType(types.Bool, ""), firstCol("false"))},
+	{Name: "conv/cast-a-text-that-is-no-number-to-bit-is-245", SQL: "SELECT CAST('abc' AS bit)", WantError: "Conversion failed when converting the varchar value 'abc' to data type bit."},
+	{Name: "conv/cast-a-decimal-under-one-to-bit-is-1", SQL: "SELECT CAST(0.5 AS bit)", Check: checks(wantType(types.Bool, ""), firstCol("true"))},
+	{Name: "conv/try-cast-a-text-that-is-no-number-to-bit-is-null", SQL: "SELECT TRY_CAST('abc' AS bit)", Want: []any{P(isNull)}},
 }

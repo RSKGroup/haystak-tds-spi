@@ -315,3 +315,71 @@ func TestAnIsnullOfABigintRaises8115WhereAFloatReplacementDoesNotFit(t *testing.
 		t.Errorf("the float minus 2 to the 63: %#v, %v; want the bigint minimum", got, err)
 	}
 }
+
+func TestACastToBitReadsItsValueAsSQLServerDoes(t *testing.T) {
+	dec := func(s string, p, sc int) *tds.ValueExpr {
+		d, _ := sqlvalue.DecimalOf(s, p, sc)
+		return &tds.ValueExpr{Kind: tds.ValLit, Lit: d}
+	}
+	flt := func(f float64) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: f} }
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	cases := []struct {
+		name    string
+		left    *tds.ValueExpr
+		row     []any
+		want    any
+		errText string
+	}{
+		{"the text 1", colOf("t"), row(0, "1"), true, ""},
+		{"the text 0", colOf("t"), row(0, "0"), false, ""},
+		{"the text 2", colOf("t"), row(0, "2"), true, ""},
+		{"a negative text", colOf("t"), row(0, "-1"), true, ""},
+		{"a long text of digits", colOf("t"), row(0, "99999999999999999999"), true, ""},
+		{"a text of zeros", colOf("t"), row(0, "000"), false, ""},
+		{"the text true", colOf("t"), row(0, "true"), true, ""},
+		{"the text FALSE padded", colOf("t"), row(0, " FALSE "), false, ""},
+		{"an empty text", colOf("t"), row(0, ""), false, ""},
+		{"a space", colOf("t"), row(0, " "), false, ""},
+		{"a sign alone", colOf("t"), row(0, "-"), false, ""},
+		{"a text that is no number", colOf("t"), row(0, "abc"), nil, "Conversion failed when converting the varchar value 'abc' to data type bit."},
+		{"an nvarchar that is no number", colOf("n"), row(1, "abc"), nil, "Conversion failed when converting the nvarchar value 'abc' to data type bit."},
+		{"a text with a point", colOf("t"), row(0, "0.5"), nil, "Conversion failed when converting the varchar value '0.5' to data type bit."},
+		{"the text t", colOf("t"), row(0, "t"), nil, "Conversion failed when converting the varchar value 't' to data type bit."},
+		{"a bit", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, true, ""},
+		{"a bit of 0", &tds.ValueExpr{Kind: tds.ValLit, Lit: false}, nil, false, ""},
+		{"an int", colOf("i"), row(3, int64(5)), true, ""},
+		{"an int of 0", colOf("i"), row(3, int64(0)), false, ""},
+		{"a bigint", colOf("g"), row(4, int64(1<<40)), true, ""},
+		{"a bigint of 0", colOf("g"), row(4, int64(0)), false, ""},
+		{"a decimal under one", dec("0.0001", 10, 4), nil, true, ""},
+		{"a decimal of zeros", dec("0.00", 10, 2), nil, false, ""},
+		{"a negative decimal", dec("-0.50", 10, 2), nil, true, ""},
+		{"a float", flt(2.5), nil, true, ""},
+		{"a tiny float", flt(1e-300), nil, true, ""},
+		{"a float of zero", flt(0), nil, false, ""},
+		{"a negative float", flt(-2.5), nil, true, ""},
+		{"an int the store reads as a Go int", colOf("i"), row(3, 7), true, ""},
+		{"a Go int of 0", colOf("i"), row(3, 0), false, ""},
+	}
+	for _, c := range cases {
+		ve := castOf("BIT", c.left)
+		got, err := castRun(ve, c.row)
+		if c.errText != "" {
+			if sqlNumber(err) != 245 || err.Error() != c.errText {
+				t.Errorf("%s: got %#v, %v; want Msg 245 %s", c.name, got, err, c.errText)
+			}
+			ve.Try = true
+			if got, err := castRun(ve, c.row); err != nil || got != nil {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %#v, %v; want %#v", c.name, got, err, c.want)
+		}
+	}
+}
