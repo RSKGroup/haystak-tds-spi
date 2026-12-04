@@ -165,6 +165,9 @@ func incompatible(ve *tds.ValueExpr, timeName, other string, timeFirst bool) err
 
 // nodeClash is the compile-time error of one value node, from the types of its operands.
 func nodeClash(ve *tds.ValueExpr, env *Env) error {
+	if err := timeDateClash(ve, env); err != nil {
+		return err
+	}
 	if err := negateClash(ve, env); err != nil {
 		return err
 	}
@@ -308,6 +311,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		}
 		if p := e.Pred; p != nil {
 			if err := binaryPredClash(p, env); err != nil {
+				return err
+			}
+			if err := timeTextClash(p, env); err != nil {
 				return err
 			}
 			if err := walk(p.LeftExpr); err != nil {

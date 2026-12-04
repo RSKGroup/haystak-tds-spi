@@ -74,6 +74,10 @@ func TestATextChosenBesideANumberIsReadAsTheNumber(t *testing.T) {
 		{"an nvarchar beside an int", caseOf(colOf("n"), colOf("i")), "a", nil, 245, "Conversion failed when converting the nvarchar value 'a' to data type int."},
 		{"an nvarchar beside a bigint", caseOf(colOf("n"), colOf("g")), "a", nil, 8114, "Error converting data type nvarchar to bigint."},
 		{"an nvarchar and a varchar beside an int", caseOf(colOf("n"), colOf("t"), colOf("i")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
+		{"a string function beside an int", caseOf(funcOf("UPPER", colOf("t")), colOf("i")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
+		{"digits of a string function beside an int", caseOf(funcOf("LTRIM", colOf("t")), colOf("i")), " 12", int64(12), 0, ""},
+		{"a sum of texts beside an int", caseOf(&tds.ValueExpr{Kind: tds.ValBinary, Op: "+", Left: colOf("t"), Right: textLit("2")}, colOf("i")), "12", int64(12), 0, ""},
+		{"a sum of a text and an int is no text", caseOf(&tds.ValueExpr{Kind: tds.ValBinary, Op: "+", Left: colOf("t"), Right: colOf("i")}, colOf("g")), int64(7), int64(7), 0, ""},
 		{"a text literal beside an int", caseOf(textLit("a"), colOf("i")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
 		{"a COALESCE of a text and an int", funcOf("COALESCE", colOf("t"), colOf("i")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
 		{"an ISNULL of an int and a text", funcOf("ISNULL", colOf("i"), colOf("t")), "a", nil, 245, "Conversion failed when converting the varchar value 'a' to data type int."},
@@ -109,7 +113,6 @@ func TestATextBesideTextOrNoNumberIsNotRead(t *testing.T) {
 		"two texts":                 caseOf(colOf("t"), colOf("n")),
 		"a text and a NULL":         caseOf(colOf("t"), &tds.ValueExpr{Kind: tds.ValLit}),
 		"a text and a function":     caseOf(colOf("t"), funcOf("UPPER", colOf("t"))),
-		"a function and an int":     caseOf(funcOf("UPPER", colOf("t")), colOf("i")),
 		"an ISNULL of a text first": funcOf("ISNULL", colOf("t"), colOf("i")),
 	} {
 		if got, err := env.chosen(nil, nil, ve, "a", nil); err != nil || got != "a" {

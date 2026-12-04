@@ -77,7 +77,7 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 	if v == nil {
 		return nil, nil
 	}
-	if out, handled, err := e.chosenTime(ve, v); handled {
+	if out, handled, err := e.chosenTime(ve, v, branch); handled {
 		return out, err
 	}
 	if cast := e.isnullText(ve); cast != nil {
@@ -148,6 +148,22 @@ func branchesOf(ve *tds.ValueExpr) []*tds.ValueExpr {
 	return nil
 }
 
+// chosenArg is the argument a COALESCE or an ISNULL answers (the first that is not NULL) or a CHOOSE picks; nil where there is none.
+func chosenArg(ve *tds.ValueExpr, args []any) *tds.ValueExpr {
+	if ve.Func == "CHOOSE" {
+		if n, _ := args[0].(int64); n >= 1 && n < int64(len(ve.Args)) {
+			return ve.Args[n]
+		}
+		return nil
+	}
+	for i, a := range args {
+		if a != nil {
+			return ve.Args[i]
+		}
+	}
+	return nil
+}
+
 func isNullLit(ve *tds.ValueExpr) bool {
 	return ve.Kind == tds.ValLit && ve.Lit == nil && ve.Dec == nil && ve.LitType == nil
 }
@@ -201,7 +217,7 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 		}
 		kind, prec, scale, ok := numberOf(b, t)
 		if !ok {
-			if isText(b, t(b)) {
+			if isText(b, t) {
 				texts = true
 				continue
 			}
@@ -254,14 +270,24 @@ func numericPlan(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Ty
 	return types.Type{Kind: whole}, national, true
 }
 
-// isText says a branch is a text the engine can be sure of: a literal, a column or a CAST of a character type, not a function whose type it only guesses.
-func isText(ve *tds.ValueExpr, ty types.Type) bool {
-	if ty.Kind != types.String {
+var textFuncs = map[string]bool{
+	"UPPER": true, "LOWER": true, "LTRIM": true, "RTRIM": true, "TRIM": true, "SUBSTRING": true, "LEFT": true, "RIGHT": true, "REPLACE": true,
+	"REVERSE": true, "STUFF": true, "REPLICATE": true, "CONCAT": true, "CONCAT_WS": true, "NCHAR": true, "CHAR": true, "FORMAT": true,
+	"STR": true, "SPACE": true, "TRANSLATE": true, "SOUNDEX": true, "QUOTENAME": true,
+}
+
+// isText says a branch is a text the engine is sure of: a literal, a column, a CAST of a character type, a string function or a + of two such texts, not a function whose type it only guesses.
+func isText(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) bool {
+	if t(ve).Kind != types.String {
 		return false
 	}
 	switch ve.Kind {
 	case tds.ValLit, tds.ValCol, tds.ValCast:
 		return true
+	case tds.ValFunc:
+		return textFuncs[ve.Func]
+	case tds.ValBinary:
+		return ve.Op == "+" && isText(ve.Left, t) && isText(ve.Right, t)
 	}
 	return false
 }
@@ -271,7 +297,7 @@ func nationalText(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) 
 	texts := 0
 	for _, b := range branches {
 		ty := t(b)
-		if !isText(b, ty) {
+		if !isText(b, t) {
 			continue
 		}
 		switch strings.ToLower(ty.Name) {
@@ -496,7 +522,7 @@ func (e *Env) isnullText(ve *tds.ValueExpr) *tds.ValueExpr {
 		return nil
 	}
 	ft := exprType(ve.Args[0], e.srcCols, e.srcIdx)
-	if !isText(ve.Args[0], ft) {
+	if !isText(ve.Args[0], func(x *tds.ValueExpr) types.Type { return exprType(x, e.srcCols, e.srcIdx) }) {
 		return nil
 	}
 	name, spelled := "VARCHAR", strings.ToLower(ft.Name)

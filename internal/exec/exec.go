@@ -510,6 +510,10 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if uuidOperandOf(env, p.LeftExpr, p.Column) {
 			return guidIn(v, list)
 		}
+		list, err := timeTextList(env, p, v, list)
+		if err != nil {
+			return truthFalse, err
+		}
 		v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
 		return inTruth(v, list, p.CaseSensitive), nil
 	case tds.OpLike:
@@ -556,6 +560,9 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	}
 	var err error
 	if v, rhs, err = moneyTextOperands(env, p, v, rhs); err != nil {
+		return truthFalse, err
+	}
+	if v, rhs, err = timeTextOperands(env, p, v, rhs); err != nil {
 		return truthFalse, err
 	}
 	v, rhs = binaryWholeOperands(env, p, v, rhs)

@@ -32,11 +32,11 @@ func castDate(ve *tds.ValueExpr, v any, style int, env *Env) (any, error) {
 	case string:
 		national := env.nationalOf(ve.Left)
 		if (target == "DATETIME" || target == "SMALLDATETIME") && reLongFraction.MatchString(x) {
-			return nil, dateTextError(x, target, national)
+			return nil, dateTextErrorStyle(x, target, national, style)
 		}
 		out := convertValue(x, target, ve.CastLen, style)
 		if out == nil {
-			return nil, dateTextError(x, target, national)
+			return nil, dateTextErrorStyle(x, target, national, style)
 		}
 		if national {
 			return checkDateRange(out, target, "nvarchar")
@@ -64,6 +64,21 @@ func isNotAllowed(err error) bool {
 	return ok && e.number == 529
 }
 
+// dateTextErrorStyle is dateTextError for a conversion with a style; style 126 reads no zone in a datetime or a smalldatetime, so a text that ends in a Z is no date it reads.
+func dateTextErrorStyle(text, target string, national bool, style int) error {
+	if style == 126 && (target == "DATETIME" || target == "SMALLDATETIME") && strings.HasSuffix(strings.TrimSpace(text), "Z") {
+		return dateTextUnshaped(target)
+	}
+	return dateTextError(text, target, national)
+}
+
+func dateTextUnshaped(target string) error {
+	if target == "SMALLDATETIME" {
+		return &sqlError{295, "Conversion failed when converting character string to smalldatetime data type."}
+	}
+	return &sqlError{241, "Conversion failed when converting date and/or time from character string."}
+}
+
 // dateTextError is the error for a text that no date type reads.
 func dateTextError(text, target string, national bool) error {
 	shaped := reDateShape.MatchString(strings.TrimSpace(text))
@@ -76,10 +91,8 @@ func dateTextError(text, target string, national bool) error {
 		return &sqlError{242, "The conversion of a " + name + " data type to a datetime data type resulted in an out-of-range value."}
 	case target == "SMALLDATETIME" && shaped:
 		return &sqlError{242, "The conversion of a " + name + " data type to a smalldatetime data type resulted in an out-of-range value."}
-	case target == "SMALLDATETIME":
-		return &sqlError{295, "Conversion failed when converting character string to smalldatetime data type."}
 	}
-	return &sqlError{241, "Conversion failed when converting date and/or time from character string."}
+	return dateTextUnshaped(target)
 }
 
 // checkDateRange is out unless it is a datetime before 1753 or a smalldatetime outside 1900 to 2079-06-06, which is error 242 naming the type it came from.

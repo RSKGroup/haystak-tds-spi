@@ -271,7 +271,7 @@ func declaredTime(t types.Type) (string, int, bool) {
 	return "", 0, false
 }
 
-// branchTime is the date or time type a CASE, COALESCE or ISNULL answers where a text stands beside its date or time branches; false where the branches are dates and times only, which keep the type of their first branch.
+// branchTime is the date or time type a CASE, COALESCE or ISNULL answers where a text stands beside its date or time branches or they are of different types; false where they are all of one type.
 func branchTime(ve *tds.ValueExpr, env *Env) (string, int, bool) {
 	if env == nil || env.plans == nil {
 		return "", 0, false
@@ -279,7 +279,11 @@ func branchTime(ve *tds.ValueExpr, env *Env) (string, int, bool) {
 	if _, ok := timeResult(ve, env.typeOf); !ok {
 		return "", 0, false
 	}
-	return declaredTime(env.typeOf(ve))
+	t := env.typeOf(ve)
+	if timeTypeName(t) == "datetime" {
+		return "datetime", 3, true
+	}
+	return declaredTime(t)
 }
 
 // temporalType is the SQL type a datetime-valued expression has, with its scale, for CAST's default text.

@@ -3,6 +3,8 @@
 
 package tdstest
 
+import "github.com/RSKGroup/haystak-tds-spi/tds/types"
+
 func init() {
 	datetimeCases = append(datetimeCases, fromPartsSurfaceCases...)
 }
@@ -21,4 +23,33 @@ var fromPartsSurfaceCases = []Case{
 	{Element: "func:DATETIMEOFFSETFROMPARTS", SQL: "SELECT CAST(DATETIMEOFFSETFROMPARTS(2026, 3, 6, 10, 5, 3, 250, 1, 0, 3) AS varchar(40))", Want: []any{"2026-03-06 10:05:03.250 +01:00"}},
 	{Element: "func:DATETIMEOFFSETFROMPARTS", Name: "DATETIMEOFFSETFROMPARTS/type", SQL: "SELECT DATETIMEOFFSETFROMPARTS(2026, 3, 6, 10, 5, 3, 250, 1, 0, 3)", Check: wantTime("datetimeoffset", 3)},
 	{Element: "func:DATETIMEOFFSETFROMPARTS", Name: "DATETIMEOFFSETFROMPARTS/offset-hours-past-the-range-is-289", SQL: "SELECT DATETIMEOFFSETFROMPARTS(2026, 3, 6, 10, 5, 3, 250, 15, 0, 3)", WantError: "Cannot construct data type datetimeoffset, some of the arguments have values which are not valid."},
+}
+
+func init() {
+	logicalCases = append(logicalCases, textExpressionSurfaceCases...)
+}
+
+// A text that is an expression beside a typed branch is read as that type (1379).
+var textExpressionSurfaceCases = []Case{
+	{Element: "func:COALESCE", Name: "COALESCE/a-string-function-beside-an-int-is-an-int", SQL: "SELECT COALESCE(CAST(NULL AS int), LTRIM(' 12'))", Check: checks(wantType(types.Int32, ""), firstCol("12"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-sum-of-texts-beside-an-int-is-an-int", SQL: "SELECT COALESCE(CAST(NULL AS int), '1' + '2')", Check: checks(wantType(types.Int32, ""), firstCol("12"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-string-function-beside-a-date-is-a-date", SQL: "SELECT COALESCE(CAST(NULL AS date), LTRIM('2026-03-07'))", Check: wantTime("date", 0)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-string-function-beside-a-time-is-a-time", SQL: "SELECT COALESCE(CAST(NULL AS time), LEFT('10:30:00', 8))", Check: wantTime("time", 7)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-string-function-beside-a-datetime2-is-a-datetime2", SQL: "SELECT COALESCE(CAST(NULL AS datetime2(3)), LEFT('2026-03-07 10:00:00.123', 23))", Check: wantTime("datetime2", 3)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-string-function-beside-a-decimal-is-a-decimal", SQL: "SELECT COALESCE(CAST(NULL AS decimal(5,2)), CONCAT('1', '.5'))", Check: checks(wantDecimal(5, 2), firstCol("1.50"))},
+	{Element: "func:ISNULL", Name: "ISNULL/a-string-function-beside-an-int-is-an-int", SQL: "SELECT ISNULL(CAST(NULL AS int), RTRIM('7 '))", Check: checks(wantType(types.Int32, ""), firstCol("7"))},
+}
+
+func init() {
+	logicalCases = append(logicalCases, timeMixSurfaceCases...)
+}
+
+// A CASE, COALESCE or ISNULL of date and time types answers the highest type at the largest scale, and a time beside a date is error 206 (1381).
+var timeMixSurfaceCases = []Case{
+	{Element: "func:COALESCE", Name: "COALESCE/a-date-beside-a-datetime-is-a-datetime", SQL: "SELECT COALESCE(CAST(NULL AS date), CAST('2026-03-07 10:30:40.123' AS datetime))", Check: wantTime("datetime", 0)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-time-beside-a-datetime2-is-the-larger-scale", SQL: "SELECT COALESCE(CAST(NULL AS time(3)), CAST('2026-03-08 10:30:40.1234567' AS datetime2(7)))", Check: wantTime("datetime2", 7)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-datetime-beside-a-datetimeoffset-is-a-datetimeoffset", SQL: "SELECT COALESCE(CAST(NULL AS datetime), CAST('2026-03-09 10:30:40.12 +02:00' AS datetimeoffset(2)))", Check: wantTime("datetimeoffset", 3)},
+	{Element: "func:COALESCE", Name: "COALESCE/a-time-beside-a-date-is-206", SQL: "SELECT COALESCE(CAST('10:30' AS time), CAST('2026-03-06' AS date))", WantError: "Operand type clash: time is incompatible with date"},
+	{Element: "func:ISNULL", Name: "ISNULL/a-datetime-is-read-as-the-date", SQL: "SELECT ISNULL(CAST(NULL AS date), CAST('2026-03-07 10:30:40.123' AS datetime))", Check: checks(wantTime("date", 0), firstCol("2026-03-07 00:00:00 +0000 UTC"))},
+	{Element: "func:ISNULL", Name: "ISNULL/a-time-beside-a-date-is-206", SQL: "SELECT ISNULL(CAST('10:30' AS time), CAST('2026-03-06' AS date))", WantError: "Operand type clash: date is incompatible with time"},
 }
