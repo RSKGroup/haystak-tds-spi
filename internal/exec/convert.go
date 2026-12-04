@@ -62,8 +62,12 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 		return out, nil
 	}
-	if v != nil && dateTarget(ve.Cast) {
-		out, err := castDate(ve, v, style, env)
+	if v != nil && (dateTarget(ve.Cast) || ve.Cast == "UNIQUEIDENTIFIER") {
+		cast := castDate
+		if ve.Cast == "UNIQUEIDENTIFIER" {
+			cast = func(ve *tds.ValueExpr, v any, _ int, env *Env) (any, error) { return castGUID(ve, v, env) }
+		}
+		out, err := cast(ve, v, style, env)
 		if err != nil {
 			if ve.Try && !isNotAllowed(err) {
 				return nil, nil

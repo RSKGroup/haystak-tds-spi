@@ -97,4 +97,6 @@ var conversionCases = []Case{
 	{Name: "conv/cast-a-number-past-a-datetime-is-8115", SQL: "SELECT CAST(3000000 AS datetime)", WantError: "Arithmetic overflow error converting expression to data type datetime."},
 	{Name: "conv/cast-a-decimal-to-datetime-keeps-the-fraction", SQL: "SELECT CONVERT(varchar(23), CAST(5.5 AS datetime), 121)", Want: []any{"1900-01-06 12:00:00.000"}},
 	{Name: "conv/try-cast-a-text-that-is-no-date-to-date-is-null", SQL: "SELECT TRY_CAST('abc' AS date)", Want: []any{P(isNull)}},
+	{Name: "conv/cast-a-text-that-is-no-guid-is-8169", SQL: "SELECT CAST('abc' AS uniqueidentifier)", WantError: "Conversion failed when converting from a character string to uniqueidentifier."},
+	{Name: "conv/cast-an-int-to-uniqueidentifier-is-529", SQL: "SELECT CAST(5 AS uniqueidentifier)", WantError: "Explicit conversion from data type int to uniqueidentifier is not allowed."},
 }

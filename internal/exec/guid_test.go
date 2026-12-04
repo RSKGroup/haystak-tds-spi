@@ -212,7 +212,7 @@ func TestTheGUIDErrorsNameSQLServersNumbers(t *testing.T) {
 	}
 }
 
-// A cast to uniqueidentifier reads the text as SQL Server does, the characters after the 36 ignored; a text that is none is NULL (this engine's casts answer NULL where SQL Server's TRY_CAST does).
+// A conversion to uniqueidentifier reads the text as SQL Server does, the characters after the 36 ignored; a text that is none is NULL here, and error 8169 from CAST (castGUID) where TRY_CAST answers NULL.
 func TestACastToUniqueidentifierReadsTheText(t *testing.T) {
 	for _, c := range []struct {
 		in   any
@@ -243,18 +243,22 @@ func TestAGUIDColumnHoldingLowerCaseAndACastCompareAsGUIDs(t *testing.T) {
 		}
 		return n, nil
 	}
-	cast := &tds.ValueExpr{Kind: tds.ValCast, Cast: "UNIQUEIDENTIFIER", Left: &tds.ValueExpr{Kind: tds.ValCol, Col: "t"}}
+	cast := &tds.ValueExpr{Kind: tds.ValCast, Cast: "UNIQUEIDENTIFIER", Try: true, Left: &tds.ValueExpr{Kind: tds.ValCol, Col: "t"}}
 	if n, err := run(&tds.Query{Select: sel("g"), Where: pred("g", tds.OpEq, guidA)}); err != nil || n != 1 {
 		t.Errorf("a lower-case stored GUID against the upper-case text: %d rows, %v; want 1", n, err)
 	}
 	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{LeftExpr: cast, Op: tds.OpEq, Value: tds.ColRef{Name: "g"}}}}); err != nil || n != 1 {
-		t.Errorf("cast(t as uniqueidentifier) = g: %d rows, %v; want 1 (the second row's text is no GUID: NULL, unknown)", n, err)
+		t.Errorf("try_cast(t as uniqueidentifier) = g: %d rows, %v; want 1 (the second row's text is no GUID: NULL, unknown)", n, err)
 	}
 	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{Column: "g", Op: tds.OpEq, Value: cast}}}); err != nil || n != 1 {
-		t.Errorf("g = cast(t as uniqueidentifier): %d rows, %v; want 1", n, err)
+		t.Errorf("g = try_cast(t as uniqueidentifier): %d rows, %v; want 1", n, err)
 	}
 	if n, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{LeftExpr: cast, Op: tds.OpEq, Value: "{" + guidA + "}"}}}); err != nil || n != 1 {
-		t.Errorf("cast(t as uniqueidentifier) = '{...}': %d rows, %v; want 1", n, err)
+		t.Errorf("try_cast(t as uniqueidentifier) = '{...}': %d rows, %v; want 1", n, err)
+	}
+	strict := &tds.ValueExpr{Kind: tds.ValCast, Cast: "UNIQUEIDENTIFIER", Left: &tds.ValueExpr{Kind: tds.ValCol, Col: "t"}}
+	if _, err := run(&tds.Query{Select: sel("g"), Where: &tds.Expr{Pred: &tds.Predicate{LeftExpr: strict, Op: tds.OpEq, Value: tds.ColRef{Name: "g"}}}}); err == nil || err.Error() != errGUID.Error() {
+		t.Errorf("cast(t as uniqueidentifier) over a text that is no GUID: %v; want error 8169", err)
 	}
 	for _, c := range []struct {
 		n    int64

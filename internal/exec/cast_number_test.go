@@ -549,7 +549,8 @@ func TestACastToADateTypeRaisesAsSQLServerDoes(t *testing.T) {
 		{"a tinyint for a time", "TIME", colOf("y"), row(5, int64(5)), 529, not("tinyint", "time")},
 		{"a bigint for a datetime2", "DATETIME2", colOf("g"), row(4, int64(5)), 529, not("bigint", "datetime2")},
 		{"an int for a datetimeoffset", "DATETIMEOFFSET", colOf("i"), row(3, int64(5)), 529, not("int", "datetimeoffset")},
-		{"a decimal for a date", "DATE", dec("5.50", 10, 2), nil, 529, not("decimal", "date")},
+		{"a decimal literal for a date", "DATE", dec("5.50", 10, 2), nil, 529, not("numeric", "date")},
+		{"a decimal for a date", "DATE", &tds.ValueExpr{Kind: tds.ValCast, Cast: "DECIMAL", CastPrec: 5, CastScale: 1, Left: dec("5.50", 10, 2)}, nil, 529, not("decimal", "date")},
 		{"a float for a time", "TIME", flt(5.5), nil, 529, not("float", "time")},
 		{"a bit for a date", "DATE", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, 529, not("bit", "date")},
 		{"a number past a datetime", "DATETIME", wholeLit(3000000), nil, 8115, "Arithmetic overflow error converting expression to data type datetime."},
@@ -642,6 +643,65 @@ func TestADateAndATimeAreNotConvertedToOneAnother(t *testing.T) {
 	for _, c := range []struct{ col, target string }{{"dt", "TIME"}, {"dt", "DATE"}, {"d", "DATETIME"}, {"tm", "DATETIME"}} {
 		if got, err := evalValue(idx, row, dateOf(c.target, colOf(c.col)), env); err != nil || got == nil {
 			t.Errorf("%s as %s: %v, %v; want a value", c.col, c.target, got, err)
+		}
+	}
+}
+
+func TestACastToUniqueidentifierRaisesAsSQLServerDoes(t *testing.T) {
+	const bad = "Conversion failed when converting from a character string to uniqueidentifier."
+	row := func(i int, v any) []any {
+		r := make([]any, 6)
+		r[i] = v
+		return r
+	}
+	not := func(src string) string {
+		return "Explicit conversion from data type " + src + " to uniqueidentifier is not allowed."
+	}
+	dec := &tds.ValueExpr{Kind: tds.ValLit, Lit: func() any { d, _ := sqlvalue.DecimalOf("5.50", 10, 2); return d }()}
+	cases := []struct {
+		name    string
+		left    *tds.ValueExpr
+		row     []any
+		errNum  int
+		errText string
+	}{
+		{"a text that is no GUID", colOf("t"), row(0, "abc"), 8169, bad},
+		{"an empty text", colOf("t"), row(0, ""), 8169, bad},
+		{"a text padded with spaces", colOf("t"), row(0, " F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE "), 8169, bad},
+		{"a nvarchar that is no GUID", colOf("n"), row(1, "abc"), 8169, bad},
+		{"an int", colOf("i"), row(3, int64(5)), 529, not("int")},
+		{"a Go int", colOf("i"), row(3, 5), 529, not("int")},
+		{"a bigint", colOf("g"), row(4, int64(5)), 529, not("bigint")},
+		{"a decimal literal", dec, nil, 529, not("numeric")},
+		{"a float", &tds.ValueExpr{Kind: tds.ValLit, Lit: 5.5}, nil, 529, not("float")},
+		{"a bit", &tds.ValueExpr{Kind: tds.ValLit, Lit: true}, nil, 529, not("bit")},
+		{"a date", &tds.ValueExpr{Kind: tds.ValCast, Cast: "DATE", Left: textLit("2026-03-06")}, nil, 529, not("date")},
+	}
+	for _, c := range cases {
+		ve := castOf("UNIQUEIDENTIFIER", c.left)
+		got, err := castRun(ve, c.row)
+		if sqlNumber(err) != c.errNum || err == nil || err.Error() != c.errText {
+			t.Errorf("%s: got %#v, %v; want Msg %d %s", c.name, got, err, c.errNum, c.errText)
+		}
+		ve.Try = true
+		got, err = castRun(ve, c.row)
+		if c.errNum == 529 {
+			if sqlNumber(err) != 529 {
+				t.Errorf("%s: a TRY_CAST is %#v, %v; want Msg 529 still", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != nil {
+			t.Errorf("%s: a TRY_CAST is %#v, %v; want NULL", c.name, got, err)
+		}
+	}
+	for text, want := range map[string]string{
+		"f9bf2f19-a21a-47f8-9999-2f0deecb6afe":   "F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE",
+		"{F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE}": "F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE",
+		"F9BF2F19-A21A-47F8-9999-2F0DEECB6AFEXX": "F9BF2F19-A21A-47F8-9999-2F0DEECB6AFE",
+	} {
+		if got, err := castRun(castOf("UNIQUEIDENTIFIER", colOf("t")), row(0, text)); err != nil || got != want {
+			t.Errorf("%s: got %#v, %v; want %s", text, got, err, want)
 		}
 	}
 }

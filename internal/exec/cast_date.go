@@ -102,26 +102,33 @@ func pastDateRange(t time.Time, target string) bool {
 	return false
 }
 
+// numberSource is a number as the float it counts days or as, and the name SQL Server gives its type in error 529.
+func numberSource(ve *tds.ValueExpr, v any, env *Env) (float64, string) {
+	switch x := v.(type) {
+	case int:
+		return float64(x), sourceTypeName(ve.Left, env, "int")
+	case int64:
+		return float64(x), sourceTypeName(ve.Left, env, "int")
+	case bool:
+		return float64(boolToInt(x)), "bit"
+	case sqlvalue.Decimal:
+		if ve.Left.Kind == tds.ValLit {
+			return x.Float64(), "numeric"
+		}
+		return x.Float64(), "decimal"
+	case float64:
+		if floatOperandName(ve.Left, env) == "real" {
+			return x, "real"
+		}
+		return x, "float"
+	}
+	return 0, ""
+}
+
 // castNumberToDate is a number as a datetime or smalldatetime, the days since 1900-01-01 with the day's fraction; any other date type is error 529 for the type of the number.
 func castNumberToDate(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 	target := ve.Cast
-	var days float64
-	name := ""
-	switch x := v.(type) {
-	case int:
-		days, name = float64(x), sourceTypeName(ve.Left, env, "int")
-	case int64:
-		days, name = float64(x), sourceTypeName(ve.Left, env, "int")
-	case bool:
-		days, name = float64(boolToInt(x)), "bit"
-	case sqlvalue.Decimal:
-		days, name = x.Float64(), "decimal"
-	case float64:
-		days, name = x, "float"
-		if floatOperandName(ve.Left, env) == "real" {
-			name = "real"
-		}
-	}
+	days, name := numberSource(ve, v, env)
 	if target != "DATETIME" && target != "SMALLDATETIME" {
 		return nil, notAllowed(name, target)
 	}
@@ -135,4 +142,23 @@ func castNumberToDate(ve *tds.ValueExpr, v any, env *Env) (any, error) {
 		return nil, overflowExpression(strings.ToLower(target))
 	}
 	return t, nil
+}
+
+// castGUID is CAST of v to a uniqueidentifier: a text no uniqueidentifier reads is error 8169, a number or a date is error 529.
+func castGUID(ve *tds.ValueExpr, v any, env *Env) (any, error) {
+	switch x := v.(type) {
+	case string:
+		g, ok := readGUID(x)
+		if !ok {
+			return nil, errGUID
+		}
+		return g, nil
+	case time.Time:
+		src, _ := temporalType(ve.Left, env)
+		return nil, notAllowed(src, ve.Cast)
+	case int, int64, bool, float64, sqlvalue.Decimal:
+		_, name := numberSource(ve, v, env)
+		return nil, notAllowed(name, ve.Cast)
+	}
+	return convertValue(v, ve.Cast, ve.CastLen, sqlvalue.NoStyle), nil
 }
