@@ -30,11 +30,22 @@ func TestFormatReadsARealAtSevenDigits(t *testing.T) {
 	}
 }
 
-// Known limit: SQL Server spreads the digits over placeholders that literal text separates (123x5 for 1234.5 with 0x0); the gateway answers NULL.
-func TestFormatPlaceholdersSeparatedByTextAreAKnownLimit(t *testing.T) {
-	for _, f := range []string{"0x0", "(###) ###-####", "0-0"} {
-		if got := registry["FORMAT"]([]any{int64(1234), f}); got != nil {
-			t.Errorf("FORMAT(1234, %q) = %#v, want NULL", f, got)
+// The digits fill the placeholders from the right across the text between them, as SQL Server writes them.
+func TestFormatSpreadsDigitsOverPlaceholdersSeparatedByText(t *testing.T) {
+	for _, c := range []struct {
+		arg  any
+		f    string
+		want string
+	}{
+		{int64(1234), "0x0", "123x4"},
+		{int64(1234), "(###) ###-####", "() -1234"},
+		{int64(1234), "0-0", "123-4"},
+		{float64(1234.5), "0x0", "123x5"},
+		{int64(0), "0x0", "0x0"},
+		{int64(-1234), "0x0;(0x0)", "(123x4)"},
+	} {
+		if got := registry["FORMAT"]([]any{c.arg, c.f}); got != c.want {
+			t.Errorf("FORMAT(%v, %q) = %#v, want %q", c.arg, c.f, got, c.want)
 		}
 	}
 }

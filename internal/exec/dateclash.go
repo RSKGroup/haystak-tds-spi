@@ -201,6 +201,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := castTimeClash(ve, env); err != nil {
 			return err
 		}
+		if err := formatClash(ve, env); err != nil {
+			return err
+		}
 		if err := parseTarget(ve); err != nil {
 			return err
 		}

@@ -4,53 +4,40 @@
 package functions
 
 import (
-	"strings"
 	"time"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/culture"
 )
 
 func init() {
-	// FORMAT(value, format): .NET-style formatting of a number or datetime. Standard numeric specifiers
-	// (N/F/D/C/P/X) plus simple custom patterns; datetime via .NET token mapping (yyyy/MM/dd/HH/mm/ss/…).
+	// FORMAT(value, format [, culture]): .NET-style formatting of a number or a date by the data of a culture; a value the format does not fit is NULL.
 	register("FORMAT", func(a []any) any {
 		if len(a) < 2 || a[0] == nil {
 			return nil
 		}
-		f := argStr(a, 1)
-		if t, ok := a[0].(time.Time); ok {
-			return formatDate(t, f)
+		c := culture.Default()
+		if len(a) > 2 && a[2] != nil {
+			var ok bool
+			if c, ok = culture.Lookup(argStr(a, 2)); !ok {
+				return nil
+			}
 		}
-		if n, ok := numberOf(a[0]); ok {
-			return formatNumber(n, f)
-		}
-		return nil
+		return FormatValue(a[0], argStr(a, 1), c)
 	})
 }
 
-// dateTokens maps .NET datetime tokens to Go reference-layout fragments, longest-first per letter.
-var dateTokens = []struct{ net, layout string }{
-	{"yyyy", "2006"}, {"yy", "06"},
-	{"MMMM", "January"}, {"MMM", "Jan"}, {"MM", "01"}, {"M", "1"},
-	{"dddd", "Monday"}, {"ddd", "Mon"}, {"dd", "02"}, {"d", "2"},
-	{"HH", "15"}, {"hh", "03"}, {"h", "3"},
-	{"mm", "04"}, {"ss", "05"}, {"tt", "PM"},
-}
-
-func formatDate(t time.Time, f string) string {
-	var b strings.Builder
-	for i := 0; i < len(f); {
-		matched := false
-		for _, tok := range dateTokens {
-			if strings.HasPrefix(f[i:], tok.net) {
-				b.WriteString(t.Format(tok.layout))
-				i += len(tok.net)
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			b.WriteByte(f[i])
-			i++
-		}
+// FormatValue is FORMAT of a number, a date or a time by a pattern and a culture: a Whole, int64, Decimal, float32 or float64 is a number, a Moment or a time.Time a date, a TimeOfDay a time; nil where .NET raises a format error.
+func FormatValue(v any, f string, c *culture.Culture) any {
+	switch x := v.(type) {
+	case time.Time:
+		return formatMoment(Moment{T: x}, f, c)
+	case Moment:
+		return formatMoment(x, f, c)
+	case TimeOfDay:
+		return formatClock(x, f, c)
 	}
-	return b.String()
+	if n, ok := numberOf(v); ok {
+		return formatNumber(n, f, c)
+	}
+	return nil
 }

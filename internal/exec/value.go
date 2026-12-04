@@ -279,6 +279,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				return nil, err
 			}
 		}
+		if ve.Func == "FORMAT" {
+			return formatCall(ve, args, env)
+		}
 		if pos := functions.TextParams(ve.Func); pos != nil {
 			if err := textArgs(ve.Func, ve.Args, args, pos, env); err != nil {
 				return nil, err
