@@ -206,7 +206,7 @@ func (a *extremeFrame) add(v any) error {
 
 func (a *extremeFrame) result() (any, error) { return a.best, nil }
 
-// runFrames evaluates a windowed aggregate over each member's frame. A frame that grows from the same first row (a running total) or moves over an exact accumulator (a sum, an average or a count) is not summed again from its start; any other frame is folded from its first row, so a frame of n rows costs n cells.
+// runFrames evaluates a windowed aggregate over each member's frame. A frame that grows from the same first row (a running total) or moves on from the one before it over an exact accumulator (a sum, an average or a count) is not summed again from its start; any other frame is folded from its first row.
 func runFrames(first, last []int, vals []any, newAcc func() frameAcc, out []any, members []int) error {
 	if n := len(members); n > 1 && first[0] != first[n-1] && last[0] == n-1 && last[n-1] == n-1 {
 		if _, slides := newAcc().(slidingAcc); !slides {
@@ -232,7 +232,7 @@ func runFrames(first, last []int, vals []any, newAcc func() frameAcc, out []any,
 					return err
 				}
 			}
-		case acc != nil && slides && s >= curS && e >= curE && s-curS+e-curE < e-s+1:
+		case acc != nil && slides && s >= curS && s <= curE+1 && e >= curE && s-curS+e-curE < e-s+1:
 			for _, v := range vals[curS:s] {
 				sl.remove(v)
 			}
