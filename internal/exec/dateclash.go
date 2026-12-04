@@ -240,6 +240,22 @@ func staticChecks(q *tds.Query, env *Env) error {
 	}
 	var walk func(*tds.ValueExpr) error
 	var walkExpr func(*tds.Expr) error
+	walkWindow := func(w *tds.WindowSpec) error {
+		if w == nil {
+			return nil
+		}
+		for _, a := range w.Args {
+			if err := walk(a); err != nil {
+				return err
+			}
+		}
+		for _, o := range append(append([]tds.OrderItem(nil), w.OrderBy...), w.WithinGroup...) {
+			if err := walk(o.Expr); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	walk = func(ve *tds.ValueExpr) error {
 		if ve == nil || ve.Kind == tds.ValSubquery {
 			return nil
@@ -253,6 +269,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 			if err := walk(a); err != nil {
 				return err
 			}
+		}
+		if err := walkWindow(ve.Window); err != nil {
+			return err
 		}
 		for _, w := range ve.Whens {
 			if err := walk(w.Match); err != nil {
@@ -293,11 +312,19 @@ func staticChecks(q *tds.Query, env *Env) error {
 		}
 		return nil
 	}
+	for _, j := range q.Joins {
+		if err := walkExpr(j.On); err != nil {
+			return err
+		}
+	}
 	for _, it := range q.Select {
 		if err := walk(it.Expr); err != nil {
 			return err
 		}
 		if err := walk(it.ArgExpr); err != nil {
+			return err
+		}
+		if err := walkWindow(it.Window); err != nil {
 			return err
 		}
 	}

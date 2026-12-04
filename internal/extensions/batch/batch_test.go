@@ -134,6 +134,28 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 	}
 }
 
+func TestResolveReadsABitAndADateVariableAsItsType(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"DECLARE @b bit = 1; SELECT @b", "SELECT CAST((1) AS bit)"},
+		{"DECLARE @d date = '2026-03-06'; SELECT @d", "SELECT CAST(('2026-03-06') AS date)"},
+		{"DECLARE @t time(3) = '12:30:45.123'; SELECT @t", "SELECT CAST(('12:30:45.123') AS time(3))"},
+		{"DECLARE @t datetime = '2026-03-06 12:00'; SELECT @t", "SELECT CAST(('2026-03-06 12:00') AS datetime)"},
+		{"DECLARE @t datetime2(4) = '2026-03-06'; SELECT @t", "SELECT CAST(('2026-03-06') AS datetime2(4))"},
+		{"DECLARE @t smalldatetime = '2026-03-06'; SELECT @t + 1", "SELECT CAST(('2026-03-06') AS smalldatetime) + 1"},
+		{"DECLARE @t datetimeoffset = '2026-03-06 12:00 +02:00'; SELECT @t", "SELECT CAST(('2026-03-06 12:00 +02:00') AS datetimeoffset)"},
+		{"DECLARE @t datetime = NULL; SET @t = '2026-03-06'; SELECT @t", "SELECT CAST(('2026-03-06') AS datetime)"},
+		{"DECLARE @t datetime; SELECT @t", "SELECT CAST(NULL AS datetime)"},
+		{"DECLARE @b bit; SELECT @b", "SELECT CAST(NULL AS bit)"},
+		{"DECLARE @n smallint = 7; SELECT @n", "SELECT 7"},
+	}
+	for _, c := range cases {
+		got, err := Resolve(c.in)
+		if err != nil || strings.TrimSpace(got) != c.want {
+			t.Errorf("Resolve(%q) = %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+}
+
 func TestSplitAfterUpdateAndMerge(t *testing.T) {
 	cases := []struct {
 		in   string

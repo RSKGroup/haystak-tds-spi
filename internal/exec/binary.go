@@ -96,7 +96,7 @@ func binaryBinaryType(op string, l, r *tds.ValueExpr, lt, rt types.Type) (types.
 		return types.Type{Kind: other.Kind}, true
 	case other.Kind == types.Bool && (op == "&" || op == "|" || op == "^"):
 		return types.Type{Kind: types.Bool}, true
-	case other.Kind == types.Time && strings.EqualFold(other.Name, "datetime") && (op == "+" || op == "-"):
+	case other.Kind == types.Time && legacyTime(timeTypeName(other)) && (op == "+" || op == "-"):
 		return other, true
 	}
 	return types.Type{}, false

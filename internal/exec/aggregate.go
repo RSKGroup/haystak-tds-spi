@@ -147,6 +147,9 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 			if _, when := v.(time.Time); when && st.Kind == types.Time && st.Name != "" {
 				return &tds.ValueExpr{Kind: tds.ValCast, Cast: strings.ToUpper(st.Name), CastLen: st.Scale, Left: lit}, nil // a date stays a date to a CAST or CONVERT
 			}
+			if _, when := v.(time.Time); when && st.Kind == types.Time {
+				lit.LitType = &st // a time a store gave stays a time to the arithmetic around it
+			}
 			return lit, nil
 		}
 	}
