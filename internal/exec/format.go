@@ -105,14 +105,11 @@ func formatCall(ve *tds.ValueExpr, args []any, env *Env) (any, error) {
 	}
 	c := culture.Default()
 	if len(args) > 2 {
-		name := "NULL"
-		if args[2] != nil {
-			name = toStr(args[2])
-		}
-		var ok bool
 		if args[2] == nil {
 			return nil, &sqlError{9818, "The culture parameter 'NULL' provided in the function call is not supported."}
 		}
+		name := toStr(args[2])
+		var ok bool
 		if c, ok = culture.Lookup(name); !ok {
 			return nil, &sqlError{9818, "The culture parameter '" + name + "' provided in the function call is not supported."}
 		}
