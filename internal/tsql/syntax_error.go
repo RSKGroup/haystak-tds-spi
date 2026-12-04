@@ -3,7 +3,10 @@
 
 package tsql
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // syntaxError is SQL Server's error 102 for a token the grammar does not accept, and error 156 where that token is a reserved keyword.
 type syntaxError struct {
@@ -25,13 +28,58 @@ func (e *syntaxError) SQLNumber() int {
 	return 102
 }
 
-// syntaxNear is the error for the token the parser is looking at.
+// syntaxNear is the error for the token the parser is looking at; at the end of the text SQL Server names the last token, as error 102 whatever the token is.
 func (p *parser) syntaxNear() error {
 	t := p.peek()
-	if t.kind == tEOF && p.pos > 0 {
+	end := t.kind == tEOF && p.pos > 0
+	if end {
 		t = p.toks[p.pos-1]
 	}
-	return &syntaxError{near: t.text, keyword: t.kind != tString && reservedWords[strings.ToUpper(t.text)]}
+	e := &syntaxError{near: t.text, keyword: !end && t.kind != tString && t.kind != tBad && t.kind != tOpenText && reservedWords[strings.ToUpper(t.text)]}
+	if t.kind == tOpenText && p.tail != nil {
+		return &errorList{list: []error{p.tail, e}, tail: true}
+	}
+	return e
+}
+
+// sqlError is a message SQL Server raises under its own number.
+type sqlError struct {
+	number int
+	msg    string
+}
+
+func (e *sqlError) Error() string  { return e.msg }
+func (e *sqlError) SQLNumber() int { return e.number }
+
+// errorList is the errors SQL Server sends for one statement: the first is the statement's error and the rest follow it on the wire; tail marks a list that holds the lexer's own error.
+type errorList struct {
+	list []error
+	tail bool
+}
+
+func (e *errorList) Error() string { return e.list[0].Error() }
+func (e *errorList) Unwrap() error { return e.list[0] }
+func (e *errorList) SQLNumber() int {
+	var n interface{ SQLNumber() int }
+	if errors.As(e.list[0], &n) {
+		return n.SQLNumber()
+	}
+	return 0
+}
+func (e *errorList) Following() []error { return e.list[1:] }
+
+// withTail adds the lexer's error to the parser's: SQL Server reports a syntax error before the text it could not read, and the unclosed text alone where the statement read through to it.
+func withTail(err, tail error) error {
+	switch {
+	case tail == nil:
+		return err
+	case err == nil:
+		return tail
+	}
+	if l, ok := err.(*errorList); ok && l.tail {
+		return err
+	}
+	return &errorList{list: []error{err, tail}}
 }
 
 // reservedWords are the words T-SQL reserves, which SQL Server names as keywords in its syntax errors.

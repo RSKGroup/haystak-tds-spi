@@ -25,11 +25,25 @@ func SpecialFuncs() []string { return append([]string(nil), specialFuncs...) }
 
 // Parse turns a read-subset T-SQL SELECT into a tds.Query.
 func Parse(sql string) (*tds.Query, error) {
-	toks, err := lex(sql)
-	if err != nil {
+	toks, tail := lex(sql)
+	p := &parser{toks: toks, tail: tail}
+	q, err := p.query()
+	if err = withTail(err, tail); err != nil {
 		return nil, err
 	}
-	p := &parser{toks: toks}
+	return q, nil
+}
+
+func (p *parser) query() (*tds.Query, error) {
+	q, err := p.queryBody()
+	if p.aliasErr != nil {
+		return nil, p.aliasErr
+	}
+	return q, err
+}
+
+func (p *parser) queryBody() (*tds.Query, error) {
+	var err error
 	var ctes map[string]*tds.Query
 	if p.isKeyword("WITH") {
 		ctes, err = p.cteList()
@@ -49,7 +63,7 @@ func Parse(sql string) (*tds.Query, error) {
 		return nil, err
 	}
 	if p.peek().kind != tEOF {
-		return nil, fmt.Errorf("tsql: unexpected %q after query", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	if p.bindErr != nil {
 		return nil, p.bindErr
@@ -109,14 +123,14 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 	for {
 		name := p.peek()
 		if name.kind != tIdent {
-			return nil, fmt.Errorf("tsql: expected CTE name, got %q", name.text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		if err := p.expectKeyword("AS"); err != nil {
 			return nil, err
 		}
 		if p.peek().kind != tLParen {
-			return nil, fmt.Errorf("tsql: expected '(' after CTE AS, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		sub, err := p.selectStmt()
@@ -127,7 +141,7 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after CTE, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		ctes[name.text] = sub
@@ -143,6 +157,10 @@ func (p *parser) cteList() (map[string]*tds.Query, error) {
 type parser struct {
 	toks []token
 	pos  int
+	tail error // what the lexer could not read to the end, which SQL Server raises with the statement's own error
+
+	dangling bool  // the last qualifiedName ended in a '.' with no name after it
+	aliasErr error // the first AS with no name after it, which comes before any error the rest of the statement has
 
 	callName   string // the function name as the statement wrote it, set where a call is read
 	windowName string // callName of the call whose OVER is read next, which the window's error messages repeat
@@ -154,6 +172,10 @@ type parser struct {
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
+
+func (t token) isWord(w string) bool {
+	return (t.kind == tIdent || t.kind == tKeyword) && strings.EqualFold(t.text, w)
+}
 
 func (p *parser) peekN(n int) token {
 	i := p.pos + n
@@ -170,6 +192,7 @@ func (p *parser) identLike() bool {
 }
 
 func (p *parser) qualifiedName() (string, bool) {
+	p.dangling = false
 	if !p.identLike() {
 		return "", false
 	}
@@ -178,6 +201,7 @@ func (p *parser) qualifiedName() (string, bool) {
 	for p.peek().kind == tDot {
 		p.next()
 		if !p.identLike() {
+			p.dangling = p.peek().kind != tStar
 			break
 		}
 		name += "." + p.peek().text
@@ -197,8 +221,20 @@ func (p *parser) optTableAlias() string {
 		p.next()
 		return t.text
 	}
+	if as {
+		p.holdAliasErr()
+	}
 	return ""
 }
+
+func (p *parser) holdAliasErr() {
+	if p.aliasErr == nil {
+		p.aliasErr = p.syntaxNear()
+	}
+}
+
+// clauseWords are the keywords that start or join a clause, which are never a function name.
+var clauseWords = map[string]bool{"FROM": true, "WHERE": true, "GROUP": true, "HAVING": true, "ORDER": true, "UNION": true, "INTERSECT": true, "EXCEPT": true, "JOIN": true, "ON": true, "AS": true, "AND": true, "OR": true, "INNER": true, "FULL": true, "CROSS": true, "OUTER": true, "WHEN": true, "THEN": true, "ELSE": true, "END": true}
 
 func tableClauseWord(s string) bool {
 	switch strings.ToUpper(s) {
@@ -208,24 +244,33 @@ func tableClauseWord(s string) bool {
 	return false
 }
 
-// aliasWithCols parses `[AS] alias [(col, col, …)]` for a derived/VALUES table source.
-func (p *parser) aliasWithCols() (string, []string) {
+// derivedAlias reads the alias a derived table must carry, and for a VALUES table the column names after it.
+func (p *parser) derivedAlias(withCols bool) (string, []string, error) {
 	alias := p.optTableAlias()
-	var cols []string
-	if p.peek().kind == tLParen {
-		p.next()
-		for p.identLike() {
-			cols = append(cols, p.peek().text)
-			p.next()
-			if p.peek().kind == tComma {
-				p.next()
-			}
-		}
-		if p.peek().kind == tRParen {
-			p.next()
-		}
+	if alias == "" {
+		return "", nil, p.syntaxNear()
 	}
-	return alias, cols
+	if !withCols || p.peek().kind != tLParen {
+		return alias, nil, nil
+	}
+	p.next()
+	var cols []string
+	for {
+		if !p.identLike() {
+			return "", nil, p.syntaxNear()
+		}
+		cols = append(cols, p.peek().text)
+		p.next()
+		if p.peek().kind != tComma {
+			break
+		}
+		p.next()
+	}
+	if p.peek().kind != tRParen {
+		return "", nil, p.syntaxNear()
+	}
+	p.next()
+	return alias, cols, nil
 }
 
 // valuesClause parses `VALUES (e, e, …), (…), …` into rows of expressions.
@@ -234,7 +279,7 @@ func (p *parser) valuesClause() (*tds.ValuesClause, error) {
 	vc := &tds.ValuesClause{}
 	for {
 		if p.peek().kind != tLParen {
-			return nil, fmt.Errorf("tsql: expected '(' in VALUES, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		var row []*tds.ValueExpr
@@ -251,7 +296,7 @@ func (p *parser) valuesClause() (*tds.ValuesClause, error) {
 			break
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after VALUES row, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		vc.Rows = append(vc.Rows, row)
@@ -286,6 +331,23 @@ func valuesQuery(rows [][]*tds.ValueExpr, cols []string) *tds.Query {
 	return head
 }
 
+// expectJoin reads the JOIN that follows INNER, LEFT, RIGHT and FULL; a join hint (LOOP, HASH, MERGE, REMOTE) may come before it, and any other name there SQL Server reports as an unknown hint.
+func (p *parser) expectJoin() error {
+	if p.peek().kind == tIdent {
+		hint := p.peek().text
+		p.next()
+		switch strings.ToUpper(hint) {
+		case "LOOP", "HASH", "MERGE", "REMOTE":
+		default:
+			if p.peek().kind == tIdent || p.isKeyword("JOIN") {
+				return &sqlError{155, "'" + hint + "' is not a recognized join option."}
+			}
+			return p.syntaxNear()
+		}
+	}
+	return p.expectKeyword("JOIN")
+}
+
 func (p *parser) optJoin() (*tds.Join, error) {
 	var jt tds.JoinType
 	switch {
@@ -294,7 +356,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		jt = tds.JoinInner
 	case p.isKeyword("INNER"):
 		p.next()
-		if err := p.expectKeyword("JOIN"); err != nil {
+		if err := p.expectJoin(); err != nil {
 			return nil, err
 		}
 		jt = tds.JoinInner
@@ -303,7 +365,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		if p.isKeyword("OUTER") {
 			p.next()
 		}
-		if err := p.expectKeyword("JOIN"); err != nil {
+		if err := p.expectJoin(); err != nil {
 			return nil, err
 		}
 		jt = tds.JoinLeft
@@ -312,7 +374,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		if p.isKeyword("OUTER") {
 			p.next()
 		}
-		if err := p.expectKeyword("JOIN"); err != nil {
+		if err := p.expectJoin(); err != nil {
 			return nil, err
 		}
 		jt = tds.JoinRight
@@ -321,7 +383,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		if p.isKeyword("OUTER") {
 			p.next()
 		}
-		if err := p.expectKeyword("JOIN"); err != nil {
+		if err := p.expectJoin(); err != nil {
 			return nil, err
 		}
 		jt = tds.JoinFull
@@ -354,10 +416,13 @@ func (p *parser) optJoin() (*tds.Join, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after VALUES, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
-		alias, cols := p.aliasWithCols()
+		alias, cols, err := p.derivedAlias(true)
+		if err != nil {
+			return nil, err
+		}
 		vc.Columns = cols
 		j = &tds.Join{Type: jt, FromValues: vc, Alias: alias}
 	case p.peek().kind == tLParen:
@@ -367,10 +432,14 @@ func (p *parser) optJoin() (*tds.Join, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after derived table, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
-		j = &tds.Join{Type: jt, FromSub: sub, Alias: p.optTableAlias()}
+		alias, _, err := p.derivedAlias(false)
+		if err != nil {
+			return nil, err
+		}
+		j = &tds.Join{Type: jt, FromSub: sub, Alias: alias}
 	case p.peek().kind == tIdent && p.peekN(1).kind == tLParen:
 		ve, err := p.funcCall(strings.ToUpper(p.peek().text))
 		if err != nil {
@@ -415,7 +484,7 @@ func (p *parser) isKeyword(kw string) bool {
 
 func (p *parser) expectKeyword(kw string) error {
 	if !p.isKeyword(kw) {
-		return fmt.Errorf("tsql: expected %s, got %q", kw, p.peek().text)
+		return p.syntaxNear()
 	}
 	p.next()
 	return nil
@@ -440,17 +509,20 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		}
 		t := p.peek()
 		if t.kind != tNumber {
-			return nil, fmt.Errorf("tsql: expected number after TOP, got %q", t.text)
+			return nil, p.syntaxNear()
 		}
 		n, err := strconv.Atoi(t.text)
 		if err != nil {
+			if strings.ContainsAny(t.text, ".eE") && !p.peekN(1).isWord("PERCENT") && !p.peekN(2).isWord("PERCENT") {
+				return nil, &sqlError{1060, "The number of rows provided for a TOP or FETCH clauses row count parameter must be an integer."}
+			}
 			return nil, fmt.Errorf("tsql: bad TOP value %q", t.text)
 		}
 		q.Limit, q.LimitTop = n, true
 		p.next()
 		if paren {
 			if p.peek().kind != tRParen {
-				return nil, fmt.Errorf("tsql: expected ')' after TOP value, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
 		}
@@ -479,10 +551,13 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 				return nil, err
 			}
 			if p.peek().kind != tRParen {
-				return nil, fmt.Errorf("tsql: expected ')' after VALUES, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
-			alias, cols := p.aliasWithCols()
+			alias, cols, err := p.derivedAlias(true)
+			if err != nil {
+				return nil, err
+			}
 			q.FromSub, q.FromAlias = valuesQuery(vc.Rows, cols), alias
 		} else if p.peek().kind == tLParen {
 			p.next()
@@ -491,11 +566,15 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 				return nil, err
 			}
 			if p.peek().kind != tRParen {
-				return nil, fmt.Errorf("tsql: expected ')' after derived table, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
 			q.FromSub = sub
-			q.FromAlias = p.optTableAlias()
+			alias, _, err := p.derivedAlias(false)
+			if err != nil {
+				return nil, err
+			}
+			q.FromAlias = alias
 		} else if p.peek().kind == tIdent && p.peekN(1).kind == tLParen {
 			ve, err := p.funcCall(strings.ToUpper(p.peek().text))
 			if err != nil {
@@ -592,21 +671,22 @@ func (p *parser) selectStmt() (*tds.Query, error) {
 		}
 		q.Offset = n
 		if !p.isKeyword("ROWS") && !p.isKeyword("ROW") {
-			return nil, fmt.Errorf("tsql: expected ROWS after OFFSET, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		if p.isKeyword("FETCH") {
 			p.next()
-			if p.isKeyword("NEXT") || p.isKeyword("FIRST") {
-				p.next()
+			if !p.isKeyword("NEXT") && !p.isKeyword("FIRST") {
+				return nil, p.syntaxNear()
 			}
+			p.next()
 			m, err := p.intLit()
 			if err != nil {
 				return nil, err
 			}
 			q.Limit = m
 			if !p.isKeyword("ROWS") && !p.isKeyword("ROW") {
-				return nil, fmt.Errorf("tsql: expected ROWS after FETCH, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
 			if err := p.expectKeyword("ONLY"); err != nil {
@@ -659,6 +739,17 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		}
 		arg := ""
 		var argExpr *tds.ValueExpr
+		wantArgs := 1
+		if fn == tds.AggStringAgg {
+			wantArgs = 2
+		}
+		argCount := &sqlError{174, "The " + strings.ToUpper(t.text) + " function requires " + strconv.Itoa(wantArgs) + " argument(s)."}
+		if p.peek().kind == tRParen && !distinct {
+			return tds.SelectItem{}, argCount
+		}
+		if p.peek().kind == tStar && distinct {
+			return tds.SelectItem{}, p.syntaxNear()
+		}
 		if p.peek().kind == tStar {
 			arg = "*"
 			p.next()
@@ -676,7 +767,10 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		sep := ""
 		if fn == tds.AggStringAgg {
 			if p.peek().kind != tComma {
-				return tds.SelectItem{}, fmt.Errorf("tsql: STRING_AGG requires a separator, got %q", p.peek().text)
+				if p.peek().kind == tRParen {
+					return tds.SelectItem{}, argCount
+				}
+				return tds.SelectItem{}, p.syntaxNear()
 			}
 			p.next()
 			sve, err := p.valueExpr()
@@ -689,8 +783,11 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			}
 			sep = s
 		}
+		if p.peek().kind == tComma {
+			return tds.SelectItem{}, argCount
+		}
 		if p.peek().kind != tRParen {
-			return tds.SelectItem{}, fmt.Errorf("tsql: expected ')' after aggregate, got %q", p.peek().text)
+			return tds.SelectItem{}, p.unclosedCall()
 		}
 		p.next()
 		if p.peek().kind == tIdent && strings.EqualFold(p.peek().text, "OVER") {
@@ -780,7 +877,7 @@ func (p *parser) aggIsOperand() bool {
 func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 	p.next() // OVER
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after OVER, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	w := &tds.WindowSpec{Func: strings.ToUpper(fn.Func), Args: fn.Args}
@@ -899,11 +996,11 @@ func (p *parser) frameBound(start bool) (tds.FrameBound, error) {
 func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 	p.next() // WITHIN
 	if !p.peekIs("GROUP") {
-		return nil, fmt.Errorf("tsql: expected GROUP after WITHIN, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after WITHIN GROUP, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	if err := p.expectKeyword("ORDER"); err != nil {
@@ -917,11 +1014,11 @@ func (p *parser) withinGroupWindow(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after WITHIN GROUP, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	if !p.peekIs("OVER") {
-		return nil, fmt.Errorf("tsql: expected OVER after WITHIN GROUP, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	w, err := p.overClause(fn)
 	if err != nil {
@@ -1019,7 +1116,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 	case p.isKeyword("NULL"):
 		p.next()
 		return &tds.ValueExpr{Kind: tds.ValLit, Lit: nil}, nil
-	case t.kind == tKeyword && p.peekN(1).kind == tLParen:
+	case t.kind == tKeyword && p.peekN(1).kind == tLParen && !clauseWords[strings.ToUpper(t.text)]:
 		// a reserved keyword that doubles as a function (LEFT/RIGHT/...), disambiguated by the '('
 		return p.funcCall(strings.ToUpper(t.text))
 	case p.isKeyword("CURRENT_TIMESTAMP"):
@@ -1033,7 +1130,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 				return nil, err
 			}
 			if p.peek().kind != tRParen {
-				return nil, fmt.Errorf("tsql: expected ')' after subquery, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
 			return &tds.ValueExpr{Kind: tds.ValSubquery, Sub: sub}, nil
@@ -1043,7 +1140,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')', got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		return e, nil
@@ -1110,6 +1207,9 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 			return p.funcCall(strings.ToUpper(t.text))
 		}
 		name, _ := p.qualifiedName()
+		if p.dangling {
+			return nil, p.syntaxNear()
+		}
 		if p.peek().kind == tLParen { // db.schema.func(args) — qualified function call
 			fn := name
 			if i := strings.LastIndexByte(fn, '.'); i >= 0 {
@@ -1120,7 +1220,7 @@ func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 		}
 		return &tds.ValueExpr{Kind: tds.ValCol, Col: name}, nil
 	}
-	return nil, fmt.Errorf("tsql: unexpected %q in expression", t.text)
+	return nil, p.syntaxNear()
 }
 
 // iifExpr desugars IIF(cond, yes, no) to a searched CASE so the boolean condition gets full parsing.
@@ -1132,7 +1232,7 @@ func (p *parser) iifExpr() (*tds.ValueExpr, error) {
 		return nil, err
 	}
 	if p.peek().kind != tComma {
-		return nil, fmt.Errorf("tsql: expected ',' in IIF, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	yes, err := p.valueExpr()
@@ -1140,7 +1240,7 @@ func (p *parser) iifExpr() (*tds.ValueExpr, error) {
 		return nil, err
 	}
 	if p.peek().kind != tComma {
-		return nil, fmt.Errorf("tsql: expected ',' in IIF, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	no, err := p.valueExpr()
@@ -1148,7 +1248,7 @@ func (p *parser) iifExpr() (*tds.ValueExpr, error) {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after IIF, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return &tds.ValueExpr{Kind: tds.ValCase, Whens: []tds.CaseWhen{{Cond: cond, Result: yes}}, Else: no}, nil
@@ -1160,7 +1260,7 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 	p.next() // (
 	part := p.peek()
 	if part.kind != tIdent && part.kind != tKeyword {
-		return nil, fmt.Errorf("tsql: expected datepart in %s, got %q", name, part.text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	args := []*tds.ValueExpr{{Kind: tds.ValLit, Lit: strings.ToLower(part.text)}}
@@ -1173,7 +1273,7 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 		args = append(args, a)
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after %s args, got %q", name, p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args}, nil
@@ -1186,6 +1286,17 @@ func (p *parser) funcCall(name string) (*tds.ValueExpr, error) {
 }
 
 // funcArgs parses ( args ) starting at the '(' (the function name is already consumed).
+// unclosedCall is the error for a call whose arguments do not end in ')': SQL Server reads FROM as part of them, as in TRIM(x FROM y), so it names the token after what follows FROM.
+func (p *parser) unclosedCall() error {
+	if p.isKeyword("FROM") {
+		p.next()
+		if _, err := p.valueExpr(); err != nil {
+			return err
+		}
+	}
+	return p.syntaxNear()
+}
+
 func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 	typed := p.callName
 	p.next() // (
@@ -1208,7 +1319,7 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 				args = append(args, a)
 				if jsonObject {
 					if p.peek().kind != tColon {
-						return nil, fmt.Errorf("tsql: expected ':' in JSON_OBJECT, got %q", p.peek().text)
+						return nil, p.syntaxNear()
 					}
 					p.next()
 					v, err := p.valueExpr()
@@ -1226,7 +1337,7 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 		}
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after function args, got %q", p.peek().text)
+		return nil, p.unclosedCall()
 	}
 	p.next()
 	fn := &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args, AggDist: distinct}
@@ -1325,7 +1436,7 @@ func (p *parser) castExpr() (*tds.ValueExpr, error) {
 	}
 	prec, scale := p.castPrec, p.castScale
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after CAST, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return &tds.ValueExpr{Kind: tds.ValCast, Left: inner, Cast: typ, CastLen: n, CastPrec: prec, CastScale: scale}, nil
@@ -1340,7 +1451,7 @@ func (p *parser) convertExpr() (*tds.ValueExpr, error) {
 	}
 	prec, scale := p.castPrec, p.castScale
 	if p.peek().kind != tComma {
-		return nil, fmt.Errorf("tsql: expected ',' in CONVERT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	inner, err := p.valueExpr()
@@ -1357,7 +1468,7 @@ func (p *parser) convertExpr() (*tds.ValueExpr, error) {
 		ve.Args = []*tds.ValueExpr{style}
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after CONVERT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return ve, nil
@@ -1372,7 +1483,7 @@ func (p *parser) typeName() (string, error) {
 func (p *parser) castType() (string, int, error) {
 	t := p.peek()
 	if t.kind != tIdent && t.kind != tKeyword {
-		return "", 0, fmt.Errorf("tsql: expected type name, got %q", t.text)
+		return "", 0, p.syntaxNear()
 	}
 	name := strings.ToUpper(t.text)
 	if name == "DEC" {
@@ -1435,6 +1546,7 @@ func (p *parser) optAlias() string {
 			p.next()
 			return a
 		}
+		p.holdAliasErr()
 		return ""
 	}
 	if p.identLike() { // bare alias: `expr alias` with no AS
@@ -1493,13 +1605,13 @@ func (p *parser) peekIs(s string) bool {
 // skipParenGroup consumes a balanced ( … ) group at the current '(' (used to discard query/table hints).
 func (p *parser) skipParenGroup() error {
 	if p.peek().kind != tLParen {
-		return fmt.Errorf("tsql: expected '(', got %q", p.peek().text)
+		return p.syntaxNear()
 	}
 	depth := 0
 	for {
 		switch p.peek().kind {
 		case tEOF:
-			return fmt.Errorf("tsql: unterminated '('")
+			return p.syntaxNear()
 		case tLParen:
 			depth++
 		case tRParen:
@@ -1574,16 +1686,16 @@ func (p *parser) pivotClause(q *tds.Query) error {
 // parsePivot parses ( Agg(valueCol) FOR pivotCol IN (v1, v2, …) ) AS alias.
 func (p *parser) parsePivot() (*tds.PivotSpec, error) {
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after PIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	if !p.identLike() {
-		return nil, fmt.Errorf("tsql: expected aggregate in PIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	agg := strings.ToUpper(p.peek().text)
 	p.next()
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after %s, got %q", agg, p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	valCol := "*"
@@ -1592,28 +1704,28 @@ func (p *parser) parsePivot() (*tds.PivotSpec, error) {
 	} else {
 		name, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column in PIVOT aggregate, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		valCol = name
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after PIVOT aggregate, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	if !p.peekIs("FOR") {
-		return nil, fmt.Errorf("tsql: expected FOR in PIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	pivotCol, ok := p.qualifiedName()
 	if !ok {
-		return nil, fmt.Errorf("tsql: expected pivot column, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	values, err := p.inValueList()
 	if err != nil {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after PIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return &tds.PivotSpec{Agg: agg, ValueCol: valCol, PivotCol: pivotCol, Values: values, Alias: p.optTableAlias()}, nil
@@ -1622,27 +1734,27 @@ func (p *parser) parsePivot() (*tds.PivotSpec, error) {
 // parseUnpivot parses ( valueCol FOR nameCol IN (c1, c2, …) ) AS alias.
 func (p *parser) parseUnpivot() (*tds.UnpivotSpec, error) {
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after UNPIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	valCol, ok := p.qualifiedName()
 	if !ok {
-		return nil, fmt.Errorf("tsql: expected value column in UNPIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	if !p.peekIs("FOR") {
-		return nil, fmt.Errorf("tsql: expected FOR in UNPIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	nameCol, ok := p.qualifiedName()
 	if !ok {
-		return nil, fmt.Errorf("tsql: expected name column in UNPIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	cols, err := p.inValueList()
 	if err != nil {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after UNPIVOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return &tds.UnpivotSpec{ValueCol: valCol, NameCol: nameCol, Columns: cols, Alias: p.optTableAlias()}, nil
@@ -1654,7 +1766,7 @@ func (p *parser) inValueList() ([]string, error) {
 		return nil, err
 	}
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' after IN, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	list, err := p.identList()
@@ -1662,7 +1774,7 @@ func (p *parser) inValueList() ([]string, error) {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after IN list, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return list, nil
@@ -1725,7 +1837,7 @@ func (p *parser) groupTerm(q *tds.Query) (string, error) {
 	p.pos = start
 	switch p.peek().kind {
 	case tEOF, tComma, tRParen, tStar, tDot, tColon:
-		return "", fmt.Errorf("tsql: expected column name, got %q", p.peek().text)
+		return "", p.syntaxNear()
 	}
 	ve, err := p.valueExpr()
 	if err != nil {
@@ -1745,7 +1857,7 @@ func (p *parser) groupIdentList(q *tds.Query) ([]string, error) {
 	for {
 		name, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column name, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		if err := p.groupCollate(q, name); err != nil {
 			return nil, err
@@ -1782,7 +1894,7 @@ func (p *parser) optCollate() (bool, error) {
 	p.next()
 	t := p.peek()
 	if t.kind != tIdent && t.kind != tKeyword {
-		return false, fmt.Errorf("tsql: expected collation name after COLLATE, got %q", t.text)
+		return false, p.syntaxNear()
 	}
 	p.next()
 	return fold.CaseSensitive(t.text), nil
@@ -1797,7 +1909,7 @@ func (p *parser) parenIdentList(q *tds.Query) ([]string, error) {
 		return nil, err
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after grouping columns, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return cols, nil
@@ -1808,7 +1920,7 @@ func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) 
 	p.next() // GROUPING
 	p.next() // SETS
 	if p.peek().kind != tLParen {
-		return nil, nil, fmt.Errorf("tsql: expected '(' after GROUPING SETS, got %q", p.peek().text)
+		return nil, nil, p.syntaxNear()
 	}
 	p.next()
 	var sets [][]string
@@ -1826,13 +1938,13 @@ func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) 
 				set = cols
 			}
 			if p.peek().kind != tRParen {
-				return nil, nil, fmt.Errorf("tsql: expected ')' in grouping set, got %q", p.peek().text)
+				return nil, nil, p.syntaxNear()
 			}
 			p.next()
 		} else {
 			name, ok := p.qualifiedName()
 			if !ok {
-				return nil, nil, fmt.Errorf("tsql: expected column in GROUPING SETS, got %q", p.peek().text)
+				return nil, nil, p.syntaxNear()
 			}
 			if err := p.groupCollate(q, name); err != nil {
 				return nil, nil, err
@@ -1853,7 +1965,7 @@ func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) 
 		break
 	}
 	if p.peek().kind != tRParen {
-		return nil, nil, fmt.Errorf("tsql: expected ')' after GROUPING SETS, got %q", p.peek().text)
+		return nil, nil, p.syntaxNear()
 	}
 	p.next()
 	return sets, universe, nil
@@ -1889,7 +2001,7 @@ func (p *parser) identList() ([]string, error) {
 	for {
 		name, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column name, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		out = append(out, name)
 		if p.peek().kind == tComma {
@@ -1903,14 +2015,14 @@ func (p *parser) identList() ([]string, error) {
 
 func (p *parser) tableName() (db, schema, table string, err error) {
 	if !p.identLike() {
-		return "", "", "", fmt.Errorf("tsql: expected table name, got %q", p.peek().text)
+		return "", "", "", p.syntaxNear()
 	}
 	parts := []string{p.peek().text}
 	p.next()
 	for p.peek().kind == tDot {
 		p.next()
 		if !p.identLike() {
-			return "", "", "", fmt.Errorf("tsql: expected name after '.', got %q", p.peek().text)
+			return "", "", "", p.syntaxNear()
 		}
 		parts = append(parts, p.peek().text)
 		p.next()
@@ -1981,7 +2093,7 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 	if p.isKeyword("EXISTS") {
 		p.next()
 		if p.peek().kind != tLParen {
-			return nil, fmt.Errorf("tsql: expected '(' after EXISTS, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		sub, err := p.subquery()
@@ -1989,7 +2101,7 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after EXISTS subquery, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		return &tds.Expr{Pred: &tds.Predicate{Op: tds.OpExists, Sub: sub}}, nil
@@ -2001,7 +2113,7 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')', got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		return e, nil
@@ -2063,7 +2175,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 	case p.isKeyword("IN"):
 		p.next()
 		if p.peek().kind != tLParen {
-			return nil, fmt.Errorf("tsql: expected '(' after IN, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		if p.isKeyword("SELECT") {
@@ -2072,7 +2184,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 				return nil, err
 			}
 			if p.peek().kind != tRParen {
-				return nil, fmt.Errorf("tsql: expected ')' after subquery, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			p.next()
 			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
@@ -2095,7 +2207,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			p.next()
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after IN list, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		if !slices.ContainsFunc(exprs, func(e *tds.ValueExpr) bool { return e != nil }) {
@@ -2162,11 +2274,11 @@ func (p *parser) predicate() (*tds.Expr, error) {
 	}
 
 	if neg {
-		return nil, fmt.Errorf("tsql: expected IN, LIKE, or BETWEEN after NOT, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	opTok := p.peek()
 	if opTok.kind != tOp {
-		return nil, fmt.Errorf("tsql: expected operator, got %q", opTok.text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	op, err := mapOp(opTok.text)
@@ -2186,7 +2298,10 @@ func (p *parser) predicate() (*tds.Expr, error) {
 // likeEscape reads ESCAPE's argument, which T-SQL requires to be one character.
 func (p *parser) likeEscape() (rune, error) {
 	t := p.peek()
-	if t.kind != tString || utf8.RuneCountInString(t.text) != 1 {
+	if t.kind == tString && utf8.RuneCountInString(t.text) != 1 {
+		return 0, &sqlError{506, "The invalid escape character \"" + t.text + "\" was specified in a LIKE predicate."}
+	}
+	if t.kind != tString {
 		return 0, fmt.Errorf("tsql: the ESCAPE character must be a single-character string, got %q", t.text)
 	}
 	p.next()
@@ -2281,7 +2396,7 @@ func (p *parser) literal() (any, error) {
 		}
 		return n, nil
 	default:
-		return nil, fmt.Errorf("tsql: expected literal, got %q", t.text)
+		return nil, p.syntaxNear()
 	}
 }
 
@@ -2362,7 +2477,7 @@ func bigWhole(text string, parseErr error) (any, error) {
 func (p *parser) intLit() (int, error) {
 	t := p.peek()
 	if t.kind != tNumber {
-		return 0, fmt.Errorf("tsql: expected number, got %q", t.text)
+		return 0, p.syntaxNear()
 	}
 	n, err := strconv.Atoi(t.text)
 	if err != nil {
@@ -2435,15 +2550,15 @@ func mapOp(s string) (tds.Op, error) {
 	switch s {
 	case "=":
 		return tds.OpEq, nil
-	case "<>":
+	case "<>", "!=":
 		return tds.OpNe, nil
 	case "<":
 		return tds.OpLt, nil
-	case "<=":
+	case "<=", "!>":
 		return tds.OpLe, nil
 	case ">":
 		return tds.OpGt, nil
-	case ">=":
+	case ">=", "!<":
 		return tds.OpGe, nil
 	}
 	return 0, fmt.Errorf("tsql: unknown operator %q", s)

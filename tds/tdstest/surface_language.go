@@ -61,4 +61,9 @@ var languageCases = []Case{
 	{Name: "lang/order-by-a-constant-expression-is-408", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY s, 1 + 1", WantError: "A constant expression was encountered in the ORDER BY list, position 2."},
 	{Name: "lang/order-by-an-unknown-name-is-207", SQL: "SELECT s FROM (VALUES ('b'), ('a')) v(s) ORDER BY nosuch", WantError: "Invalid column name 'nosuch'."},
 	{Name: "lang/order-by-the-last-arms-name-over-a-union-is-207", SQL: "SELECT 1 AS x UNION SELECT 2 AS y ORDER BY y", WantError: "Invalid column name 'y'."},
+	{Name: "lang/a-token-the-grammar-refuses-is-102", SQL: "SELECT 1 2", WantError: "Incorrect syntax near '2'."},
+	{Name: "lang/a-reserved-word-the-grammar-refuses-is-156", SQL: "SELECT s, FROM (VALUES ('a')) v(s)", WantError: "Incorrect syntax near the keyword 'FROM'."},
+	{Name: "lang/the-end-of-the-text-names-the-last-token-in-102", SQL: "SELECT s FROM (VALUES ('a')) v(s) WHERE", WantError: "Incorrect syntax near 'WHERE'."},
+	{Name: "lang/an-unclosed-quote-is-105", SQL: "SELECT 'abc", WantError: "Unclosed quotation mark after the character string 'abc'."},
+	{Name: "lang/not-equal-written-with-a-bang-is-not-equal", SQL: "SELECT s FROM (VALUES ('a'), ('b')) v(s) WHERE s != 'a'", Check: firstCol("b")},
 }

@@ -15,11 +15,8 @@ import (
 // ParseWrite parses INSERT/UPDATE/DELETE/CREATE/DROP. ok=false means it is not a write statement
 // (the caller should try the SELECT path); ok=true with a non-nil error means a malformed write.
 func ParseWrite(sql string) (*tds.WriteStmt, bool, error) {
-	toks, err := lex(sql)
-	if err != nil {
-		return nil, false, nil
-	}
-	p := &parser{toks: toks}
+	toks, tail := lex(sql)
+	p := &parser{toks: toks, tail: tail}
 	st, ok, perr := p.parseWrite()
 	if ok && perr == nil {
 		// The SELECT path has required this since it was written. Without it here, an unconsumed
@@ -27,6 +24,9 @@ func ParseWrite(sql string) (*tds.WriteStmt, bool, error) {
 		if t := p.peek(); t.kind != tEOF {
 			return nil, true, fmt.Errorf("tsql: unexpected %q after write statement; this form is not supported", t.text)
 		}
+	}
+	if ok {
+		perr = withTail(perr, tail)
 	}
 	return st, ok, perr
 }
@@ -54,7 +54,7 @@ func (p *parser) parseWrite() (*tds.WriteStmt, bool, error) {
 			name, _ := p.qualifiedName()
 			return &tds.WriteStmt{CreateDB: name}, true, nil
 		}
-		return nil, true, fmt.Errorf("tsql: expected TABLE or DATABASE after CREATE")
+		return nil, true, p.syntaxNear()
 	case p.isKeyword("DROP"):
 		p.next()
 		if p.isKeyword("TABLE") {
@@ -67,7 +67,7 @@ func (p *parser) parseWrite() (*tds.WriteStmt, bool, error) {
 			name, _ := p.qualifiedName()
 			return &tds.WriteStmt{DropDB: name}, true, nil
 		}
-		return nil, true, fmt.Errorf("tsql: expected TABLE or DATABASE after DROP")
+		return nil, true, p.syntaxNear()
 	case p.isKeyword("ALTER"):
 		p.next()
 		if err := p.expectKeyword("TABLE"); err != nil {
@@ -97,7 +97,7 @@ func (p *parser) parseInsert() (*tds.Insert, error) {
 		}
 		ins.Columns = cols
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after INSERT columns, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 	}
@@ -106,7 +106,7 @@ func (p *parser) parseInsert() (*tds.Insert, error) {
 	}
 	for {
 		if p.peek().kind != tLParen {
-			return nil, fmt.Errorf("tsql: expected '(' in VALUES, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		vals, err := p.literalList()
@@ -114,7 +114,7 @@ func (p *parser) parseInsert() (*tds.Insert, error) {
 			return nil, err
 		}
 		if p.peek().kind != tRParen {
-			return nil, fmt.Errorf("tsql: expected ')' after VALUES row, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		ins.Rows = append(ins.Rows, vals)
@@ -145,10 +145,10 @@ func (p *parser) parseUpdate() (*tds.Update, error) {
 	for {
 		col, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column in SET, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		if p.peek().kind != tOp || p.peek().text != "=" {
-			return nil, fmt.Errorf("tsql: expected '=' in SET, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		val, err := p.literal()
@@ -204,13 +204,13 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 	}
 	t := &catalog.Table{Name: tbl}
 	if p.peek().kind != tLParen {
-		return nil, fmt.Errorf("tsql: expected '(' in CREATE TABLE, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	for {
 		col, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column name, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		typ, err := p.typeName()
 		if err != nil {
@@ -226,7 +226,7 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 		break
 	}
 	if p.peek().kind != tRParen {
-		return nil, fmt.Errorf("tsql: expected ')' after columns, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	return t, nil
@@ -277,7 +277,7 @@ func (p *parser) parseAlter() (*tds.AlterTable, error) {
 		for {
 			col, ok := p.qualifiedName()
 			if !ok {
-				return nil, fmt.Errorf("tsql: expected column name in ALTER TABLE ADD, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			typ, err := p.typeName()
 			if err != nil {
@@ -298,7 +298,7 @@ func (p *parser) parseAlter() (*tds.AlterTable, error) {
 		for {
 			col, ok := p.qualifiedName()
 			if !ok {
-				return nil, fmt.Errorf("tsql: expected column name in ALTER TABLE DROP, got %q", p.peek().text)
+				return nil, p.syntaxNear()
 			}
 			a.DropColumns = append(a.DropColumns, col)
 			if p.peek().kind == tComma {
@@ -308,7 +308,7 @@ func (p *parser) parseAlter() (*tds.AlterTable, error) {
 			break
 		}
 	default:
-		return nil, fmt.Errorf("tsql: expected ADD or DROP after ALTER TABLE, got %q", p.peek().text)
+		return nil, p.syntaxNear()
 	}
 	return a, nil
 }
@@ -318,7 +318,7 @@ func (p *parser) simpleWhere() ([]tds.Predicate, error) {
 	for {
 		col, ok := p.qualifiedName()
 		if !ok {
-			return nil, fmt.Errorf("tsql: expected column in WHERE, got %q", p.peek().text)
+			return nil, p.syntaxNear()
 		}
 		cs, err := p.optCollate()
 		if err != nil {
@@ -326,7 +326,7 @@ func (p *parser) simpleWhere() ([]tds.Predicate, error) {
 		}
 		opTok := p.peek()
 		if opTok.kind != tOp {
-			return nil, fmt.Errorf("tsql: expected operator in WHERE, got %q", opTok.text)
+			return nil, p.syntaxNear()
 		}
 		p.next()
 		op, err := mapOp(opTok.text)
