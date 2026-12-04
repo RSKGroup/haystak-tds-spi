@@ -204,7 +204,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		return nil, err
 	}
 	result := combineSetOps(armRows, ops)
-	return exec.Apply(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
+	return exec.ApplySet(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset})
 }
 
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT

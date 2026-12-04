@@ -365,11 +365,22 @@ func (s *Server) database() string {
 	return "master"
 }
 
-// errorResponse is the ERROR token for a failed statement, carrying the number SQL Server gives it when the error names one.
+// errorResponse is the ERROR token for a failed statement, carrying the number SQL Server gives it when the error names one, and one more token for each error that follows it (SQL Server sends two for some statements).
 func errorResponse(err error) []byte {
+	toks := []wire.ErrorToken{errorToken(err)}
+	var more interface{ Following() []error }
+	if errors.As(err, &more) {
+		for _, f := range more.Following() {
+			toks = append(toks, errorToken(f))
+		}
+	}
+	return wire.BuildErrors(toks)
+}
+
+func errorToken(err error) wire.ErrorToken {
 	var numbered interface{ SQLNumber() int }
 	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 {
-		return wire.BuildErrorNumber(uint32(numbered.SQLNumber()), err.Error())
+		return wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: err.Error()}
 	}
-	return wire.BuildError(err.Error())
+	return wire.ErrorToken{Msg: err.Error()}
 }

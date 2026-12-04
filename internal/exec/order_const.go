@@ -4,7 +4,6 @@
 package exec
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -116,54 +115,4 @@ func isConstOrderCond(e *tds.Expr, env *Env) bool {
 		}
 	}
 	return e.Pred != nil || len(e.And) > 0 || len(e.Or) > 0 || e.Not != nil
-}
-
-// orderTermError is the error SQL Server raises for one ORDER BY term before it reads a source column: a position outside the select list (Msg 108; items is 0 where the list is not known yet) or a constant expression (Msg 408, which names the term's place in the list).
-func orderTermError(o tds.OrderItem, i, items int, env *Env) error {
-	if items > 0 {
-		if err := orderPositionError(o, items); err != nil {
-			return err
-		}
-	}
-	if o.Expr != nil && foldsToConstant(o.Expr, env) {
-		return &sqlError{408, "A constant expression was encountered in the ORDER BY list, position " + strconv.Itoa(i+1) + "."}
-	}
-	return nil
-}
-
-// plainOrderError raises, term by term, what SQL Server raises for the ORDER BY of a query that does not group.
-func plainOrderError(q *tds.Query, env *Env) error {
-	if len(q.OrderBy) == 0 {
-		return nil
-	}
-	items := len(q.Select)
-	for _, it := range q.Select {
-		if it.Column == "*" || strings.HasSuffix(it.Column, ".*") {
-			items = 0
-		}
-	}
-	if items == 0 {
-		if _, proj, err := projectItems(env.srcCols, indexCols(env.srcCols), q.Select); err == nil {
-			items = len(proj)
-		}
-	}
-	names := outputNames(q.Select)
-	for i, o := range q.OrderBy {
-		if err := orderTermError(o, i, items, env); err != nil {
-			return err
-		}
-		if o.Expr == nil && o.Ordinal <= 0 && o.Column != "" && !namedIn(names, o.Column) && !anySourceColumn(env, o.Column) {
-			return &sqlError{207, "Invalid column name '" + bareName(o.Column) + "'."}
-		}
-	}
-	return nil
-}
-
-func anySourceColumn(env *Env, col string) bool {
-	for _, c := range env.srcCols {
-		if sameColumn(c.Name, col) {
-			return true
-		}
-	}
-	return false
 }

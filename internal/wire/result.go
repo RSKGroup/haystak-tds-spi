@@ -80,15 +80,29 @@ func BuildError(msg string) []byte { return BuildErrorNumber(0, msg) }
 
 // BuildErrorNumber is BuildError with the error number SQL Server gives the failure (8169 for a text no uniqueidentifier reads).
 func BuildErrorNumber(number uint32, msg string) []byte {
-	var data []byte
-	data = binary.LittleEndian.AppendUint32(data, number)
-	data = append(data, 1)  // state
-	data = append(data, 16) // severity/class
-	data = append(data, usVarchar(msg)...)
-	data = append(data, bVarchar("haystak")...) // server name
-	data = append(data, bVarchar("")...)        // proc name
-	data = append(data, 0, 0, 0, 0)             // line number
-	out := mkToken(tokenError, data)
+	return BuildErrors([]ErrorToken{{number, msg}})
+}
+
+// ErrorToken is one error SQL Server sends for a statement.
+type ErrorToken struct {
+	Number uint32
+	Msg    string
+}
+
+// BuildErrors is one ERROR token for each error, in order, and a DONE(error) after the last: SQL Server sends two errors for some statements (a position outside a UNION's select list is Msg 108 and then Msg 104).
+func BuildErrors(errs []ErrorToken) []byte {
+	var out []byte
+	for _, e := range errs {
+		var data []byte
+		data = binary.LittleEndian.AppendUint32(data, e.Number)
+		data = append(data, 1)  // state
+		data = append(data, 16) // severity/class
+		data = append(data, usVarchar(e.Msg)...)
+		data = append(data, bVarchar("haystak")...) // server name
+		data = append(data, bVarchar("")...)        // proc name
+		data = append(data, 0, 0, 0, 0)             // line number
+		out = append(out, mkToken(tokenError, data)...)
+	}
 	return append(out, done(DoneFinal|0x0002, 0, 0)...)
 }
 

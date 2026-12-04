@@ -23,6 +23,11 @@ func Apply(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, error) 
 	return ApplyWith(cols, data, q, nil)
 }
 
+// ApplySet is Apply for the rows of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only the select list of the set.
+func ApplySet(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, error) {
+	return ApplyWith(cols, data, q, &Env{setOp: true})
+}
+
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
@@ -351,6 +356,7 @@ type Env struct {
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
 	colType func(string) (types.Type, bool) // the declared type of a source column, for CAST's default text
+	setOp   bool                            // the rows are the result of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only its select list
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int

@@ -85,34 +85,6 @@ func PushableOrderBy(q *tds.Query) (bool, error) {
 	return true, nil
 }
 
-// aggOrderError raises, term by term, what SQL Server raises for the ORDER BY of a grouped query: 108, 8127, 207 or 209. A select-list name read inside an expression stays an output column, as the gateway has always read it.
-func aggOrderError(q *tds.Query, env *Env) error {
-	if len(q.OrderBy) == 0 {
-		return nil
-	}
-	names := outputNames(q.Select)
-	for i, o := range q.OrderBy {
-		if err := orderTermError(o, i, len(q.Select), env); err != nil {
-			return err
-		}
-		switch {
-		case o.Expr != nil:
-			if len(q.GroupExprs) > 0 {
-				continue
-			}
-			if err := ungroupedInValue(q, env, names, o.Expr); err != nil {
-				return err
-			}
-		case o.Column != "" && o.Ordinal <= 0:
-			if namedIn(names, o.Column) || groupedColumn(q, o.Column) {
-				continue
-			}
-			return orderColumnError(q, env, o.Column)
-		}
-	}
-	return nil
-}
-
 func orderColumnError(q *tds.Query, env *Env, col string) error {
 	var hits []string
 	for _, c := range env.srcCols {

@@ -31,3 +31,33 @@ func TestAnErrorThatNamesANumberIsSentUnderIt(t *testing.T) {
 		t.Errorf("number 0 stays 0, got %d", n)
 	}
 }
+
+type followed struct {
+	n     int
+	after []error
+}
+
+func (e followed) Error() string      { return "first" }
+func (e followed) SQLNumber() int     { return e.n }
+func (e followed) Following() []error { return e.after }
+
+// An error that is followed by others reaches the client as one ERROR token for each, in order, under their own numbers, wrapped or not.
+func TestAFollowedErrorIsSentAsEveryTokenInOrder(t *testing.T) {
+	numbers := func(out []byte) []uint32 {
+		var ns []uint32
+		for len(out) > 0 && out[0] == 0xAA {
+			size := int(binary.LittleEndian.Uint16(out[1:3]))
+			ns = append(ns, binary.LittleEndian.Uint32(out[3:7]))
+			out = out[3+size:]
+		}
+		return ns
+	}
+	err := fmt.Errorf("stmt: %w", followed{108, []error{numbered{104}, errors.New("plain")}})
+	got := numbers(errorResponse(err))
+	if len(got) != 3 || got[0] != 108 || got[1] != 104 || got[2] != 0 {
+		t.Errorf("tokens %v, want [108 104 0]", got)
+	}
+	if got := numbers(errorResponse(numbered{207})); len(got) != 1 || got[0] != 207 {
+		t.Errorf("an error with no followers: tokens %v, want [207]", got)
+	}
+}
