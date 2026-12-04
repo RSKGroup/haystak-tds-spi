@@ -345,13 +345,15 @@ func DecimalCells(cols []catalog.Column, data [][]any) {
 	}
 }
 
-// UnionDecimals gives the decimal columns of the arms of a set operation the one type SQL Server gives the column of the result: the widest scale and room for the most digits before the point, a whole number counting with the digits of its literal or the width of its type, so SELECT 2.5 UNION ALL SELECT 10.25 is 2.50 and 10.25. Each arm is the columns its rows have, its select items and its rows, a row that changes being replaced by a copy; the result is the type of each column (the first arm's where nothing changes). A column with a cell of another kind is left as it is.
-func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRows [][][]any) []catalog.Column {
+// UnionDecimals gives the number columns of the arms of a set operation the one type SQL Server gives the column of the result, by its data type precedence: a float beats a decimal, a decimal beats the whole numbers, the widest whole number beats the narrower, a bit counts as a decimal(1,0), so SELECT 1 UNION ALL SELECT 2.5e0 is a float and SELECT 1 UNION ALL SELECT CAST(2 AS bigint) a bigint. Decimals take the widest scale and room for the most digits before the point, a whole number counting with the digits of its literal or the width of its type, so SELECT 2.5 UNION ALL SELECT 10.25 is 2.50 and 10.25, and past 38 digits the digits before the point are kept and the scale gives way. A text arm beside a number is read as the number, and is the error of that conversion where it is no number. Each arm is the columns its rows have, its select items and its rows, a row that changes being replaced by a copy; the result is the type of each column (the first arm's where nothing changes). A column with a cell of another kind is left as it is.
+func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRows [][][]any) ([]catalog.Column, error) {
 	out := append([]catalog.Column(nil), armCols[0]...)
 	for j := range out {
 		type digits struct{ prec, scale int }
 		per := make([]digits, len(armCols))
-		decimals, ok := 0, true
+		var decimals, floats, bits, texts, nationals int
+		widest := types.Unknown
+		ok := true
 		for a, cols := range armCols {
 			if j >= len(cols) {
 				ok = false
@@ -362,10 +364,18 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 			case t.Kind == types.Decimal && t.Precision > 0:
 				decimals++
 				per[a] = digits{t.Precision, t.Scale}
+			case t.Kind == types.Float64:
+				floats++
+			case t.Kind == types.Bool:
+				bits++
+				per[a] = digits{1, 0}
+				widest = widerWhole(widest, t.Kind)
 			case t.Kind == types.Int8:
 				per[a] = digits{3, 0}
+				widest = widerWhole(widest, t.Kind)
 			case t.Kind == types.Int16:
 				per[a] = digits{5, 0}
+				widest = widerWhole(widest, t.Kind)
 			case t.Kind == types.Int32, t.Kind == types.Int64:
 				p := 10
 				if t.Kind == types.Int64 {
@@ -377,42 +387,116 @@ func UnionDecimals(armCols [][]catalog.Column, armSel [][]tds.SelectItem, armRow
 					}
 				}
 				per[a] = digits{p, 0}
+				widest = widerWhole(widest, t.Kind)
+			case t.Kind == types.String:
+				texts++
+				switch strings.ToLower(t.Name) {
+				case "nvarchar", "nchar", "ntext":
+					nationals++
+				}
 			case t.Kind == types.Unknown:
 			default:
 				ok = false
 			}
 		}
-		if !ok || decimals == 0 {
+		numbers := decimals + floats + bits
+		if widest != types.Unknown {
+			numbers++
+		}
+		if !ok || numbers == 0 {
 			continue
 		}
-		scale, whole := 0, 0
-		for _, d := range per {
-			scale = max(scale, d.scale)
-			whole = max(whole, d.prec-d.scale)
+		national := texts > 0 && nationals == texts
+		var typ types.Type
+		switch {
+		case floats > 0:
+			typ = types.Type{Kind: types.Float64, Nullable: out[j].Type.Nullable}
+		case decimals > 0:
+			scale, whole := 0, 0
+			for _, d := range per {
+				scale = max(scale, d.scale)
+				whole = max(whole, d.prec-d.scale)
+			}
+			prec := min(whole+scale, sqlvalue.MaxPrecision)
+			typ = decimalType(prec, min(scale, sqlvalue.MaxPrecision-whole))
+		case widest != armCols[0][j].Type.Kind || bits > 0 || texts > 0:
+			typ = types.Type{Kind: widest, Nullable: out[j].Type.Nullable}
+		default:
+			continue
 		}
-		prec := min(whole+scale, sqlvalue.MaxPrecision)
-		for a, rows := range armRows {
-			for ri, row := range rows {
-				if j >= len(row) || row[j] == nil {
-					continue
-				}
-				var d sqlvalue.Decimal
-				switch x := row[j].(type) {
-				case sqlvalue.Decimal:
-					d = x
-				case int64:
-					d = sqlvalue.WholeDecimal(x, per[a].prec)
-				default:
-					continue
-				}
-				if c, err := d.Cast(prec, scale); err == nil {
-					cp := append([]any(nil), row...)
-					cp[j] = c
-					rows[ri] = cp
-				}
+		if err := convertColumn(armRows, j, func(v any) (any, bool, error) {
+			return unionCell(v, typ, national)
+		}); err != nil {
+			return nil, err
+		}
+		out[j].Type = typ
+	}
+	return out, nil
+}
+
+// unionCell is the cell v of a set operation's arm converted to the type typ of the result; false for a cell that is already of it or that has no conversion.
+func unionCell(v any, typ types.Type, national bool) (any, bool, error) {
+	if s, isText := v.(string); isText {
+		c, err := convertNumber(s, typ, false, "", national)
+		return c, err == nil, err
+	}
+	switch typ.Kind {
+	case types.Float64:
+		switch x := v.(type) {
+		case sqlvalue.Decimal:
+			return x.Float64(), true, nil
+		case int64:
+			return float64(x), true, nil
+		case bool:
+			return float64(boolToInt(x)), true, nil
+		}
+	case types.Decimal:
+		var d sqlvalue.Decimal
+		switch x := v.(type) {
+		case sqlvalue.Decimal:
+			d = x
+		case int64:
+			d = sqlvalue.WholeDecimal(x, sqlvalue.MaxPrecision)
+		case bool:
+			d = sqlvalue.WholeDecimal(boolToInt(x), sqlvalue.MaxPrecision)
+		default:
+			return v, false, nil
+		}
+		c, err := d.Cast(typ.Precision, typ.Scale)
+		return c, err == nil, nil
+	default:
+		if b, isBit := v.(bool); isBit && typ.Kind != types.Bool {
+			return boolToInt(b), true, nil
+		}
+	}
+	return v, false, nil
+}
+
+// widerWhole is the wider of two whole number kinds, a bit being the narrowest.
+func widerWhole(a, b types.Kind) types.Kind {
+	if wholeRank(b) > wholeRank(a) {
+		return b
+	}
+	return a
+}
+
+// convertColumn replaces each cell of column j that f changes, copying its row first so a backend's own rows are never written; it stops at the first error f raises.
+func convertColumn(armRows [][][]any, j int, f func(v any) (any, bool, error)) error {
+	for _, rows := range armRows {
+		for ri, row := range rows {
+			if j >= len(row) || row[j] == nil {
+				continue
+			}
+			c, changed, err := f(row[j])
+			if err != nil {
+				return err
+			}
+			if changed {
+				cp := append([]any(nil), row...)
+				cp[j] = c
+				rows[ri] = cp
 			}
 		}
-		out[j].Type = decimalType(prec, scale)
 	}
-	return out
+	return nil
 }
