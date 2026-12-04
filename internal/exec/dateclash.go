@@ -228,6 +228,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := parseTarget(ve); err != nil {
 			return err
 		}
+		if err := arithClash(ve, env); err != nil {
+			return err
+		}
 		return moduloClash(ve, env)
 	}
 	walkExpr = func(e *tds.Expr) error {

@@ -13,7 +13,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-// Each type is SQL Server 2022's own for the same statement: a real beside a real, a whole number, a decimal or a money is a real, beside a float a float, and a SUM, an AVG or a math function of a real is a float.
+// Each type is SQL Server 2022's own for the same statement: a bit or a text beside a number is the type of the number, and a real beside a real, a whole number, a decimal or a money is a real, beside a float a float, and a SUM, an AVG or a math function of a real is a float.
 var realTypeCases = []struct {
 	expr        string
 	kind        types.Kind
@@ -91,6 +91,25 @@ var realTypeCases = []struct {
 	{"MAX(level) FROM readings", types.Float64, 0, 0, "real"},
 	{"SUM(level) FROM readings", types.Float64, 0, 0, ""},
 	{"level FROM (SELECT level FROM readings) t", types.Float64, 0, 0, "real"},
+	{"CAST(1 AS bit) + CAST(5 AS tinyint)", types.Int8, 0, 0, ""},
+	{"CAST(1 AS bit) + CAST(5 AS bigint)", types.Int64, 0, 0, ""},
+	{"CAST(1 AS bit) + 7", types.Int32, 0, 0, ""},
+	{"CAST(5 AS tinyint) - CAST(1 AS bit)", types.Int8, 0, 0, ""},
+	{"CAST(1 AS bit) + CAST(1.5 AS decimal(5,2))", types.Decimal, 6, 2, ""},
+	{"CAST(1 AS bit) / CAST(1.5 AS decimal(5,2))", types.Decimal, 13, 8, ""},
+	{"CAST(1 AS bit) * 1.5", types.Decimal, 5, 2, ""},
+	{"CAST(1 AS bit) + CAST(1.5 AS real)", types.Float64, 0, 0, "real"},
+	{"CAST(1 AS bit) + CAST(1.5 AS float)", types.Float64, 0, 0, ""},
+	{"'7' + CAST(5 AS tinyint)", types.Int8, 0, 0, ""},
+	{"'7' + 7", types.Int32, 0, 0, ""},
+	{"CAST(5 AS bigint) + '7'", types.Int64, 0, 0, ""},
+	{"'' - CAST(5 AS smallint)", types.Int16, 0, 0, ""},
+	{"CAST(1.5 AS real) + '7'", types.Float64, 0, 0, "real"},
+	{"CAST(1.5 AS float) / '7'", types.Float64, 0, 0, ""},
+	{"'7' + CAST(1.5 AS decimal(5,2))", types.Decimal, 6, 2, ""},
+	{"in_stock + product_id FROM products", types.Int32, 0, 0, ""},
+	{"in_stock + price FROM products", types.Decimal, 11, 2, ""},
+	{"in_stock * weight FROM products", types.Float64, 0, 0, ""},
 }
 
 func TestARealOrAFloatHasTheTypeSQLServerGivesIt(t *testing.T) {

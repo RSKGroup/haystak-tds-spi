@@ -230,6 +230,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		return row[i], nil
 	case tds.ValBinary:
+		ve = arithCast(ve, env)
 		l, err := evalValue(idx, row, ve.Left, env)
 		if err != nil {
 			return nil, err
@@ -1024,6 +1025,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 	case tds.ValBinary:
 		lt := exprType(ve.Left, cols, idx)
 		rt := exprType(ve.Right, cols, idx)
+		if arithOp(ve.Op) && (lt.Kind == types.Bool || lt.Kind == types.String || rt.Kind == types.Bool || rt.Kind == types.String) {
+			if c := arithCast(ve, &Env{srcCols: cols, srcIdx: idx, plans: &typePlans{}}); c != ve {
+				return exprType(c, cols, idx)
+			}
+		}
 		if t, ok := moneyBinaryType(ve.Op, moneySide(ve.Left, lt), moneySide(ve.Right, rt)); ok {
 			return t
 		}

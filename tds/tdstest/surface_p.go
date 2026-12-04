@@ -13,6 +13,7 @@ func init() {
 	mathCases = append(mathCases, mathSurfaceCases...)
 	conversionCases = append(conversionCases, nameSurfaceCases...)
 	conversionCases = append(conversionCases, realSurfaceCases...)
+	conversionCases = append(conversionCases, bitTextSurfaceCases...)
 }
 
 // The surface cases of release 1.9.40.5's values, types and functions (the 1298 and later units of the SQL gateway's value rules).
@@ -219,4 +220,41 @@ var realSurfaceCases = []Case{
 	{Name: "real/a-derived-table-keeps-the-real", SQL: "SELECT level FROM (SELECT level FROM readings) t", Check: wantType(types.Float64, "real")},
 	{Name: "real/a-set-operation-with-a-whole-number-is-a-real", SQL: "SELECT CAST(0.1 AS real) UNION ALL SELECT 1", Check: wantType(types.Float64, "real")},
 	{Name: "real/FORMAT-has-seven-digits", SQL: "SELECT FORMAT(CAST(1234.5678 AS real), 'N7')", Want: []any{"1,234.5680000"}},
+}
+
+// A bit or a text beside a number is read as that number's type, and two bits, a bit beside a text, and two texts under - * / are errors 402 and 8117.
+var bitTextSurfaceCases = []Case{
+	{Name: "bit-text/a-bit-plus-a-tinyint", SQL: "SELECT CAST(1 AS bit) + CAST(5 AS tinyint)", Want: []any{6}},
+	{Name: "bit-text/a-bit-plus-a-tinyint-type", SQL: "SELECT CAST(1 AS bit) + CAST(5 AS tinyint)", Check: wantType(types.Int8, "")},
+	{Name: "bit-text/a-bit-minus-a-tinyint-is-8115", SQL: "SELECT CAST(1 AS bit) - CAST(5 AS tinyint)", WantError: "Arithmetic overflow error converting expression to data type tinyint."},
+	{Name: "bit-text/a-bit-plus-a-decimal", SQL: "SELECT CAST(1 AS bit) + CAST(1.5 AS decimal(5,2))", Want: []any{"2.50"}},
+	{Name: "bit-text/a-bit-over-a-decimal", SQL: "SELECT CAST(1 AS bit) / CAST(1.5 AS decimal(5,2))", Want: []any{"0.66666666"}},
+	{Name: "bit-text/a-bit-plus-a-real-type", SQL: "SELECT CAST(1 AS bit) + CAST(1.5 AS real)", Check: wantType(types.Float64, "real")},
+	{Name: "bit-text/a-bit-plus-a-bit-is-402", SQL: "SELECT CAST(1 AS bit) + CAST(1 AS bit)", WantError: "The data types bit and bit are incompatible in the add operator."},
+	{Name: "bit-text/a-bit-times-a-bit-is-8117", SQL: "SELECT CAST(1 AS bit) * CAST(1 AS bit)", WantError: "Operand data type bit is invalid for multiply operator."},
+	{Name: "bit-text/a-bit-minus-a-text-is-402", SQL: "SELECT CAST(1 AS bit) - '7'", WantError: "The data types bit and varchar are incompatible in the subtract operator."},
+	{Name: "bit-text/a-text-over-a-bit-is-8117", SQL: "SELECT '7' / CAST(1 AS bit)", WantError: "Operand data type varchar is invalid for divide operator."},
+	{Name: "bit-text/a-bit-plus-NULL-is-402", SQL: "SELECT CAST(1 AS bit) + NULL", WantError: "The data types bit and NULL are incompatible in the add operator."},
+	{Name: "bit-text/a-text-plus-an-int", SQL: "SELECT '7' + 5", Want: []any{12}},
+	{Name: "bit-text/an-int-minus-a-text", SQL: "SELECT 5 - '7'", Want: []any{-2}},
+	{Name: "bit-text/a-text-plus-an-int-type", SQL: "SELECT '7' + 5", Check: wantType(types.Int32, "")},
+	{Name: "bit-text/an-empty-text-is-zero", SQL: "SELECT 5 + ''", Want: []any{5}},
+	{Name: "bit-text/an-int-over-an-empty-text-is-8134", SQL: "SELECT 5 / ''", WantError: "Divide by zero error encountered."},
+	{Name: "bit-text/a-decimal-text-beside-an-int-is-245", SQL: "SELECT '1.5' + 5", WantError: "Conversion failed when converting the varchar value '1.5' to data type int."},
+	{Name: "bit-text/a-text-beside-a-bigint-is-8114", SQL: "SELECT 'abc' + CAST(5 AS bigint)", WantError: "Error converting data type varchar to bigint."},
+	{Name: "bit-text/a-text-beside-a-float", SQL: "SELECT '7' + CAST(1.5 AS float)", Want: []any{8.5}},
+	{Name: "bit-text/a-text-beside-a-tinyint-names-tinyint", SQL: "SELECT 'abc' + CAST(5 AS tinyint)", WantError: "Conversion failed when converting the varchar value 'abc' to data type tinyint."},
+	{Name: "bit-text/a-text-beside-a-NULL-int-is-still-converted", SQL: "SELECT 'abc' + CAST(NULL AS int)", WantError: "Conversion failed when converting the varchar value 'abc' to data type int."},
+	{Name: "bit-text/two-texts-plus-join", SQL: "SELECT '7' + '7'", Want: []any{"77"}},
+	{Name: "bit-text/two-texts-minus-is-402", SQL: "SELECT '7' - '7'", WantError: "The data types varchar and varchar are incompatible in the subtract operator."},
+	{Name: "bit-text/two-texts-times-is-8117", SQL: "SELECT '7' * N'7'", WantError: "Operand data type varchar is invalid for multiply operator."},
+	{Name: "bit-text/a-text-minus-NULL-is-402", SQL: "SELECT '7' - NULL", WantError: "The data types varchar and NULL are incompatible in the subtract operator."},
+	{Name: "bit-text/a-text-plus-NULL-is-NULL", SQL: "SELECT '7' + NULL", Want: []any{nil}},
+	{Name: "bit-text/a-stored-bit-plus-an-int", SQL: "SELECT in_stock + product_id FROM products WHERE product_id = 2", Want: []any{2}},
+	{Name: "bit-text/a-stored-bit-plus-a-decimal", SQL: "SELECT in_stock + price FROM products WHERE product_id = 1", Want: []any{"10.99"}},
+	{Name: "bit-text/a-stored-bit-times-a-float", SQL: "SELECT in_stock * weight FROM products WHERE product_id = 1", Want: []any{1.5}},
+	{Name: "bit-text/a-stored-bit-in-a-WHERE", SQL: "SELECT product_id FROM products WHERE in_stock + 1 = 2", Want: []any{1}},
+	{Name: "bit-text/a-stored-bit-plus-a-bit-is-402", SQL: "SELECT in_stock + in_stock FROM products", WantError: "The data types bit and bit are incompatible in the add operator."},
+	{Name: "bit-text/a-stored-text-times-a-stored-text-is-8117", SQL: "SELECT sku * name FROM products", WantError: "Operand data type nvarchar is invalid for multiply operator."},
+	{Name: "bit-text/a-stored-bit-minus-a-stored-text-is-402", SQL: "SELECT in_stock - sku FROM products", WantError: "The data types bit and nvarchar are incompatible in the subtract operator."},
 }
