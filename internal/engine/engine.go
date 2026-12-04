@@ -408,7 +408,14 @@ func runParsed(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			return qe.ExecuteQuery(ctx, q)
 		}
 	}
-	if caps.Aggregate && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q) {
+	pushAgg := caps.Aggregate && len(q.Joins) == 0 && q.FromSub == nil && len(q.GroupingSets) == 0 && len(q.GroupExprs) == 0 && !exec.HasDistinctAgg(q) && exec.IsAggregate(q)
+	if pushAgg {
+		var err error
+		if pushAgg, err = exec.PushableOrderBy(q); err != nil {
+			return nil, err
+		}
+	}
+	if pushAgg {
 		if agg, ok := b.(tds.Aggregator); ok {
 			rows, err := agg.Aggregate(ctx, q)
 			if err == nil {

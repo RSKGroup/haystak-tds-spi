@@ -165,6 +165,11 @@ func staticChecks(q *tds.Query, env *Env) error {
 	if err := windowPlacement(q); err != nil {
 		return err
 	}
+	if isAggregate(q) {
+		if err := aggOrderError(q, env); err != nil {
+			return err
+		}
+	}
 	var walk func(*tds.ValueExpr) error
 	var walkExpr func(*tds.Expr) error
 	walk = func(ve *tds.ValueExpr) error {

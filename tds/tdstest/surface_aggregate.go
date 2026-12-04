@@ -45,4 +45,8 @@ var aggregateCases = []Case{
 	{Name: "agg/sum-of-a-bigint-past-a-bigint-overflows", SQL: "SELECT SUM(x) FROM (VALUES (CAST(9223372036854775807 AS bigint)), (CAST(1 AS bigint))) v(x)", WantError: "Arithmetic overflow error converting expression to data type bigint."},
 	{Name: "agg/sum-of-an-int-times-a-number-past-an-int-overflows", SQL: "SELECT SUM(x) * 1000000000 FROM (VALUES (CAST(5 AS int)), (CAST(8 AS int))) v(x)", WantError: "Arithmetic overflow error converting expression to data type int."},
 	{Name: "agg/count-beside-a-decimal-counts-an-int", SQL: "SELECT COUNT(*) * 1.0 FROM sys.types", Check: checks(wantDecimal(13, 1), firstCol("20.0"))},
+	{Name: "agg/order-by-a-column-outside-an-aggregate-is-8127", SQL: "SELECT COUNT(*) AS c FROM (VALUES (1), (2)) v(n) ORDER BY n", WantError: "Column \"v.n\" is invalid in the ORDER BY clause because it is not contained in either an aggregate function or the GROUP BY clause."},
+	{Name: "agg/order-by-a-column-outside-the-group-by-is-8127", SQL: "SELECT n, COUNT(*) AS c FROM (VALUES (1, 5), (2, 6), (2, 7)) v(n, m) GROUP BY n ORDER BY m", WantError: "Column \"v.m\" is invalid in the ORDER BY clause because it is not contained in either an aggregate function or the GROUP BY clause."},
+	{Name: "agg/order-by-a-position-past-the-list-is-108", SQL: "SELECT COUNT(*) AS c FROM (VALUES (1), (2)) v(n) ORDER BY 2", WantError: "The ORDER BY position number 2 is out of range of the number of items in the select list."},
+	{Name: "agg/order-by-an-alias-and-a-group-column", SQL: "SELECT TOP 1 n, COUNT(*) AS c FROM (VALUES (1), (2), (2)) v(n) GROUP BY n ORDER BY c DESC, n", Want: []any{2, 2}},
 }
