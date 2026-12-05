@@ -11,6 +11,19 @@ import (
 
 func init() {
 	datetimeCases = append(datetimeCases, fromPartsSurfaceCases...)
+	stringCases = append(stringCases, isNumericSurfaceCases...)
+}
+
+// The surface cases of ISNUMERIC (1391): the answer for a number, a word, a currency, an exponent and a NULL, the type, and the error 8116 of a date.
+var isNumericSurfaceCases = []Case{
+	{Element: "func:ISNUMERIC", SQL: "SELECT ISNUMERIC('123')", Want: []any{1}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/a-word-is-0", SQL: "SELECT ISNUMERIC('abc')", Want: []any{0}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/a-currency-with-a-comma-is-1", SQL: "SELECT ISNUMERIC('$1,000')", Want: []any{1}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/an-exponent-is-1", SQL: "SELECT ISNUMERIC('1e5')", Want: []any{1}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/an-empty-text-is-0", SQL: "SELECT ISNUMERIC('')", Want: []any{0}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/NULL-is-0", SQL: "SELECT ISNUMERIC(NULL)", Want: []any{0}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/is-an-int", SQL: "SELECT ISNUMERIC('1')", Check: wantType(types.Int32, ""), Want: []any{1}},
+	{Element: "func:ISNUMERIC", Name: "ISNUMERIC/a-date-is-8116", SQL: "SELECT ISNUMERIC(CAST('2026-03-06' AS date))", WantError: "Argument data type date is invalid for argument 1 of isnumeric function."},
 }
 
 // The surface cases of the date and time construction functions (1376): the value, the type and the error 289 of each.
