@@ -458,7 +458,7 @@ type Env struct {
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)
-	ObjectKind func(int64) (string, bool)        // "U"/"V"/"P"/"FN"/"TR" by object id
+	ObjectProp func(int64, string) (int64, bool) // OBJECTPROPERTY by object id and property, false where SQL Server answers NULL
 	RoutineDef func(int64) (string, bool)        // CREATE text by object id (OBJECT_DEFINITION)
 	CurrentDB  string
 	SPID       int            // @@SPID; 0 = no session

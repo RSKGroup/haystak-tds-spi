@@ -691,7 +691,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
 			env.ObjectName, env.DBName = exec.CatalogResolvers(schema, rts, dbs)
-			env.Table, env.ObjectKind = exec.CatalogObjects(schema, rts)
+			env.Table, env.ObjectProp = exec.CatalogObjects(schema), exec.CatalogObjectProps(schema, rts)
 			env.RoutineDef = exec.RoutineDefs(rts)
 		}
 	}

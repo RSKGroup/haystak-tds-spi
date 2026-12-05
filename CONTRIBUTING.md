@@ -29,7 +29,7 @@ all it takes. Keep groups cohesive; split a file once it gets large.
 Three things take more than a registration:
 
 - **Catalog scalars that need the live schema** (`COL_NAME`, `OBJECTPROPERTY`, …): add a case in
-  `internal/exec/value.go`'s `evalFunc` keyed off the query `Env` (built by `CatalogObjects`), and add the
+  `internal/exec/value.go`'s `evalFunc` keyed off the query `Env` (built by `CatalogObjects` and `CatalogObjectProps`), and add the
   name to `envScalars` there; the registry has no catalog access. These resolve in SELECT/ORDER BY only.
 - **Parser-backed functions**: reserved-keyword names (`LEFT`/`RIGHT`), datepart keywords
   (`DATEADD`/`DATEPART`), `IIF`, and `TRY_CAST`/`TRY_CONVERT` need a case in `internal/tsql/parser.go`.
