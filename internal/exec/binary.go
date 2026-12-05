@@ -29,10 +29,13 @@ const maxBinary = 8000
 
 func isBytes(t types.Type) bool { return t.Kind == types.Bytes }
 
-// binaryTypeName is "binary" for a fixed binary and "varbinary" for any other binary type.
+// binaryTypeName is "binary" for a fixed binary, "varbinary(max)" for a max one and "varbinary" for any other binary type.
 func binaryTypeName(t types.Type) string {
 	if strings.EqualFold(t.Name, "binary") {
 		return "binary"
+	}
+	if t.MaxLen == binaryMax {
+		return "varbinary(max)"
 	}
 	return "varbinary"
 }

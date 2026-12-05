@@ -87,13 +87,39 @@ func TestARealAsTextIsSixDigitsInTheStyleOfTheCLibrary(t *testing.T) {
 		{"style 126 is style 1", r(1234.5678), 126, "1.2345677e+003", true},
 		{"style 2", r(1234.5678), 2, "1.234567749023438e+003", true},
 		{"style 3", r(1234.5678), 3, "1.2345677490234375e+003", true},
-		{"a style it does not know", r(1.5), 4, "", false},
+		{"a style it does not know is style 0", r(1234.5678), 4, "1234.57", true},
+		{"a style of 100 is style 0", r(1234.5678), 100, "1234.57", true},
 		{"not a number", math.NaN(), 0, "", false},
 		{"an infinity", math.Inf(1), 0, "", false},
 	} {
-		got, ok := realText(c.v, c.style)
+		got, ok := realText(c.v, c.style, true)
 		if got != c.want || ok != c.ok {
 			t.Errorf("%s: %q %v, want %q %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestAFloatAsTextIsSixDigitsAndStyle126IsStyle2(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		v     float64
+		style int
+		want  string
+	}{
+		{"six digits", 1234.5678, 0, "1234.57"},
+		{"no style is style 0", 1234.5678, -1, "1234.57"},
+		{"a big float goes scientific", 1e10, 0, "1e+010"},
+		{"a small float goes scientific", 1e-5, 0, "1e-005"},
+		{"a three-digit exponent", 1e100, 0, "1e+100"},
+		{"style 1", 1234.5678, 1, "1.2345678e+003"},
+		{"style 2", 1234.5678, 2, "1.234567800000000e+003"},
+		{"style 3", 1234.5678, 3, "1.2345678000000000e+003"},
+		{"style 126 is style 2", 1234.5678, 126, "1.234567800000000e+003"},
+		{"a style it does not know is style 0", 123456.789, 121, "123457"},
+	} {
+		got, ok := realText(c.v, c.style, false)
+		if got != c.want || !ok {
+			t.Errorf("%s: %q %v, want %q", c.name, got, ok, c.want)
 		}
 	}
 }

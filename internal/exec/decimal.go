@@ -242,6 +242,9 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		if len(ve.Args) == 0 {
 			return 0, 0, false, false
 		}
+		if roundNullLength(ve) {
+			return 0, 0, false, false
+		}
 		if m, isMoney := moneyFunctionType(ve.Func, t(ve.Args[0])); isMoney {
 			return m.Precision, m.Scale, true, true
 		}

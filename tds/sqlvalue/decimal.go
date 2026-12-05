@@ -6,7 +6,6 @@ package sqlvalue
 import (
 	"math"
 	"math/big"
-	"strconv"
 	"strings"
 )
 
@@ -183,11 +182,7 @@ func (d Decimal) Pow(y float64) (Decimal, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return Decimal{}, ErrDecimalOverflow
 	}
-	r, ok := new(big.Rat).SetString(strconv.FormatFloat(f, 'f', -1, 64))
-	if !ok {
-		return Decimal{}, ErrDecimalOverflow
-	}
-	return CastRat(r, MaxPrecision, d.scale)
+	return CastRat(new(big.Rat).SetFloat64(f), MaxPrecision, d.scale)
 }
 
 // fitted is unscaled as numeric(prec, scale), or ErrDecimalOverflow where it needs more than prec digits.
