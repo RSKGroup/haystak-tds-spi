@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.20.0 - 2026-12-05
 
 **A percentile fraction that is NULL or outside 0 to 1 is Msg 8727 (1496).** `PERCENTILE_CONT(5) WITHIN GROUP (ORDER BY n) OVER ()` stopped with `Msg 0 internal error: runtime error: index out of range [15] with length 4` (a negative fraction and `1.0000001` the same), and `PERCENTILE_DISC` of those fractions answered the smallest or the largest value; SQL Server stops with Msg 8727 `Input parameter of percentile function is outside of range [0, 1].` (class 16, state 1) before any row, for NULL as well, and the gateway now does. The fraction is a constant read as a float as SQL Server reads it: a text (`'0.5'` is 0.5, `'abc'` is Msg 8114, `'1e999'` Msg 8115), a bit, a money, a decimal, a variable and a constant expression (`0.25 * 2`, `ISNULL(NULL, 0.5)`) were all read as 0 and now answer by their value; a fraction that reads a column is Msg 8726 `Input parameter of PERCENTILE_CONT function must be a constant.` (SQL Server raises it when the statement compiles, the gateway when a row is read). An input of no row raises none, as in SQL Server. 385 statements and 39 fractions (each in four statements) read from SQL Server 2022 are cases of the suite.
 
