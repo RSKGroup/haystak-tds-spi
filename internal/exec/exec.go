@@ -656,6 +656,9 @@ func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Pred
 	return out, nil
 }
 
+// Like is T-SQL's LIKE under the default case-insensitive collation, as a catalog procedure reads a name pattern.
+func Like(s, pattern string) bool { return likeMatch(s, pattern, false, 0) }
+
 // likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none).
 func likeMatch(s, pattern string, exact bool, esc rune) bool {
 	if !exact {

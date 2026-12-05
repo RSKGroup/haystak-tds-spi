@@ -271,7 +271,11 @@ func referentialConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]an
 	return cols, rows
 }
 
-// referencedKeyName is the name of the unique key a foreign key refers to: the primary key or unique constraint over the referenced columns.
+// ReferencedKeyName is the name of the unique key a foreign key refers to: the primary key or unique constraint over the referenced columns.
+func ReferencedKeyName(ref catalog.Table, fk catalog.ForeignKey) string {
+	return referencedKeyName(ref, fk)
+}
+
 func referencedKeyName(ref catalog.Table, fk catalog.ForeignKey) string {
 	for _, ix := range exec.TableIndexes(ref) {
 		if (ix.Primary || ix.Unique) && len(ix.Columns) == len(fk.RefColumns) {
