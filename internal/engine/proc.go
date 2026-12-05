@@ -27,13 +27,10 @@ var procDispatch = map[string]procFunc{
 		return spDatabases(ctx, b)
 	},
 	"sp_tables":            spTables,
-	"sp_columns":           spColumns,
-	"sp_columns_90":        spColumns,
 	"sp_helptext":          spHelptext,
 	"sp_help":              spHelp,
 	"sp_pkeys":             spPkeys,
 	"sp_fkeys":             spFkeys,
-	"sp_statistics":        spStatistics,
 	"sp_special_columns":   spSpecialColumns,
 	"sp_stored_procedures": spStoredProcedures,
 	"sp_sproc_columns":     spSprocColumns,
@@ -72,6 +69,9 @@ func spWho(ctx context.Context, _ tds.Backend, _ []procArg) (tds.Rows, bool, err
 // Registered in init, not the literal, to break the cycle spExecuteSQL -> queryOne -> execProc -> procDispatch.
 func init() {
 	procDispatch["sp_executesql"] = spExecuteSQL
+	procDispatch["sp_columns"] = spColumns
+	procDispatch["sp_statistics"] = spStatistics
+	procDispatch["sp_columns_90"] = spColumns90
 	procDispatch["xp_msver"] = xpMsver
 	// Registry reads: a missing key returns nothing in SQL Server, so a no-op lets SMO fall back to defaults.
 	procDispatch["xp_instance_regread"] = xpRegreadNoop
@@ -416,67 +416,6 @@ func spDatabases(ctx context.Context, b tds.Backend) (tds.Rows, bool, error) {
 	return rs, true, err
 }
 
-func spTables(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	namePat := arg(args, "@table_name", 0)
-	qualifier := defaultQualifier(ctx, arg(args, "@table_qualifier", 2))
-	cols := []catalog.Column{sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"), str32("TABLE_TYPE"), nstr("REMARKS")}
-	var data [][]any
-	if !isSystemDB(qualifier) {
-		schema, _, err := introspectSchema(ctx, b, &tds.Query{Database: qualifier})
-		if err != nil {
-			return nil, true, err
-		}
-		for _, t := range schema.Tables {
-			if !matchLike(t.Name, namePat) {
-				continue
-			}
-			data = append(data, []any{catOf(t, qualifier), "dbo", t.Name, "TABLE", nil})
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{OrderBy: []tds.OrderItem{{Column: "TABLE_QUALIFIER"}, {Column: "TABLE_NAME"}}})
-	return rs, true, err
-}
-
-func spColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	tableName := arg(args, "@table_name", 0)
-	qualifier := defaultQualifier(ctx, arg(args, "@table_qualifier", 2))
-	colPat := arg(args, "@column_name", 3)
-	cols := []catalog.Column{
-		sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"), sn("COLUMN_NAME"),
-		in16("DATA_TYPE"), sn("TYPE_NAME"), in32("PRECISION"), in32("LENGTH"),
-		in16("SCALE"), in16("RADIX"), in16("NULLABLE"), nstr("REMARKS"),
-		nstr("COLUMN_DEF"), in16("SQL_DATA_TYPE"), in16("SQL_DATETIME_SUB"), in32("CHAR_OCTET_LENGTH"),
-		in32("ORDINAL_POSITION"), str32("IS_NULLABLE"),
-	}
-	var data [][]any
-	if !isSystemDB(qualifier) {
-		schema, _, err := introspectSchema(ctx, b, &tds.Query{Database: qualifier})
-		if err != nil {
-			return nil, true, err
-		}
-		for _, t := range schema.Tables {
-			if !strings.EqualFold(t.Name, tableName) {
-				continue
-			}
-			for i, c := range t.Columns {
-				if colPat != "" && !matchLike(c.Name, colPat) {
-					continue
-				}
-				odbc := odbcType(c.Type)
-				data = append(data, []any{
-					catOf(t, qualifier), "dbo", t.Name, c.Name,
-					odbc, infoschema.TypeName(c.Type), typePrecision(c.Type), typeLength(c.Type),
-					typeScale(c.Type), typeRadix(c.Type), nullableInt(c.Type), nil,
-					nil, odbc, nil, charOctetLen(c.Type),
-					int64(i + 1), yesNo(c.Type.Nullable),
-				})
-			}
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
 // spHelptext is the classic definition dump: one row per line of the object's reconstructed CREATE text.
 func spHelptext(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
 	name := unqualifyProc(arg(args, "@objname", 0))
@@ -546,95 +485,6 @@ func routineTypeLabel(k tds.RoutineKind) string {
 	default:
 		return "view"
 	}
-}
-
-// spPkeys is the ODBC/JDBC getPrimaryKeys backing proc: the PK columns of a table, in key order.
-func spPkeys(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	table := unqualifyProc(arg(args, "@table_name", 0))
-	qualifier := defaultQualifier(ctx, arg(args, "@table_qualifier", 2))
-	cols := []catalog.Column{sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"), sn("COLUMN_NAME"), in16("KEY_SEQ"), sn("PK_NAME")}
-	var data [][]any
-	if t, ok, err := findTable(ctx, b, qualifier, table); err != nil {
-		return nil, true, err
-	} else if ok {
-		for i, c := range t.PrimaryKey {
-			data = append(data, []any{catOf(t, qualifier), "dbo", t.Name, c, int64(i + 1), "PK_" + t.Name})
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
-// spFkeys is the getImportedKeys/getExportedKeys backing proc: FK column pairs, filtered by the PK
-// and/or FK table name.
-func spFkeys(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	pktable := unqualifyProc(arg(args, "@pktable_name", 0))
-	fktable := unqualifyProc(arg(args, "@fktable_name", 3))
-	qualifier := defaultQualifier(ctx, arg(args, "@fktable_qualifier", 5))
-	cols := []catalog.Column{
-		sn("PKTABLE_QUALIFIER"), sn("PKTABLE_OWNER"), sn("PKTABLE_NAME"), sn("PKCOLUMN_NAME"),
-		sn("FKTABLE_QUALIFIER"), sn("FKTABLE_OWNER"), sn("FKTABLE_NAME"), sn("FKCOLUMN_NAME"),
-		in16("KEY_SEQ"), in16("UPDATE_RULE"), in16("DELETE_RULE"), sn("FK_NAME"), sn("PK_NAME"), in16("DEFERRABILITY"),
-	}
-	var data [][]any
-	schema, _, err := introspectSchema(ctx, b, &tds.Query{Database: qualifier})
-	if err != nil {
-		return nil, true, err
-	}
-	for _, t := range schema.Tables {
-		if fktable != "" && !strings.EqualFold(t.Name, fktable) {
-			continue
-		}
-		for _, fk := range t.ForeignKeys {
-			if pktable != "" && !strings.EqualFold(fk.RefTable, pktable) {
-				continue
-			}
-			for k, c := range fk.Columns {
-				pkcol := ""
-				if k < len(fk.RefColumns) {
-					pkcol = fk.RefColumns[k]
-				}
-				data = append(data, []any{
-					qualifier, "dbo", fk.RefTable, pkcol, qualifier, "dbo", t.Name, c,
-					int64(k + 1), int64(1), int64(1), "FK_" + t.Name + "_" + fk.RefTable, "PK_" + fk.RefTable, int64(7),
-				})
-			}
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
-// spStatistics is the getIndexInfo backing proc: one row per index column.
-func spStatistics(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	table := unqualifyProc(arg(args, "@table_name", 0))
-	qualifier := defaultQualifier(ctx, arg(args, "@table_qualifier", 2))
-	cols := []catalog.Column{
-		sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"), in16("NON_UNIQUE"), sn("INDEX_QUALIFIER"),
-		sn("INDEX_NAME"), in16("TYPE"), in16("SEQ_IN_INDEX"), sn("COLUMN_NAME"), str32("COLLATION"),
-		in32("CARDINALITY"), in32("PAGES"), nstr("FILTER_CONDITION"),
-	}
-	var data [][]any
-	if t, ok, err := findTable(ctx, b, qualifier, table); err != nil {
-		return nil, true, err
-	} else if ok {
-		for _, ix := range sysviews.TableIndexes(t) {
-			nonUnique, typ := int64(1), int64(3)
-			if ix.Unique {
-				nonUnique = 0
-			}
-			if ix.Clustered {
-				typ = 1
-			}
-			for k, c := range ix.Columns {
-				data = append(data, []any{
-					catOf(t, qualifier), "dbo", t.Name, nonUnique, qualifier, ix.Name, typ, int64(k + 1), c, "A", nil, nil, nil,
-				})
-			}
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
 }
 
 // spSpecialColumns is the getBestRowIdentifier backing proc: the PK columns as the best row id.
@@ -1252,32 +1102,6 @@ func typeRadix(t types.Type) any {
 		return int64(10)
 	}
 	return nil
-}
-
-func charOctetLen(t types.Type) any {
-	switch declBase(t.Name) {
-	case "char", "varchar":
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen)
-		}
-		return nil
-	case "nchar", "nvarchar":
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen * 2)
-		}
-		return nil
-	}
-	if t.Kind == types.String && t.MaxLen > 0 {
-		return int64(t.MaxLen * 2)
-	}
-	return nil
-}
-
-func nullableInt(t types.Type) int64 {
-	if t.Nullable {
-		return 1
-	}
-	return 0
 }
 
 func yesNo(nullable bool) string {
