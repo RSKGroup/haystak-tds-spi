@@ -282,3 +282,29 @@ func TestAnUnqualifiedColumnOfOneTableNamesItAndOfAJoinNamesNone(t *testing.T) {
 		t.Error("a nil query gave a source")
 	}
 }
+
+func TestASourceIsNamedByTheTextTheFromWroteForItAndByItsPartsOnlyWhereThereIsNone(t *testing.T) {
+	cols := []catalog.Column{
+		{Name: "a.dt", Type: types.Type{Kind: types.Time, Name: "datetime"}},
+		{Name: "b.dt", Type: types.Type{Kind: types.Time, Name: "datetime"}},
+		{Name: "c.dt", Type: types.Type{Kind: types.Time, Name: "datetime"}},
+	}
+	idx := map[string]int{"a.dt": 0, "b.dt": 1, "c.dt": 2}
+	q := &tds.Query{
+		Database: "main", Schema: "dbo", Table: "items", Written: "main..items", FromAlias: "a",
+		Joins: []tds.Join{
+			{Database: "main", Schema: "dbo", Table: "orders", Written: "MAIN.dbo.Orders", Alias: "b"},
+			{Database: "main", Schema: "dbo", Table: "lines", Alias: "c"},
+		},
+	}
+	from := columnSource(q, cols, idx, "main")
+	for _, c := range []struct{ col, table string }{
+		{"a.dt", "main..items"},
+		{"b.dt", "MAIN.dbo.Orders"},
+		{"c.dt", "dbo.lines"},
+	} {
+		if table, _, ok := from(c.col); !ok || table != c.table {
+			t.Errorf("%s: got %q %v, want %q", c.col, table, ok, c.table)
+		}
+	}
+}
