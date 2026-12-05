@@ -3364,17 +3364,34 @@ func (p *parser) likeEscape() (rune, error) {
 	return r, nil
 }
 
-// boundValue keeps a literal BETWEEN bound in its literal form, an N'..' literal and an expression bound as an expression.
+// boundValue keeps a literal BETWEEN bound in its literal form, an N'..' literal, a float literal and an expression bound as an expression.
 func boundValue(ve *tds.ValueExpr) any {
+	if _, float := ve.Lit.(float64); float && ve.Dec == nil {
+		return ve
+	}
 	if ve.Kind == tds.ValLit && !ve.National {
 		return ve.Lit
 	}
 	return ve
 }
 
+// exponentAhead is whether the number at the current token, after a minus, is written with an exponent, which is a float where any other number with a point is a decimal.
+func (p *parser) exponentAhead() bool {
+	at := 0
+	if t := p.peek(); t.kind == tOp && t.text == "-" {
+		at = 1
+	}
+	t := p.peekN(at)
+	return t.kind == tNumber && isExponent(t.text)
+}
+
 // inMember reads an IN list member: a plain literal (a backend can push it) or an expression.
 func (p *parser) inMember() (any, *tds.ValueExpr, error) {
 	start := p.pos
+	if p.exponentAhead() {
+		ve, err := p.valueExpr()
+		return nil, ve, err // a float keeps its type as an expression, for a plain number is read as the decimal it was written
+	}
 	if v, err := p.literal(); err == nil {
 		if text, ok := v.(string); ok && p.peekIs("COLLATE") {
 			if err := p.collateOperand(&tds.ValueExpr{Kind: tds.ValLit, Lit: text}); err != nil {

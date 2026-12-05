@@ -131,3 +131,59 @@ func TestACastWrittenLikeAVariableButMalformedIsASyntaxError(t *testing.T) {
 		}
 	}
 }
+
+// A number written with an exponent is a float: in an IN list it is an expression that keeps its type and as a bound of a BETWEEN it is a literal that keeps it, where a number with a point is the decimal it was written as and stays the plain number it was.
+func TestAFloatLiteralInAnInListOrABetweenIsNotAPlainNumber(t *testing.T) {
+	for _, c := range []struct {
+		where string
+		plain bool
+	}{
+		{"id IN (0.1e0)", false},
+		{"id IN (-0.1e0, 1)", false},
+		{"id IN (1, 2e3)", false},
+		{"id IN (1E-1)", false},
+		{"id IN (0.1)", true},
+		{"id IN (-0.1, 5)", true},
+		{"id IN (1, 2)", true},
+	} {
+		q, err := Parse("SELECT id FROM t WHERE " + c.where)
+		if err != nil {
+			t.Fatalf("%s: %v", c.where, err)
+		}
+		plain := q.Where.Pred != nil && q.Where.Pred.Op == tds.OpIn
+		if plain != c.plain {
+			t.Errorf("%s: read as a list of plain numbers = %v, want %v", c.where, plain, c.plain)
+		}
+	}
+	for _, c := range []struct {
+		where string
+		float bool
+	}{
+		{"id BETWEEN 0.1e0 AND 0.2e0", true},
+		{"id BETWEEN 1 AND 2e0", true},
+		{"id BETWEEN 0.1 AND 0.2", false},
+		{"id BETWEEN 1 AND 2", false},
+	} {
+		q, err := Parse("SELECT id FROM t WHERE " + c.where)
+		if err != nil {
+			t.Fatalf("%s: %v", c.where, err)
+		}
+		ge, le := q.Where.And[0].Pred.Value, q.Where.And[1].Pred.Value
+		isFloat := func(v any) bool {
+			ve, ok := v.(*tds.ValueExpr)
+			if !ok {
+				return false
+			}
+			f, isF := ve.Lit.(float64)
+			return isF && ve.Dec == nil && f != 0
+		}
+		if got := isFloat(ge) || isFloat(le); got != c.float {
+			t.Errorf("%s: a float bound is held as an expression = %v, want %v (%#v %#v)", c.where, got, c.float, ge, le)
+		}
+		_, geExpr := ge.(*tds.ValueExpr)
+		_, leExpr := le.(*tds.ValueExpr)
+		if !c.float && (geExpr || leExpr) {
+			t.Errorf("%s: a plain number is held as an expression (%#v %#v)", c.where, ge, le)
+		}
+	}
+}
