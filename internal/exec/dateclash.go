@@ -355,7 +355,7 @@ func staticChecks(q *tds.Query, env *Env) error {
 	if err := walkExpr(q.Where); err != nil {
 		return err
 	}
-	if _, folded := foldLiterals(q.Where); !folded && q.Table != "" && !(q.LimitTop && q.Limit == 0 && q.LimitExpr == nil) {
+	if _, folded := foldLiterals(q.Where); !folded && q.Table != "" && (!q.LimitTop || q.Limit != 0 || q.LimitExpr != nil) {
 		if err := textLiteralClashes(q.Where, env); err != nil {
 			return err
 		}

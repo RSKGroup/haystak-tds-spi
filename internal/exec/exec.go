@@ -226,19 +226,6 @@ func dedupePaired(rows, src [][]any) ([][]any, [][]any) {
 	return out, from
 }
 
-func dedupe(rows [][]any) [][]any {
-	seen := make(map[string]bool, len(rows))
-	out := rows[:0]
-	for _, row := range rows {
-		k := fold.RowKey(row, nil)
-		if !seen[k] {
-			seen[k] = true
-			out = append(out, row)
-		}
-	}
-	return out
-}
-
 // Join nested-loops two materialized tables on the ON expr (INNER/LEFT/CROSS).
 func resolveCol(idx map[string]int, name string) (int, bool) {
 	if i, ok := idx[name]; ok {

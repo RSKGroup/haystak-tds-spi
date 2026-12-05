@@ -134,7 +134,7 @@ func (p *parser) queryBody() (*tds.Query, error) {
 	if err := p.optionClause(q); err != nil {
 		return nil, err
 	}
-	if p.peek().kind != tEOF && !(p.more && startsStatement(p.peek())) {
+	if p.peek().kind != tEOF && (!p.more || !startsStatement(p.peek())) {
 		return nil, p.syntaxNear()
 	}
 	if p.orderErr != nil {
@@ -277,8 +277,6 @@ func (p *parser) trailingOrder(q *tds.Query) (*tds.Query, error) {
 	}
 	return q, nil
 }
-
-func (p *parser) unionTail(q *tds.Query) error { return p.unionArms(q, false) }
 
 func (p *parser) unionArms(q *tds.Query, inParen bool) error {
 	for p.isKeyword("UNION") || p.isKeyword("INTERSECT") || p.isKeyword("EXCEPT") {
