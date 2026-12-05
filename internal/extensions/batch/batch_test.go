@@ -125,7 +125,16 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @r real = 0.1; SELECT @r", "SELECT CAST((0.1) AS real)"},
 		{"DECLARE @r REAL; SELECT @r", "SELECT CAST(NULL AS REAL)"},
 		{"DECLARE @r real = NULL; SET @r = 1234.5678; SELECT @r + 1", "SELECT CAST((1234.5678) AS real) + 1"},
-		{"DECLARE @f float = 0.1; SELECT @f", "SELECT 0.1"},
+		{"DECLARE @f float = 0.1; SELECT @f", "SELECT CAST((0.1) AS float)"},
+		{"DECLARE @d decimal(10,2) = 2.505; SELECT @d", "SELECT CAST((2.505) AS decimal(10,2))"},
+		{"DECLARE @n numeric(5,1) = 2.5; SELECT @n + 1", "SELECT CAST((2.5) AS numeric(5,1)) + 1"},
+		{"DECLARE @d decimal = 2; SELECT @d", "SELECT CAST((2) AS decimal)"},
+		{"DECLARE @m money = 2.50; SELECT @m", "SELECT CAST((2.50) AS money)"},
+		{"DECLARE @m smallmoney = -2.50; SELECT @m", "SELECT CAST((-2.50) AS smallmoney)"},
+		{"DECLARE @d decimal(10,2); SELECT @d", "SELECT CAST(NULL AS decimal(10,2))"},
+		{"DECLARE @d decimal(10,2) = 1; SET @d = @d + 1.5; SELECT @d", "SELECT CAST((CAST((1) AS decimal(10,2)) + 1.5) AS decimal(10,2))"},
+		{"DECLARE @i int = 12345; SELECT @i", "SELECT 12345"},
+		{"DECLARE @b bigint = 5; SELECT @b", "SELECT 5"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)

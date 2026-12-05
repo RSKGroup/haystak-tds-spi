@@ -15,10 +15,11 @@ import (
 type binder struct {
 	resolve func(string) (any, bool)
 	typeOf  func(string) (types.Type, bool) // the type of a column resolve reads; nil leaves the bound value as a bare literal
+	note    func(*tds.ValueExpr, string)    // told which enclosing column each bound literal stands for; nil leaves it unsaid
 }
 
 func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
-	return binder{resolve, typeOf}.query(sub, nil)
+	return binder{resolve, typeOf, nil}.query(sub, nil)
 }
 
 // isCorrelated reports whether sub reads any of the enclosing query's sources, anywhere inside it.
@@ -103,6 +104,9 @@ func (b binder) lit(col string, v any) *tds.ValueExpr {
 		if t, ok := b.typeOf(col); ok && t.Kind != types.Unknown {
 			ve.LitType = &t
 		}
+	}
+	if b.note != nil {
+		b.note(ve, col)
 	}
 	return ve
 }

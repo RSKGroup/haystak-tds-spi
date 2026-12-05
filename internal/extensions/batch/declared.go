@@ -24,7 +24,7 @@ func DeclaredTextType(typ string) (string, bool) {
 	return word + "(1)", true
 }
 
-// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier, a real, a bit or a date or time is a CAST to it, so it is typed.
+// fitDeclared fits a DECLARE/SET value to a declared text type: a literal is cut (char padded), anything else CAST; the value of a uniqueidentifier, a real, a bit, a decimal, a float, a money or a date or time is a CAST to it, so it is typed.
 func fitDeclared(value, typ string) string {
 	cast, ok := DeclaredTextType(typ)
 	v := strings.TrimSpace(value)
@@ -118,10 +118,10 @@ func typedNull(typ, textCast string, isText bool) string {
 	return "NULL"
 }
 
-// declaredTyped is a bit, a date or a time type, which a variable's value is cast to as it is bound so that it is read as that type.
+// declaredTyped is a bit, a date or a time type, a decimal, a float or a money, which a variable's value is cast to as it is bound so that it is read as that type; the whole numbers stay bare, for a filter on one is pushed to the store only as a literal.
 func declaredTyped(typ string) bool {
 	switch strings.ToUpper(firstWord(strings.ReplaceAll(strings.TrimSpace(typ), "(", " ("))) {
-	case "BIT", "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET":
+	case "BIT", "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "DECIMAL", "NUMERIC", "FLOAT", "MONEY", "SMALLMONEY":
 		return true
 	}
 	return false

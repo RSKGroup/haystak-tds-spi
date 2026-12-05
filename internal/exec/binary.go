@@ -392,7 +392,7 @@ func partnerFamily(ve *tds.ValueExpr, t types.Type, env *Env) (family, string, b
 	case moneyName(t) != "":
 		return famMoney, moneyName(t), true
 	case t.Kind == types.Decimal:
-		if ve.Kind == tds.ValLit {
+		if ve.Kind == tds.ValLit || namesNumeric(ve) {
 			return famNumeric, "numeric", true
 		}
 		return famNumeric, "decimal", true

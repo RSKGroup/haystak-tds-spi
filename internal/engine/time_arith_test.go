@@ -129,6 +129,40 @@ func TestASmalldatetimeBesideANumberReadsTheNumberAsASmalldatetime(t *testing.T)
 	}
 }
 
+func TestError260NamesTheTableAsTheFromWroteIt(t *testing.T) {
+	b := timeArithBackend(t)
+	cases := []struct{ sql, table string }{
+		{"SELECT at * 1 FROM ev", "ev"},
+		{"SELECT at * 1 FROM dbo.ev", "dbo.ev"},
+		{"SELECT at * 1 FROM DBO.ev", "DBO.ev"},
+		{"SELECT at * 1 FROM [dbo].[ev]", "dbo.ev"},
+		{"SELECT at * 1 FROM main.dbo.ev", "main.dbo.ev"},
+		{"SELECT at * 1 FROM main..ev", "main..ev"},
+		{"SELECT at * 1 FROM [main].[dbo].[ev]", "main.dbo.ev"},
+		{"SELECT at * 1 FROM Main.dbo.ev", "Main.dbo.ev"},
+		{"SELECT x.at * 1 FROM main.dbo.ev x", "main.dbo.ev"},
+		{"SELECT id FROM main.dbo.ev WHERE at * 1 > 1", "main.dbo.ev"},
+		{"SELECT 1 FROM main..ev ORDER BY at * 1", "main..ev"},
+		{"SELECT ABS(at) FROM main.dbo.ev", "main.dbo.ev"},
+		{"SELECT x.id FROM ev x JOIN main.dbo.ev y ON x.id = y.id WHERE y.at * 1 > 1", "main.dbo.ev"},
+		{"SELECT x.id FROM ev x JOIN main..ev y ON x.at * 1 = y.id", "ev"},
+		{"SELECT x.id FROM main..ev x JOIN ev y ON x.at * 1 = y.id", "main..ev"},
+		{"SELECT x.id FROM ev x JOIN [Main].[dbo].[ev] y ON x.id = y.id WHERE y.at * 1 > 1", "Main.dbo.ev"},
+	}
+	for _, c := range cases {
+		_, _, _, err := engine.NewSession(b, "main").Exec(context.Background(), c.sql)
+		to := "int"
+		if strings.Contains(c.sql, "ABS") {
+			to = "float"
+		}
+		want := "Disallowed implicit conversion from data type datetime to data type " + to + ", table '" + c.table + "', column 'at'. Use the CONVERT function to run this query."
+		var num interface{ SQLNumber() int }
+		if err == nil || !errors.As(err, &num) || num.SQLNumber() != 260 || err.Error() != want {
+			t.Errorf("%s: %v, want error 260 %q", c.sql, err, want)
+		}
+	}
+}
+
 func TestADatetimeColumnBesideANumberNamesItsTableInError260(t *testing.T) {
 	b := timeArithBackend(t)
 	cases := []struct {
