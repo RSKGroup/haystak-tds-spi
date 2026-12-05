@@ -109,7 +109,7 @@ func mathFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 		return nil, false, nil
 	}
 	for i, a := range args {
-		if a == nil && !(ve.Func == "ROUND" && i == 2) { // a NULL third argument of ROUND is no truncate
+		if a == nil && (ve.Func != "ROUND" || i != 2) { // a NULL third argument of ROUND is no truncate
 			return nil, true, nil
 		}
 	}
