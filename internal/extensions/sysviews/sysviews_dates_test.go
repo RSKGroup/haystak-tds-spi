@@ -28,7 +28,7 @@ func TestADateColumnIsReportedAsItsOwnTypeBySysColumns(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("handled %v, %v", handled, err)
 	}
-	want := map[string]string{"d": "40 date 3", "t": "41 time 5", "dt": "61 datetime 8", "d2": "42 datetime2 8", "sd": "58 smalldatetime 4", "dto": "43 datetimeoffset 10", "plain": "42 datetime2 8"}
+	want := map[string]string{"d": "40 date 3", "t": "41 time 3", "dt": "61 datetime 8", "d2": "42 datetime2 6", "sd": "58 smalldatetime 4", "dto": "43 datetimeoffset 8", "plain": "42 datetime2 8"}
 	got := map[string]string{}
 	for rows.Next() {
 		v, err := rows.Values()

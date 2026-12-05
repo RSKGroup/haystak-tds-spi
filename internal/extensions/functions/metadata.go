@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
@@ -24,14 +25,14 @@ func init() {
 	register("OBJECT_SCHEMA_NAME", func(a []any) any { return "dbo" })
 	register("TYPE_NAME", func(a []any) any {
 		if id, ok := argInt(a, 0); ok {
-			if n, ok := sysTypeNames[id]; ok {
+			if n, ok := systypes.NameOfUserID(id); ok {
 				return n
 			}
 		}
 		return nil
 	})
 	register("TYPE_ID", func(a []any) any {
-		if id, ok := typeIDByName[strings.ToLower(argStr(a, 0))]; ok {
+		if id, ok := systypes.UserIDOfName(argStr(a, 0)); ok {
 			return id
 		}
 		return nil
@@ -122,24 +123,6 @@ func argInt(a []any, i int) (int64, bool) {
 	}
 	return 0, false
 }
-
-// sysTypeNames reverses system_type_id → type name for TYPE_NAME (SQL Server's fixed system type ids).
-var sysTypeNames = map[int64]string{
-	34: "image", 35: "text", 36: "uniqueidentifier", 40: "date", 41: "time", 42: "datetime2", 43: "datetimeoffset",
-	48: "tinyint", 52: "smallint", 56: "int", 58: "smalldatetime", 59: "real", 60: "money", 61: "datetime",
-	62: "float", 98: "sql_variant", 99: "ntext", 104: "bit", 106: "decimal", 108: "numeric",
-	122: "smallmoney", 127: "bigint", 165: "varbinary", 167: "varchar", 173: "binary",
-	175: "char", 231: "nvarchar", 239: "nchar", 241: "xml",
-}
-
-// typeIDByName reverses sysTypeNames for TYPE_ID (name -> system_type_id).
-var typeIDByName = func() map[string]int64 {
-	m := make(map[string]int64, len(sysTypeNames))
-	for id, name := range sysTypeNames {
-		m[name] = id
-	}
-	return m
-}()
 
 // dbIDOf maps a database name to a stable non-zero id (system dbs keep their canonical ids).
 func dbIDOf(name string) int64 {
