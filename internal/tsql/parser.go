@@ -1020,7 +1020,7 @@ func (p *parser) orderOffset(q *tds.Query) error {
 	if p.isKeyword("OFFSET") {
 		p.next()
 		var unknown []error
-		n, err := p.rowCount(&unknown)
+		n, err := p.rowCountOrUnknown(&unknown, 10743, "The number of rows provided for a OFFSET clause must be an integer.")
 		if err != nil {
 			return err
 		}
@@ -1043,7 +1043,7 @@ func (p *parser) orderOffset(q *tds.Query) error {
 				return p.syntaxNear()
 			}
 			p.next()
-			m, err := p.rowCount(&unknown)
+			m, err := p.rowCountOrUnknown(&unknown, 1060, "The number of rows provided for a TOP or FETCH clauses row count parameter must be an integer.")
 			if err != nil {
 				return err
 			}
@@ -3548,14 +3548,14 @@ func bigWhole(text string, parseErr error) (any, error) {
 	return d, nil
 }
 
-// rowCount is the number of an OFFSET or a FETCH: a variable the batch layer left as a name is one no DECLARE made, which SQL Server answers with Msg 137 once the statement is read.
-func (p *parser) rowCount(unknown *[]error) (int, error) {
+// rowCountOrUnknown is rowCount, except that a variable the batch layer left as a name is one no DECLARE made, which SQL Server answers with Msg 137 once the statement is read.
+func (p *parser) rowCountOrUnknown(unknown *[]error, number int, message string) (int, error) {
 	if t := p.peek(); t.kind == tIdent && strings.HasPrefix(t.text, "@") && (!strings.HasPrefix(t.text, "@@") || !sysVar(t.text)) {
 		p.next()
 		*unknown = append(*unknown, &sqlError{137, "Must declare the scalar variable \"" + t.text + "\"."})
 		return 0, nil
 	}
-	return p.intLit()
+	return p.rowCount(number, message)
 }
 
 func (p *parser) holdUnknownVariables(errs []error) {
@@ -3579,6 +3579,30 @@ func (p *parser) intLit() (int, error) {
 	}
 	p.next()
 	return n, nil
+}
+
+// rowCount is the number of an OFFSET or a FETCH: a whole number, a number that is none (a point, an exponent or a hex literal, which SQL Server refuses as no integer), or the CAST of a literal that a variable was bound as, which is refused too unless its type is a whole number.
+func (p *parser) rowCount(number int, message string) (int, error) {
+	if t := p.peek(); t.kind == tNumber {
+		if _, err := strconv.Atoi(t.text); err != nil {
+			return 0, &sqlError{number, message}
+		}
+	}
+	if !p.peek().isWord("CAST") {
+		return p.intLit()
+	}
+	ve, err := p.primaryOperand()
+	if err != nil {
+		return 0, err
+	}
+	switch strings.ToUpper(ve.Cast) {
+	case "TINYINT", "SMALLINT", "INT", "BIGINT":
+		if n, ok := ve.Left.Lit.(int64); ok && ve.Left.Kind == tds.ValLit && ve.Left.Dec == nil && n >= 0 {
+			return int(n), nil
+		}
+		return 0, p.syntaxNear()
+	}
+	return 0, &sqlError{number, message}
 }
 
 func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {

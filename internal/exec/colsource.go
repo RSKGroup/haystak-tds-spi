@@ -21,7 +21,7 @@ func typingEnv(cols []catalog.Column, idx map[string]int) *Env {
 	}}
 }
 
-// sourceLabel is a table as the FROM wrote it, which is how error 260 names it; the database the session was in is left out, as the engine fills it in where the FROM names none.
+// sourceLabel is a table's name for error 260 where the statement kept no text of it: the database the session was in is left out, as the engine fills it in where the FROM names none.
 func sourceLabel(database, schema, table, current string) string {
 	switch {
 	case database != "" && !strings.EqualFold(database, current):
@@ -32,13 +32,18 @@ func sourceLabel(database, schema, table, current string) string {
 	return table
 }
 
-// columnSource is the table each column of q's FROM comes from as error 260 names it, with the column's own name: a table as the FROM wrote it (not its alias), a derived table by its alias; false where the source is none of those.
+// ColumnSource is columnSource for the engine, which names the table of a column of an enclosing query that a sub-select reads.
+func ColumnSource(q *tds.Query, cols []catalog.Column, idx map[string]int, current string) func(string) (string, string, bool) {
+	return columnSource(q, cols, idx, current)
+}
+
+// columnSource is the table each column of q's FROM comes from as error 260 names it, with the column's own name: a table by the text the FROM wrote for it (not its alias), a derived table by its alias; false where the source is none of those.
 func columnSource(q *tds.Query, cols []catalog.Column, idx map[string]int, current string) func(string) (string, string, bool) {
 	if q == nil {
 		return nil
 	}
 	labels := map[string]string{}
-	add := func(alias, database, schema, table string, derived bool) {
+	add := func(alias, database, schema, table, written string, derived bool) {
 		switch {
 		case derived && alias != "":
 			labels[strings.ToLower(alias)] = alias
@@ -47,12 +52,15 @@ func columnSource(q *tds.Query, cols []catalog.Column, idx map[string]int, curre
 			if key == "" {
 				key = table
 			}
-			labels[strings.ToLower(key)] = sourceLabel(database, schema, table, current)
+			if written == "" {
+				written = sourceLabel(database, schema, table, current)
+			}
+			labels[strings.ToLower(key)] = written
 		}
 	}
-	add(q.FromAlias, q.Database, q.Schema, q.Table, q.FromSub != nil)
+	add(q.FromAlias, q.Database, q.Schema, q.Table, q.Written, q.FromSub != nil)
 	for _, j := range q.Joins {
-		add(j.Alias, j.Database, j.Schema, j.Table, j.FromSub != nil)
+		add(j.Alias, j.Database, j.Schema, j.Table, j.Written, j.FromSub != nil)
 	}
 	return func(col string) (string, string, bool) {
 		i, ok := resolveCol(idx, col)

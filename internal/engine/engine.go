@@ -688,7 +688,7 @@ func currentSPID(ctx context.Context) int {
 }
 
 func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn) *exec.Env {
-	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx)}
+	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -794,9 +794,10 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubFn {
 	quals := sourceQuals(q, false)
 	return func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error) {
-		bound := bindOuter(sub, rowResolver(outerRow, idx, quals, joined), rowTyper(cols, idx, joined))
+		runCtx, note := noteOuterColumns(ctx, q, cols, idx)
+		bound := binder{rowResolver(outerRow, idx, quals, joined), rowTyper(cols, idx, joined), note}.query(sub, nil)
 		before := pendingOf(ctx)
-		_, data, err := runMaterialize(ctx, b, bound)
+		_, data, err := runMaterialize(runCtx(), b, bound)
 		if err == nil {
 			err = settleSub(ctx, before, false)
 		}
@@ -1156,7 +1157,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			if err := fromClash(ctx, q, ji+2); err != nil {
 				return nil, err
 			}
-			cols, rows, err = applyJoin(ctx, b, cols, rows, j, jAlias)
+			cols, rows, err = applyJoin(ctx, b, q, cols, rows, j, jAlias)
 			if err != nil {
 				return nil, err
 			}
@@ -1365,7 +1366,7 @@ func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.C
 
 // applyJoin evaluates CROSS/OUTER APPLY: the right side is materialized once per left row, bound to that
 // row's columns. CROSS APPLY drops a left row with no right rows; OUTER APPLY keeps it with right NULLs.
-func applyJoin(ctx context.Context, b tds.Backend, lcols []catalog.Column, lrows [][]any, j tds.Join, jAlias string) ([]catalog.Column, [][]any, error) {
+func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog.Column, lrows [][]any, j tds.Join, jAlias string) ([]catalog.Column, [][]any, error) {
 	leftIdx := leftColIndex(lcols)
 	var rcols []catalog.Column
 	var out [][]any
@@ -1375,7 +1376,7 @@ func applyJoin(ctx context.Context, b tds.Backend, lcols []catalog.Column, lrows
 		if err := cancelled(ctx, "apply "+j.Table); err != nil {
 			return nil, nil, err
 		}
-		brcols, brrows, err := applyRight(ctx, b, j, lr, lcols, leftIdx)
+		brcols, brrows, err := applyRight(ctx, b, q, j, lr, lcols, leftIdx)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1390,7 +1391,7 @@ func applyJoin(ctx context.Context, b tds.Backend, lcols []catalog.Column, lrows
 		}
 	}
 	if rcols == nil {
-		if brcols, _, err := applyRight(ctx, b, j, nil, lcols, leftIdx); err == nil {
+		if brcols, _, err := applyRight(ctx, b, q, j, nil, lcols, leftIdx); err == nil {
 			rcols = qualify(brcols, jAlias)
 		}
 	}
@@ -1400,15 +1401,17 @@ func applyJoin(ctx context.Context, b tds.Backend, lcols []catalog.Column, lrows
 	return append(append([]catalog.Column{}, lcols...), rcols...), out, nil
 }
 
-func applyRight(ctx context.Context, b tds.Backend, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int) ([]catalog.Column, [][]any, error) {
+func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int) ([]catalog.Column, [][]any, error) {
 	resolve := leftRowResolver(lr, leftIdx)
 	switch {
 	case j.FromValues != nil:
 		return exec.EvalValues(lcols, lr, j.FromValues.Columns, j.FromValues.Rows)
 	case j.FromSub != nil:
-		return runMaterialize(ctx, b, bindOuter(j.FromSub, resolve, leftTyper(lcols, leftIdx)))
+		runCtx, note := noteOuterColumns(ctx, q, lcols, leftIdx)
+		bound := binder{resolve, leftTyper(lcols, leftIdx), note}.query(j.FromSub, nil)
+		return runMaterialize(runCtx(), b, bound)
 	case j.FromFunc != nil:
-		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve, nil}.vals(j.FromFunc.Args, nil))
+		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve, nil, nil}.vals(j.FromFunc.Args, nil))
 	}
 	return nil, nil, fmt.Errorf("engine: APPLY requires a subquery or table-valued function")
 }
