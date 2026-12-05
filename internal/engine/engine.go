@@ -1125,7 +1125,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			where = nullRejecting(where)
 		}
 		cols, rows, err = scanJoinSide(ctx, b, &tds.Query{
-			Database: q.Database, Schema: q.Schema, Table: q.Table, Written: q.Written, Where: where,
+			Database: q.Database, Schema: q.Schema, Table: q.Table, Written: q.Written, FromAlias: fromAlias, Where: where,
 		})
 	}
 	if err != nil {
@@ -1175,7 +1175,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 				}
 			}
 			rcols, rrows, err = scanJoinSide(ctx, b, &tds.Query{
-				Database: j.Database, Schema: j.Schema, Table: j.Table, Written: j.Written, Where: where,
+				Database: j.Database, Schema: j.Schema, Table: j.Table, Written: j.Written, FromAlias: jAlias, Where: where,
 			})
 		}
 		if err != nil {
