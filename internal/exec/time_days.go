@@ -92,6 +92,19 @@ func timeNumberList(env *Env, p *tds.Predicate, v any, list []any) ([]any, error
 	return out, nil
 }
 
+// timeNumberLeft reads a number beside the list of a sub-select of datetimes or smalldatetimes as the date it counts days to, which SQL Server does for each value the sub-select answers that is not NULL, so a list of none is no error.
+func timeNumberLeft(env *Env, p *tds.Predicate, v any, list []any) (any, error) {
+	if !isNumberValue(v) {
+		return v, nil
+	}
+	t, _ := subLeftType(env, p, list)
+	name := datetimeName(t)
+	if name == "" {
+		return v, nil
+	}
+	return numberAsDatetime(env, name, v, nil)
+}
+
 // constantNumber is the value of an operand SQL Server folds when it compiles the statement, if that is a number.
 func constantNumber(ve *tds.ValueExpr, env *Env) (any, bool) {
 	if ve == nil || !isConstOrderExpr(ve, env) {
@@ -103,14 +116,11 @@ func constantNumber(ve *tds.ValueExpr, env *Env) (any, bool) {
 
 // timeDaysClash is the error 8115 of a comparison with a datetime or a smalldatetime on one side and a constant number past the type on the other, which SQL Server reads when it compiles the statement, so a table with no row raises it too.
 func timeDaysClash(p *tds.Predicate, env *Env) error {
-	if compareVerb(p.Op) == "" && p.Op != tds.OpIn {
+	items, ok := predItems(p, env)
+	if !ok {
 		return nil
 	}
 	left := sideExpr(p.LeftExpr, p.Column)
-	items := []any{p.Value}
-	if p.Op == tds.OpIn {
-		items, _ = p.Value.([]any)
-	}
 	for _, it := range items {
 		right := timeOperand(it)
 		if right == nil {

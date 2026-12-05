@@ -28,6 +28,7 @@ type typePlans struct {
 	money sync.Map // an operation with a money side by expression: the money it answers
 	math  sync.Map // a math function by expression: the type of its first argument and the type it answers
 	arith sync.Map // a + - * / by expression: itself, or the same with its bit or text side cast to the number beside it
+	subs  sync.Map // a correlated IN, ANY or ALL by predicate: the type of the column its sub-select answers
 }
 
 type plannedType struct {

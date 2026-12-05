@@ -534,35 +534,14 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if err != nil {
 			return truthFalse, err
 		}
-		if vals, err = timeNumberList(env, p, v, vals); err != nil {
-			return truthFalse, err
-		}
-		return inTruth(v, vals, p.CaseSensitive), nil
+		return inListTruth(env, p, v, vals)
 	}
 	switch p.Op {
 	case tds.OpIsNull, tds.OpIsNotNull:
 		return nullTruth(p.Op, v), nil
 	case tds.OpIn:
 		list, _ := p.Value.([]any)
-		if uuidOperandOf(env, p.LeftExpr, p.Column) {
-			return guidIn(v, list)
-		}
-		list, err := timeTextList(env, p, v, list)
-		if err != nil {
-			return truthFalse, err
-		}
-		if list, err = timeNumberList(env, p, v, list); err != nil {
-			return truthFalse, err
-		}
-		v, list, err := numberTextIn(env, p, v, list)
-		if err != nil {
-			return truthFalse, err
-		}
-		if t, ok := binaryNationalIn(env, p, v, list); ok {
-			return t, nil
-		}
-		v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
-		return inTruth(v, list, p.CaseSensitive), nil
+		return inListTruth(env, p, v, list)
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
@@ -593,6 +572,36 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 	}
 }
 
+// inListTruth is `v IN (list)` for the members of a list written out and the values of a sub-select, each read as SQL Server reads its type beside the left side.
+func inListTruth(env *Env, p *tds.Predicate, v any, list []any) (truth, error) {
+	if uuidOperandOf(env, p.LeftExpr, p.Column) {
+		return guidIn(v, list)
+	}
+	list, err := timeTextList(env, p, v, list)
+	if err != nil {
+		return truthFalse, err
+	}
+	if v, err = subTextLeft(env, p, v, list); err != nil {
+		return truthFalse, err
+	}
+	if v, err = timeNumberLeft(env, p, v, list); err != nil {
+		return truthFalse, err
+	}
+	v = subBinaryLeft(env, p, v, list)
+	if list, err = timeNumberList(env, p, v, list); err != nil {
+		return truthFalse, err
+	}
+	v, list, err = numberTextIn(env, p, v, list)
+	if err != nil {
+		return truthFalse, err
+	}
+	if t, ok := binaryNationalIn(env, p, v, list); ok {
+		return t, nil
+	}
+	v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
+	return inTruth(v, list, p.CaseSensitive), nil
+}
+
 // compareOperands is `v op rhs` for the left side and the right side of p once both are values, read as SQL Server reads their types.
 func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, error) {
 	lGUID, rGUID := uuidOperandOf(env, p.LeftExpr, p.Column), false
@@ -612,7 +621,7 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	if v, rhs, err = timeTextOperands(env, p, v, rhs); err != nil {
 		return truthFalse, err
 	}
-	if v, rhs, err = timeNumberValues(env, sideExpr(p.LeftExpr, p.Column), rightExpr(p), v, rhs); err != nil {
+	if v, rhs, err = timeNumberValues(env, sideExpr(p.LeftExpr, p.Column), rightOf(env, p), v, rhs); err != nil {
 		return truthFalse, err
 	}
 	if v, rhs, err = numberTextOperands(env, p, v, rhs); err != nil {

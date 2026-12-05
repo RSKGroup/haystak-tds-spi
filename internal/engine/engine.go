@@ -650,8 +650,10 @@ func resolveSubqueriesIn(ctx context.Context, b tds.Backend, e *tds.Expr, quals 
 			for _, row := range data {
 				vals = append(vals, row[0])
 			}
+			subType := exec.SubSelectType(p.Sub, cols[0].Type)
 			p.Value = vals
 			p.Sub = nil
+			p.SubType = &subType
 		default:
 			if err := resolveValueSubqueries(ctx, b, p.LeftExpr, quals); err != nil {
 				return err

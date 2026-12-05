@@ -44,14 +44,7 @@ func binaryNationalValues(l, r any, lNational, rNational bool) (any, any) {
 
 // binaryNationalOperands is binaryNationalValues for the two sides of a predicate, the right side read by the type of its expression.
 func binaryNationalOperands(env *Env, p *tds.Predicate, l, r any) (any, any) {
-	rNational := false
-	switch x := p.Value.(type) {
-	case *tds.ValueExpr:
-		rNational = isNationalType(env.typeOf(x))
-	case tds.ColRef:
-		rNational = isNationalType(env.predType(nil, x.Name))
-	}
-	return binaryNationalValues(l, r, isNationalType(env.predType(p.LeftExpr, p.Column)), rNational)
+	return binaryNationalValues(l, r, isNationalType(env.predType(p.LeftExpr, p.Column)), isNationalType(rightTypeOf(env, p)))
 }
 
 // listNational says member i of an IN list was written N'...'.
@@ -63,14 +56,15 @@ func listNational(p *tds.Predicate, i int) bool {
 func binaryNationalIn(env *Env, p *tds.Predicate, v any, list []any) (truth, bool) {
 	lNational := isNationalType(env.predType(p.LeftExpr, p.Column))
 	_, vBinary := v.([]byte)
-	marked := vBinary && len(p.ValueNational) > 0
+	_, subNational := subNationalList(env, p)
+	marked := vBinary && (len(p.ValueNational) > 0 || subNational)
 	binaryMember := lNational && slices.ContainsFunc(list, func(m any) bool { _, b := m.([]byte); return b })
 	if !marked && !binaryMember {
 		return truthFalse, false
 	}
 	out := truthFalse
 	for i, item := range list {
-		l, r := binaryNationalValues(v, item, lNational, listNational(p, i))
+		l, r := binaryNationalValues(v, item, lNational, memberNational(env, p, i))
 		switch cmpTruth(tds.OpEq, l, r, p.CaseSensitive) {
 		case truthTrue:
 			return truthTrue, true

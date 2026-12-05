@@ -33,7 +33,8 @@ func guidPredClash(p *tds.Predicate, env *Env) error {
 	if env == nil || env.plans == nil || p.LeftExpr == nil && p.Column == "" {
 		return nil
 	}
-	if compareVerb(p.Op) == "" && p.Op != tds.OpIn {
+	items, ok := predItems(p, env)
+	if !ok {
 		return nil
 	}
 	left := sideExpr(p.LeftExpr, p.Column)
@@ -55,10 +56,6 @@ func guidPredClash(p *tds.Predicate, env *Env) error {
 			return guidOtherName(ve, env)
 		}
 		return guidOtherName(left, env)
-	}
-	items := []any{p.Value}
-	if p.Op == tds.OpIn {
-		items, _ = p.Value.([]any)
 	}
 	name := ""
 	for _, it := range items {

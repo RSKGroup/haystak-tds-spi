@@ -37,6 +37,9 @@ type Predicate struct {
 	Cmp      Op     // OpAny, OpAll: the comparison made with each value
 	Escape   rune   // OpLike: the ESCAPE character, 0 for none; such a pattern comes as a *ValueExpr, not pushable text
 
+	// SubType is the type of the one column a sub-select of an OpIn, OpAny or OpAll answered, kept where the engine reads it into Value; nil where it is not known, as for a backend that builds a predicate itself, which is read as it was.
+	SubType *types.Type
+
 	// ValueNational[i] is true where member i of an OpIn Value was written N'...', an nvarchar where a bare text is a varchar; nil, as a backend that ignores it sees, reads every text as a varchar.
 	ValueNational []bool
 

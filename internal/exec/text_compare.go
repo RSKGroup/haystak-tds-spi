@@ -55,7 +55,7 @@ func numberTextIn(env *Env, p *tds.Predicate, v any, list []any) (any, []any, er
 	out := append([]any(nil), list...)
 	for i, m := range out {
 		if s, ok := m.(string); ok {
-			n, err := convertNumber(s, lt, false, "", listNational(p, i))
+			n, err := convertNumber(s, lt, false, "", memberNational(env, p, i))
 			if err != nil {
 				return v, list, err
 			}
@@ -84,15 +84,10 @@ func listNumberType(list []any) (types.Type, bool) {
 
 // predValueType is the static type of the right side of a predicate; a bare literal is typed as the value it was written as.
 func predValueType(env *Env, p *tds.Predicate) types.Type {
-	switch x := p.Value.(type) {
-	case *tds.ValueExpr:
-		return env.predType(x, "")
-	case tds.ColRef:
-		return env.predType(nil, x.Name)
-	case int64:
+	if _, ok := p.Value.(int64); ok {
 		return types.Type{Kind: types.Int32}
 	}
-	return types.Type{}
+	return rightTypeOf(env, p)
 }
 
 // isNumberType says t is a whole number, a bit, a decimal or a float; a money is read by moneyTextOperands.
@@ -212,7 +207,7 @@ func foldGroup(members []*tds.Expr, decides truth) (truth, bool) {
 
 // foldPair is the comparison, the IN or the LIKE of literals of one family, numbers or texts.
 func foldPair(p *tds.Predicate) (truth, bool) {
-	if p.LeftExpr == nil || p.LeftExpr.Kind != tds.ValLit {
+	if p.LeftExpr == nil || p.LeftExpr.Kind != tds.ValLit || isSubList(p) {
 		return truthTrue, false
 	}
 	l := p.LeftExpr.Lit

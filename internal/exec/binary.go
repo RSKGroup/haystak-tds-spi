@@ -193,6 +193,8 @@ func binaryWholeOperands(env *Env, p *tds.Predicate, l, r any) (any, any) {
 		rt = env.wholeSide(x, "")
 	case tds.ColRef:
 		rt = env.wholeSide(nil, x.Name)
+	default:
+		rt = rightTypeOf(env, p)
 	}
 	return binaryWholeBy(l, r, env.wholeSide(p.LeftExpr, p.Column), rt)
 }

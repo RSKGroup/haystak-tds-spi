@@ -33,6 +33,17 @@ func rightExpr(p *tds.Predicate) *tds.ValueExpr {
 	return nil
 }
 
+// rightOf is the right side of a predicate as an expression: for an ANY or an ALL over a sub-select an operand of the type of its column, for any other what rightExpr says.
+func rightOf(env *Env, p *tds.Predicate) *tds.ValueExpr {
+	if p.Op == tds.OpAny || p.Op == tds.OpAll {
+		if t, ok := subListType(env, p); ok {
+			return subStandIn(t)
+		}
+		return nil
+	}
+	return rightExpr(p)
+}
+
 // textAsTime is the text s read as the date or time type t; a time, a datetime2 or a datetimeoffset reads it at 7 digits, whatever scale the column has.
 func textAsTime(env *Env, s string, t types.Type, side *tds.ValueExpr) (any, error) {
 	name := timeTypeName(t)
@@ -56,7 +67,7 @@ func timeTextOperands(env *Env, p *tds.Predicate, l, r any) (any, any, error) {
 	_, rTime := r.(time.Time)
 	switch {
 	case lText && rTime:
-		right := rightExpr(p)
+		right := rightOf(env, p)
 		if right == nil {
 			return l, r, nil
 		}

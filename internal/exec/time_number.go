@@ -61,14 +61,11 @@ func timeNumberPair(a, b *tds.ValueExpr, env *Env) error {
 
 // timeNumberClash is that error for a comparison, an IN list or a BETWEEN (two comparisons); an IN list names the last member that clashes, as SQL Server does.
 func timeNumberClash(p *tds.Predicate, env *Env) error {
-	if compareVerb(p.Op) == "" && p.Op != tds.OpIn {
+	items, ok := predItems(p, env)
+	if !ok {
 		return nil
 	}
 	left := sideExpr(p.LeftExpr, p.Column)
-	items := []any{p.Value}
-	if p.Op == tds.OpIn {
-		items, _ = p.Value.([]any)
-	}
 	var err error
 	for _, it := range items {
 		if e := timeNumberPair(left, timeOperand(it), env); e != nil {

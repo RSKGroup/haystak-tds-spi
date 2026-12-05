@@ -103,13 +103,7 @@ func RealCells(cols []catalog.Column, data [][]any) [][]any { return realRows(co
 // realOperands reads the two sides of a comparison where one is a real as SQL Server does: the real is its float32, and a whole number, a decimal or a money beside it is converted to a real, where a float beside it stays a float.
 func realOperands(env *Env, p *tds.Predicate, l, r any) (any, any) {
 	lt := env.predType(p.LeftExpr, p.Column)
-	var rt types.Type
-	switch x := p.Value.(type) {
-	case *tds.ValueExpr:
-		rt = env.predType(x, "")
-	case tds.ColRef:
-		rt = env.predType(nil, x.Name)
-	}
+	rt := rightTypeOf(env, p)
 	lr, rr := isRealType(lt), isRealType(rt)
 	switch {
 	case lr && rr:
@@ -152,14 +146,23 @@ func realBeside(v any, t types.Type) any {
 
 // realIn is the operand and the list of an IN read as SQL Server reads them beside a real: the operand is its float32 and each number of the list is converted to a real.
 func realIn(env *Env, p *tds.Predicate, v any, list []any) (any, []any) {
-	if !isRealType(env.predType(p.LeftExpr, p.Column)) {
-		return v, list
+	lt := env.predType(p.LeftExpr, p.Column)
+	st, _ := subListType(env, p)
+	switch {
+	case isRealType(lt):
+		out := make([]any, len(list))
+		for i, item := range list {
+			if isRealType(st) {
+				out[i] = realValue(item)
+			} else {
+				out[i] = realBeside(item, st)
+			}
+		}
+		return realValue(v), out
+	case isRealType(st):
+		return realBeside(v, lt), list
 	}
-	out := make([]any, len(list))
-	for i, item := range list {
-		out[i] = realBeside(item, types.Type{})
-	}
-	return realValue(v), out
+	return v, list
 }
 
 // realText is a real or a float as CAST and CONVERT write it as text: style 1 is eight digits, 2 is sixteen and 3 seventeen, each in scientific form, 126 is 1 for a real and 2 for a float, and any other style is 0, six significant digits as C writes %g with a three-digit exponent; ok is false for a number that has no text.
