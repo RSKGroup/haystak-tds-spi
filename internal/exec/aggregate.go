@@ -874,7 +874,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				acc.add(toFloat(r[i]))
 			}
 		}
-		return acc.result(fn), nil
+		return acc.result(fn)
 	case tds.AggSum, tds.AggAvg:
 		i, ok := resolveCol(idx, arg)
 		if !ok {
@@ -1117,7 +1117,7 @@ func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env 
 	return out, nidx, nil
 }
 
-// varAcc is STDEV, STDEVP, VAR and VARP as SQL Server computes them: the count, the sum and the sum of squares of the cells in row order, a variance below zero by rounding read as 0; the float64 keeps the product from fusing into the add.
+// varAcc is STDEV, STDEVP, VAR and VARP as SQL Server computes them: the count, the sum and the sum of squares of the cells in row order, a variance below zero by rounding read as 0, and error 8115 where the sum of squares or the square of the sum passes a float; the float64 keeps the product from fusing into the add.
 type varAcc struct {
 	n       int64
 	sum, sq float64
@@ -1129,21 +1129,25 @@ func (a *varAcc) add(f float64) {
 	a.sq += float64(f * f)
 }
 
-func (a *varAcc) result(fn tds.AggFunc) any {
+func (a *varAcc) result(fn tds.AggFunc) (any, error) {
 	sample := fn == tds.AggStdev || fn == tds.AggVar
 	if a.n == 0 || sample && a.n < 2 {
-		return nil
+		return nil, nil
+	}
+	squared := a.sum * a.sum
+	if math.IsInf(a.sq, 0) || math.IsInf(squared, 0) {
+		return nil, floatOverflow("float")
 	}
 	denom := float64(a.n)
 	if sample {
 		denom--
 	}
-	variance := (a.sq - a.sum*a.sum/float64(a.n)) / denom
+	variance := (a.sq - squared/float64(a.n)) / denom
 	if variance < 0 {
 		variance = 0
 	}
 	if fn == tds.AggVar || fn == tds.AggVarp {
-		return variance
+		return variance, nil
 	}
-	return math.Sqrt(variance)
+	return math.Sqrt(variance), nil
 }

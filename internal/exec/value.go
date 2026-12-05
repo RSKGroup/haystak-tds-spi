@@ -294,6 +294,11 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if ve.Func == "FORMAT" {
 			return formatCall(ve, args, env)
 		}
+		if ve.Func == "CHECKSUM" || ve.Func == "BINARY_CHECKSUM" {
+			if out, handled, err := checksumCall(ve, args, env); handled {
+				return out, err
+			}
+		}
 		if ve.Func == "DATEADD" && len(args) == 3 {
 			var err error
 			if args[1], err = moneyAmount(ve.Args[1], args[1], env); err != nil {
@@ -580,7 +585,7 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 		}
 	}
 	if v == nil && env != nil && env.plans != nil {
-		switch t := exprType(ve, env.srcCols, env.srcIdx); t.Kind {
+		switch t := env.typeOf(ve); t.Kind {
 		case types.Int8:
 			return "tinyint"
 		case types.Int16:
@@ -953,7 +958,32 @@ func plusDaysType(op string, lt, rt types.Type) (types.Type, bool) {
 	return types.Type{}, false
 }
 
+// typeMemo holds the type of each operation exprType has read in one call, as a + b + c + ... reads its left side again at every step.
+type typeMemo struct{ m map[*tds.ValueExpr]types.Type }
+
 func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
+	if ve.Kind == tds.ValLit || ve.Kind == tds.ValCol {
+		return exprTypeOf(nil, ve, cols, idx)
+	}
+	return exprTypeIn(&typeMemo{}, ve, cols, idx)
+}
+
+func exprTypeIn(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
+	if ve.Kind != tds.ValBinary {
+		return exprTypeOf(m, ve, cols, idx)
+	}
+	if t, ok := m.m[ve]; ok {
+		return t
+	}
+	t := exprTypeOf(m, ve, cols, idx)
+	if m.m == nil {
+		m.m = map[*tds.ValueExpr]types.Type{}
+	}
+	m.m[ve] = t
+	return t
+}
+
+func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) types.Type {
 	switch ve.Kind {
 	case tds.ValLit:
 		if ve.LitType != nil {
@@ -993,11 +1023,13 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValBinary:
-		lt := exprType(ve.Left, cols, idx)
-		rt := exprType(ve.Right, cols, idx)
+		lt := exprTypeIn(m, ve.Left, cols, idx)
+		rt := exprTypeIn(m, ve.Right, cols, idx)
 		if arithOp(ve.Op) && (lt.Kind == types.Bool || lt.Kind == types.String || rt.Kind == types.Bool || rt.Kind == types.String) {
-			if c := arithCast(ve, typingEnv(cols, idx)); c != ve {
-				return exprType(c, cols, idx)
+			env := typingEnv(cols, idx)
+			env.memo = m
+			if c := arithCast(ve, env); c != ve {
+				return exprTypeIn(m, c, cols, idx)
 			}
 		}
 		if t, ok := moneyBinaryType(ve.Op, moneySide(ve.Left, lt), moneySide(ve.Right, rt)); ok {
@@ -1011,7 +1043,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if t, ok := binaryBinaryType(ve.Op, ve.Left, ve.Right, lt, rt); ok {
 			return t
 		}
-		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec && (lt.Kind == types.String || rt.Kind == types.String) {
+		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok && dec && (lt.Kind == types.String || rt.Kind == types.String) {
 			return decimalType(p, s)
 		}
 		if ve.Op == "+" && lt.Kind == types.String {
@@ -1029,7 +1061,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		if t, ok := timeDifferenceType(ve.Op, lt, rt); ok {
 			return t
 		}
-		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok && dec {
+		if p, s, dec, ok := decimalDigits(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok && dec {
 			return decimalType(p, s)
 		}
 		if lt.Kind == types.Float64 || rt.Kind == types.Float64 {
@@ -1053,7 +1085,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 				if roundNullLength(ve) {
 					return types.Type{Kind: types.Float64}
 				}
-				at := exprType(ve.Args[0], cols, idx)
+				at := exprTypeIn(m, ve.Args[0], cols, idx)
 				if t, ok := moneyFunctionType(ve.Func, at); ok {
 					return t
 				}
@@ -1068,11 +1100,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		switch ve.Func {
 		case "SUBSTRING":
 			if len(ve.Args) == 3 {
-				if at := exprType(ve.Args[0], cols, idx); isBytes(at) {
+				if at := exprTypeIn(m, ve.Args[0], cols, idx); isBytes(at) {
 					return binarySubstringType(at, ve.Args[2])
 				}
 			}
-			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+			if len(ve.Args) > 0 && isNationalType(exprTypeIn(m, ve.Args[0], cols, idx)) {
 				return nationalText255
 			}
 		case "HASHBYTES":
@@ -1080,24 +1112,24 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case "COMPRESS", "DECOMPRESS":
 			return binaryOf("varbinary", binaryMax)
 		case "DATALENGTH", "LEN":
-			if len(ve.Args) == 1 && isMaxValue(ve.Args[0], exprType(ve.Args[0], cols, idx)) {
+			if len(ve.Args) == 1 && isMaxValue(ve.Args[0], exprTypeIn(m, ve.Args[0], cols, idx)) {
 				return types.Type{Kind: types.Int64}
 			}
 			return types.Type{Kind: types.Int32}
 		case "CHARINDEX", "PATINDEX":
-			if len(ve.Args) > 1 && isMaxValue(ve.Args[1], exprType(ve.Args[1], cols, idx)) {
+			if len(ve.Args) > 1 && isMaxValue(ve.Args[1], exprTypeIn(m, ve.Args[1], cols, idx)) {
 				return types.Type{Kind: types.Int64}
 			}
 			return types.Type{Kind: types.Int32}
 		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY":
 			return types.Type{Kind: types.Int32}
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
-			if len(ve.Args) > 0 && isNationalType(exprType(ve.Args[0], cols, idx)) {
+			if len(ve.Args) > 0 && isNationalType(exprTypeIn(m, ve.Args[0], cols, idx)) {
 				return nationalText255
 			}
 		case "CONCAT", "CONCAT_WS":
 			for _, a := range ve.Args {
-				if isNationalType(exprType(a, cols, idx)) {
+				if isNationalType(exprTypeIn(m, a, cols, idx)) {
 					return nationalText255
 				}
 			}
@@ -1119,7 +1151,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 		case "MAX", "MIN":
 			if len(ve.Args) == 1 && ve.Args[0].Kind != tds.ValLit {
-				if t := exprType(ve.Args[0], cols, idx); t.Kind == types.Time {
+				if t := exprTypeIn(m, ve.Args[0], cols, idx); t.Kind == types.Time {
 					return t
 				}
 			}
@@ -1131,7 +1163,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Time, Name: "datetime2", Scale: 7}
 		case "DATEADD", "DATETRUNC":
 			if len(ve.Args) > 1 {
-				if t := exprType(ve.Args[len(ve.Args)-1], cols, idx); t.Kind == types.Time {
+				if t := exprTypeIn(m, ve.Args[len(ve.Args)-1], cols, idx); t.Kind == types.Time {
 					return t
 				}
 			}
@@ -1150,7 +1182,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case "TODATETIMEOFFSET", "SWITCHOFFSET":
 			scale := 7 // a text is read as a datetime2(7)
 			if len(ve.Args) > 0 {
-				if t := exprType(ve.Args[0], cols, idx); t.Kind == types.Time {
+				if t := exprTypeIn(m, ve.Args[0], cols, idx); t.Kind == types.Time {
 					scale = timeScale(t)
 				}
 			}
@@ -1163,28 +1195,28 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return types.Type{Kind: types.Int64}
 		case "ISNULL", "COALESCE", "CHOOSE":
 			if ve.Func != "ISNULL" {
-				if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+				if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 					return t
 				}
 			}
-			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 				return t
 			}
-			if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 				return t
 			}
 			if ve.Func == "ISNULL" && len(ve.Args) == 2 && !isNullLit(ve.Args[0]) {
-				if t := exprType(ve.Args[0], cols, idx); isBytes(t) {
+				if t := exprTypeIn(m, ve.Args[0], cols, idx); isBytes(t) {
 					return t
 				}
 			}
 			if branches := branchesOf(ve); len(branches) > 0 {
-				t := exprType(branches[0], cols, idx)
+				t := exprTypeIn(m, branches[0], cols, idx)
 				for _, a := range branches[1:] {
-					t = widerType(t, exprType(a, cols, idx))
+					t = widerType(t, exprTypeIn(m, a, cols, idx))
 				}
 				if ve.Func != "ISNULL" && t.Kind == types.String {
-					if tt, ok := textBranchType(branches, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+					if tt, ok := textBranchType(branches, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 						return tt
 					}
 					if nationalBranch(branches, cols, idx) {
@@ -1195,24 +1227,24 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			}
 		case "NULLIF":
 			if len(ve.Args) > 0 {
-				return exprType(ve.Args[0], cols, idx)
+				return exprTypeIn(m, ve.Args[0], cols, idx)
 			}
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCase:
-		if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+		if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 			return t
 		}
-		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 			return t
 		}
-		if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+		if t, ok := timeResult(ve, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 			return t
 		}
 		if len(ve.Whens) > 0 {
-			t := exprType(ve.Whens[0].Result, cols, idx)
+			t := exprTypeIn(m, ve.Whens[0].Result, cols, idx)
 			if t.Kind == types.String {
-				if tt, ok := textBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+				if tt, ok := textBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 					return tt
 				}
 				if nationalBranch(branchesOf(ve), cols, idx) {
@@ -1222,7 +1254,7 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 			return t
 		}
 		if ve.Else != nil {
-			return exprType(ve.Else, cols, idx)
+			return exprTypeIn(m, ve.Else, cols, idx)
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCast:

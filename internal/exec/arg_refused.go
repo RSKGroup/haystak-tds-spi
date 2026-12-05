@@ -91,6 +91,9 @@ func sizedName(a *tds.ValueExpr, name string, env *Env) string {
 
 // argRefusal is the error 8116 of the first argument of a function SQL Server refuses a type for, ahead of any argument it would only convert.
 func argRefusal(ve *tds.ValueExpr, env *Env) error {
+	if ve.Func == "CHECKSUM" || ve.Func == "BINARY_CHECKSUM" {
+		return checksumNullArgs(ve)
+	}
 	rules := argRefused[ve.Func]
 	nulls := argRefusedNull[ve.Func]
 	if rules == nil && nulls == nil {

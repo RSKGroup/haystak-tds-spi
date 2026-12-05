@@ -219,5 +219,8 @@ func (e *Env) typeOf(ve *tds.ValueExpr) types.Type {
 	if e == nil {
 		return exprType(ve, nil, nil)
 	}
+	if e.memo != nil {
+		return exprTypeIn(e.memo, ve, e.srcCols, e.srcIdx)
+	}
 	return exprType(ve, e.srcCols, e.srcIdx)
 }
