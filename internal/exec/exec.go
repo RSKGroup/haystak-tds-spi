@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -475,6 +476,9 @@ type Env struct {
 	plans   *typePlans
 }
 
+// errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.
+var errNoSubRunner = errors.New("exec: a sub-select cannot be run here")
+
 func (e *Env) subFn() SubFn {
 	if e == nil {
 		return nil
@@ -492,7 +496,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 	sub := env.subFn()
 	if p.Op == tds.OpExists && p.Sub != nil {
 		if sub == nil {
-			return truthFalse, nil
+			return truthFalse, errNoSubRunner
 		}
 		rows, err := sub(row, idx, env.srcCols, p.Sub)
 		if err != nil {
@@ -523,7 +527,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 	}
 	if p.Op == tds.OpIn && p.Sub != nil {
 		if sub == nil {
-			return truthFalse, nil
+			return truthFalse, errNoSubRunner
 		}
 		vals, err := subValues(idx, row, env.srcCols, p, env)
 		if err != nil {
@@ -636,7 +640,7 @@ func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Pred
 	}
 	sub := env.subFn()
 	if sub == nil {
-		return nil, nil
+		return nil, errNoSubRunner
 	}
 	rows, err := sub(row, idx, cols, p.Sub)
 	if err != nil {
