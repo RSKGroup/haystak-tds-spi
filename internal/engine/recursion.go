@@ -140,19 +140,7 @@ func afterRows(rs tds.Rows, err error) (tds.Rows, error) {
 	if aerr != nil {
 		return nil, aerr
 	}
-	return &failingRows{Rows: out, err: exec.AfterRows(err)}, nil
-}
-
-type failingRows struct {
-	tds.Rows
-	err error
-}
-
-func (r *failingRows) Err() error {
-	if e := r.Rows.Err(); e != nil {
-		return e
-	}
-	return r.err
+	return exec.WithError(out, err), nil
 }
 
 // constantFalse is a WHERE that compares literals and is never true, which SQL Server does not read the source for.
