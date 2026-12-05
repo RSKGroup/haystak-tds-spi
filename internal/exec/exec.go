@@ -474,6 +474,7 @@ type Env struct {
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
 	plans   *typePlans
+	memo    *typeMemo // the types read so far where the typing of one expression is under way
 }
 
 // errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.

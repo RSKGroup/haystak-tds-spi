@@ -22,7 +22,7 @@ func clashingTime(name string) bool {
 
 // timeName is the SQL type of an expression that is a date or a time, "" for anything else.
 func timeName(ve *tds.ValueExpr, env *Env) string {
-	if ve == nil || exprType(ve, env.srcCols, env.srcIdx).Kind != types.Time {
+	if ve == nil || env.typeOf(ve).Kind != types.Time {
 		return ""
 	}
 	name, _ := temporalType(ve, env)
@@ -95,7 +95,7 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 			return strings.ToLower(c), true
 		}
 	case tds.ValCol:
-		return typedOperandName(exprType(ve, env.srcCols, env.srcIdx), "varchar")
+		return typedOperandName(env.typeOf(ve), "varchar")
 	case tds.ValFunc:
 		switch ve.Func {
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
@@ -139,7 +139,7 @@ func clashWith(ve *tds.ValueExpr, name string, other *tds.ValueExpr, env *Env, t
 	if isNullLiteral(other) {
 		return incompatible(ve, name, "NULL", timeFirst)
 	}
-	if isNumberType(exprType(other, env.srcCols, env.srcIdx).Kind) {
+	if isNumberType(env.typeOf(other).Kind) {
 		return &sqlError{206, "Operand type clash: " + name + " is incompatible with " + numberTypeName(other, nil, env)}
 	}
 	if o, ok := plainOperandName(other, env); ok {
