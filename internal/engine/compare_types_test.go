@@ -12,15 +12,18 @@ import (
 )
 
 // A predicate across types used to fall through to a text comparison and return a CONFIDENT wrong
-// answer. `WHERE name > 1` matched 2 of the 2 named rows, because "alan" sorts after "1" as text.
-// It is now UNKNOWN - the same handling NULL gets - so the rows are dropped rather than invented.
-func TestTextColumnComparedToANumberMatchesNothing(t *testing.T) {
+// answer: `WHERE name > 1` matched 2 of the 2 named rows, because "alan" sorts after "1" as text. SQL
+// Server converts the text to the number, so a name that is no number stops the statement (Msg 245).
+func TestTextColumnComparedToANumberIsAConversionError(t *testing.T) {
 	rs, err := engine.Query(context.Background(), inmem.New(), "SELECT name FROM users WHERE name > 1")
-	if err != nil {
-		t.Fatalf("query failed: %v", err)
+	if err == nil {
+		defer rs.Close()
+		for rs.Next() {
+		}
+		err = rs.Err()
 	}
-	if got := collect(t, rs); len(got) != 0 {
-		t.Errorf("got %d rows, want 0: a text column compared to a number cannot be ordered", len(got))
+	if err == nil || err.Error() != "Conversion failed when converting the varchar value 'ada' to data type int." {
+		t.Errorf("error %v, want Msg 245 for the name 'ada'", err)
 	}
 }
 
