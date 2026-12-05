@@ -97,8 +97,8 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		}
 		return out, nil
 	}
-	if f, isFloat := v.(float64); isFloat && textType(ve.Cast) && env.isReal(ve.Left) {
-		if s, ok := realText(f, style); ok {
+	if f, isFloat := v.(float64); isFloat && textType(ve.Cast) && env.isFloatType(ve.Left) {
+		if s, ok := realText(f, style, env.isReal(ve.Left)); ok {
 			if ve.CastLen > 0 && utf8.RuneCountInString(s) > ve.CastLen {
 				if ve.Try {
 					return nil, nil
@@ -398,7 +398,7 @@ func textArgs(fn string, exprs []*tds.ValueExpr, args []any, pos []int, env *Env
 			src, scale := temporalType(exprs[i], env)
 			args[i] = defaultText(x, src, scale)
 		case float64:
-			if s, ok := realText(x, sqlvalue.NoStyle); ok && env.isReal(exprs[i]) {
+			if s, ok := realText(x, sqlvalue.NoStyle, env.isReal(exprs[i])); ok && env.isFloatType(exprs[i]) {
 				args[i] = s
 			}
 		case sqlvalue.Decimal:

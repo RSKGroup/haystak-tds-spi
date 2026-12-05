@@ -36,6 +36,10 @@ func roundTo(t types.Type, f float64) float64 {
 
 func (e *Env) isReal(ve *tds.ValueExpr) bool { return ve != nil && isRealType(e.typeOf(ve)) }
 
+func (e *Env) isFloatType(ve *tds.ValueExpr) bool {
+	return ve != nil && e.typeOf(ve).Kind == types.Float64
+}
+
 // realArithmetic says + - * / of two types is a real: a real beside a real, a whole number, a decimal, a money or a text, never beside a float.
 func realArithmetic(l, r types.Type) bool {
 	if !isRealType(l) && !isRealType(r) {
@@ -158,14 +162,15 @@ func realIn(env *Env, p *tds.Predicate, v any, list []any) (any, []any) {
 	return realValue(v), out
 }
 
-// realText is a real or a float as CAST and CONVERT write it as text: style 0 is six significant digits as C writes %g with a three-digit exponent, 1 is eight digits, 2 is sixteen and 3 seventeen, each in scientific form, and 126 is 1 for a real; ok is false for any other style.
-func realText(x float64, style int) (string, bool) {
+// realText is a real or a float as CAST and CONVERT write it as text: style 1 is eight digits, 2 is sixteen and 3 seventeen, each in scientific form, 126 is 1 for a real and 2 for a float, and any other style is 0, six significant digits as C writes %g with a three-digit exponent; ok is false for a number that has no text.
+func realText(x float64, style int, real bool) (string, bool) {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return "", false
 	}
+	if style == 126 && !real {
+		style = 2
+	}
 	switch style {
-	case 0, -1:
-		return threeDigitExponent(strconv.FormatFloat(x, 'g', 6, 64)), true
 	case 1, 126:
 		return threeDigitExponent(strconv.FormatFloat(x, 'e', 7, 64)), true
 	case 2:
@@ -173,7 +178,7 @@ func realText(x float64, style int) (string, bool) {
 	case 3:
 		return threeDigitExponent(strconv.FormatFloat(x, 'e', 16, 64)), true
 	}
-	return "", false
+	return threeDigitExponent(strconv.FormatFloat(x, 'g', 6, 64)), true
 }
 
 // threeDigitExponent writes the exponent of a number in scientific form with at least three digits, as the C library SQL Server runs on does.
