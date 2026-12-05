@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 // specialFuncs are the parser-only function-shaped constructs (conversion family + IIF), not in the registry.
@@ -26,6 +28,9 @@ func SpecialFuncs() []string { return append([]string(nil), specialFuncs...) }
 // Parse turns a read-subset T-SQL SELECT into a tds.Query.
 func Parse(sql string) (*tds.Query, error) {
 	toks, tail := lex(sql)
+	if err := nulName(toks); err != nil {
+		return nil, err
+	}
 	p := &parser{toks: toks, tail: tail}
 	q, err := p.query()
 	if se, ok := err.(*syntaxError); ok && tail == nil {
@@ -41,6 +46,16 @@ func Parse(sql string) (*tds.Query, error) {
 		return nil, err
 	}
 	return q, nil
+}
+
+// nulName is Msg 1055 for a quoted name that holds a NUL character, which SQL Server refuses in a name and shows as a point.
+func nulName(toks []token) error {
+	for _, t := range toks {
+		if t.kind == tIdent && strings.ContainsRune(t.text, 0) {
+			return &sqlError{1055, "'" + strings.ReplaceAll(t.text, "\x00", ".") + "' is an invalid name because it contains a NULL character or an invalid unicode character."}
+		}
+	}
+	return nil
 }
 
 // emptyNames is the token position of each [] and "" SQL Server reads as a name, and of the first empty string used as an alias when no empty name comes before it: each is a Msg 1038.
@@ -669,6 +684,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		return nil, nil
 	}
 	var j *tds.Join
+	var src hintSource
 	switch {
 	case p.peek().kind == tLParen && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "VALUES"):
 		p.next() // (
@@ -702,7 +718,7 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		}
 		sub.AsName, sub.ColNames = alias, cols
 		j = &tds.Join{Type: jt, FromSub: sub, Alias: alias}
-	case p.peek().kind == tIdent && p.peekN(1).kind == tLParen:
+	case p.peek().kind == tIdent && p.peekN(1).kind == tLParen && !p.parenHintAhead(1):
 		ve, err := p.funcCall(strings.ToUpper(p.peek().text))
 		if err != nil {
 			return nil, err
@@ -713,9 +729,11 @@ func (p *parser) optJoin() (*tds.Join, error) {
 		if err != nil {
 			return nil, err
 		}
-		j = &tds.Join{Type: jt, Database: db, Schema: sch, Table: tbl, Written: p.written, Alias: p.optTableAlias()}
+		written := p.written
+		src.named, src.hinted = true, p.parenHint()
+		j = &tds.Join{Type: jt, Database: db, Schema: sch, Table: tbl, Written: written, Alias: p.optTableAlias()}
 	}
-	if err := p.tableHints(); err != nil {
+	if err := p.tableHints(src); err != nil {
 		return nil, err
 	}
 	if jt != tds.JoinCross && jt != tds.JoinCrossApply && jt != tds.JoinOuterApply {
@@ -809,6 +827,7 @@ func (p *parser) selectBody() (*tds.Query, error) {
 
 	if p.isKeyword("FROM") {
 		p.next()
+		var src hintSource
 		if p.peek().kind == tLParen && p.peekN(1).kind == tKeyword && strings.EqualFold(p.peekN(1).text, "VALUES") {
 			p.next()
 			vc, err := p.valuesClause()
@@ -842,7 +861,7 @@ func (p *parser) selectBody() (*tds.Query, error) {
 			}
 			sub.AsName, sub.ColNames = alias, cols
 			q.FromAlias = alias
-		} else if p.peek().kind == tIdent && p.peekN(1).kind == tLParen {
+		} else if p.peek().kind == tIdent && p.peekN(1).kind == tLParen && !p.parenHintAhead(1) {
 			ve, err := p.funcCall(strings.ToUpper(p.peek().text))
 			if err != nil {
 				return nil, err
@@ -858,9 +877,10 @@ func (p *parser) selectBody() (*tds.Query, error) {
 			q.Schema = sch
 			q.Table = tbl
 			q.Written = p.written
+			src.named, src.hinted = true, p.parenHint()
 			q.FromAlias = p.optTableAlias()
 		}
-		if err := p.tableHints(); err != nil {
+		if err := p.tableHints(src); err != nil {
 			return nil, err
 		}
 		if err := p.pivotClause(q); err != nil {
@@ -999,11 +1019,13 @@ func (p *parser) orderOffset(q *tds.Query) error {
 
 	if p.isKeyword("OFFSET") {
 		p.next()
-		n, err := p.intLit()
+		var unknown []error
+		n, err := p.rowCount(&unknown)
 		if err != nil {
 			return err
 		}
 		q.Offset = n
+		defer func() { p.holdUnknownVariables(unknown) }()
 		if q.LimitTop {
 			p.holdBindErr(&sqlError{10741, "A TOP can not be used in the same query or sub-query as a OFFSET."})
 		}
@@ -1021,7 +1043,7 @@ func (p *parser) orderOffset(q *tds.Query) error {
 				return p.syntaxNear()
 			}
 			p.next()
-			m, err := p.intLit()
+			m, err := p.rowCount(&unknown)
 			if err != nil {
 				return err
 			}
@@ -1282,11 +1304,11 @@ func (p *parser) overClause(fn *tds.ValueExpr) (*tds.WindowSpec, error) {
 		if err := p.expectKeyword("BY"); err != nil {
 			return nil, err
 		}
-		cols, err := p.partitionList()
+		cols, exprs, err := p.partitionList()
 		if err != nil {
 			return nil, err
 		}
-		w.PartitionBy = cols
+		w.PartitionBy, w.PartitionExprs = cols, exprs
 	}
 	if p.isKeyword("ORDER") {
 		p.next()
@@ -1500,6 +1522,14 @@ func (p *parser) term() (*tds.ValueExpr, error) {
 }
 
 func (p *parser) factor() (*tds.ValueExpr, error) {
+	if p.peek().kind == tOp && p.peek().text == "~" {
+		p.next()
+		f, err := p.factor()
+		if err != nil {
+			return nil, err
+		}
+		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "~", Unary: true, Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil // the bitwise not of f, written as an operator with a 0 beside it as the unary minus is
+	}
 	if p.peek().kind == tOp && p.peek().text == "+" {
 		p.next()
 		return p.factor() // a unary plus changes nothing of any type
@@ -1524,7 +1554,7 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 				}
 				return &tds.ValueExpr{Kind: tds.ValLit, Lit: -n, Dec: &neg, Bound: f.Bound}, nil
 			}
-			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg, Bound: f.Bound}, nil
+			return &tds.ValueExpr{Kind: tds.ValLit, Lit: -f.Lit.(float64), Dec: &neg, LitType: f.LitType, Bound: f.Bound}, nil
 		}
 		return &tds.ValueExpr{Kind: tds.ValBinary, Op: "-", Unary: true, Left: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(0)}, Right: f}, nil
 	}
@@ -1607,6 +1637,9 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 		}
 		p.next()
 		return e, nil
+	case t.kind == tMoney:
+		p.next()
+		return moneyLiteral(t.text)
 	case t.kind == tString, t.kind == tNumber:
 		v, err := p.literal()
 		if err != nil {
@@ -2326,10 +2359,58 @@ func (p *parser) skipParenGroup() error {
 	}
 }
 
-// tableHints parses and discards a table source's TABLESAMPLE and WITH (…) hints (honored as no-ops).
-func (p *parser) tableHints() error {
+// hintSource says what a FROM source is to the hints that follow it: a table (or view) by name, which takes a hint, and whether a hint written without WITH has been read already.
+type hintSource struct {
+	named  bool
+	hinted bool
+	write  bool
+}
+
+// noWithHints are the table hints SQL Server reads in brackets with no WITH before them, which it keeps for the code of older versions.
+var noWithHints = map[string]bool{"NOLOCK": true, "READUNCOMMITTED": true, "READCOMMITTED": true, "READPAST": true, "ROWLOCK": true, "PAGLOCK": true, "TABLOCK": true, "TABLOCKX": true, "UPDLOCK": true, "XLOCK": true, "HOLDLOCK": true, "SERIALIZABLE": true, "REPEATABLEREAD": true, "NOWAIT": true}
+
+// parenHintAhead is whether the tokens from the n-th on are a single such hint in brackets: (NOLOCK).
+func (p *parser) parenHintAhead(n int) bool {
+	h := p.peekN(n + 1)
+	return p.peekN(n).kind == tLParen && h.kind == tIdent && !h.quoted && noWithHints[strings.ToUpper(h.text)] && p.peekN(n+2).kind == tRParen
+}
+
+// parenHint reads the table hint in brackets that follows a table's name, and says whether there was one.
+func (p *parser) parenHint() bool {
+	if !p.parenHintAhead(0) {
+		return false
+	}
+	p.next()
+	p.next()
+	p.next()
+	return true
+}
+
+// withWithoutBrackets is the error for a WITH that follows a source and opens no bracket: after a table SQL Server reads a name there as the start of a WITH statement (Msg 336) and INDEX as a table hint that needs its bracket (Msg 1018); after any other source the WITH starts a statement the previous one is not closed for (Msg 319).
+func (p *parser) withWithoutBrackets(src hintSource) error {
+	t := p.peekN(1)
+	word := t.kind == tIdent || t.kind == tKeyword
+	switch {
+	case !src.named:
+		return withNotTerminated
+	case word && strings.EqualFold(t.text, "INDEX"):
+		return &sqlError{1018, "Incorrect syntax near '" + t.text + "'. If this is intended as a part of a table hint, A WITH keyword and parenthesis are now required. See SQL Server Books Online for proper syntax."}
+	case word && !reservedWords[strings.ToUpper(t.text)]:
+		return &sqlError{336, "Incorrect syntax near '" + t.text + "'. If this is intended to be a common table expression, you need to explicitly terminate the previous statement with a semi-colon."}
+	}
+	p.next()
+	return p.syntaxNear()
+}
+
+// tableHints parses and discards a table source's TABLESAMPLE and WITH (…) hints (honored as no-ops), and a table hint in brackets that follows the alias of a table.
+func (p *parser) tableHints(src hintSource) error {
 	for {
 		switch {
+		case src.named && !src.hinted && p.parenHintAhead(0):
+			p.parenHint()
+			src.hinted = true
+		case !src.write && !src.hinted && p.isKeyword("WITH") && p.peekN(1).kind != tLParen:
+			return p.withWithoutBrackets(src)
 		case p.peekIs("TABLESAMPLE"):
 			p.next()
 			if p.peekIs("SYSTEM") {
@@ -2889,34 +2970,36 @@ func cubeSets(cols []string) [][]string {
 	return sets
 }
 
-// partitionList reads the PARTITION BY terms of an OVER: columns, and constants, which put every row in one partition and are dropped.
-func (p *parser) partitionList() ([]string, error) {
+// partitionList reads the PARTITION BY terms of an OVER: columns, and expressions, which come as a name no column can have beside the expression itself; constants put every row in one partition and are dropped.
+func (p *parser) partitionList() ([]string, []*tds.ValueExpr, error) {
 	var out []string
+	var exprs []*tds.ValueExpr
 	for {
-		t := p.peek()
-		if t.kind == tNumber || t.kind == tString || (t.kind == tOp && (t.text == "-" || t.text == "+")) || p.isKeyword("NULL") {
-			start := p.pos
-			ve, err := p.valueExpr()
-			if err != nil {
-				return nil, err
-			}
-			if !constantOnly(ve) {
-				p.pos = start
-				return nil, p.syntaxNear()
-			}
-		} else {
-			name, ok := p.qualifiedName()
-			if !ok {
-				return nil, p.syntaxNear()
-			}
-			out = append(out, name)
+		ve, err := p.valueExpr()
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case constantOnly(ve):
+		case ve.Kind == tds.ValCol:
+			out = append(out, ve.Col)
+			exprs = append(exprs, nil)
+		default:
+			out = append(out, partitionKeyName(len(out)))
+			exprs = append(exprs, ve)
 		}
 		if p.peek().kind != tComma {
-			return out, nil
+			if !slices.ContainsFunc(exprs, func(e *tds.ValueExpr) bool { return e != nil }) {
+				exprs = nil
+			}
+			return out, exprs, nil
 		}
 		p.next()
 	}
 }
+
+// partitionKeyName is the name PARTITION BY gives the expression at index i of its terms: it starts with the one character no name can hold, so no column or alias is called that.
+func partitionKeyName(i int) string { return "\x00partition" + strconv.Itoa(i) }
 
 // constantOnly is whether an expression is made of literals and operators alone.
 func constantOnly(ve *tds.ValueExpr) bool {
@@ -3465,6 +3548,26 @@ func bigWhole(text string, parseErr error) (any, error) {
 	return d, nil
 }
 
+// rowCount is the number of an OFFSET or a FETCH: a variable the batch layer left as a name is one no DECLARE made, which SQL Server answers with Msg 137 once the statement is read.
+func (p *parser) rowCount(unknown *[]error) (int, error) {
+	if t := p.peek(); t.kind == tIdent && strings.HasPrefix(t.text, "@") && (!strings.HasPrefix(t.text, "@@") || !sysVar(t.text)) {
+		p.next()
+		*unknown = append(*unknown, &sqlError{137, "Must declare the scalar variable \"" + t.text + "\"."})
+		return 0, nil
+	}
+	return p.intLit()
+}
+
+func (p *parser) holdUnknownVariables(errs []error) {
+	switch len(errs) {
+	case 0:
+	case 1:
+		p.holdBindErr(errs[0])
+	default:
+		p.holdBindErr(&errorList{list: errs})
+	}
+}
+
 func (p *parser) intLit() (int, error) {
 	t := p.peek()
 	if t.kind != tNumber {
@@ -3546,3 +3649,27 @@ func mapOp(s string) (tds.Op, error) {
 	}
 	return 0, fmt.Errorf("tsql: unknown operator %q", s)
 }
+
+// moneyLiteral is the money a literal such as $5, £ -.5 or $1.23456 names: its number rounded to 4 decimals, half away from zero, and Msg 151 for one past the range of a money.
+func moneyLiteral(text string) (*tds.ValueExpr, error) {
+	rest := strings.TrimLeft(text[moneySymbolLen(text):], " ")
+	neg := strings.HasPrefix(rest, "-")
+	rest = strings.TrimLeft(rest, "+-")
+	whole, frac, _ := strings.Cut(rest, ".")
+	frac += "00000"
+	units, _ := new(big.Int).SetString("0"+whole+frac[:moneyScale], 10)
+	if frac[moneyScale] >= '5' {
+		units.Add(units, big.NewInt(1))
+	}
+	if neg {
+		units.Neg(units)
+	}
+	if !units.IsInt64() {
+		return nil, &sqlError{151, "'" + text + "' is an invalid money value."}
+	}
+	d := sqlvalue.NewDecimal(units, 19, moneyScale)
+	mt := types.Type{Kind: types.Decimal, Precision: 19, Scale: moneyScale, Name: "money"}
+	return &tds.ValueExpr{Kind: tds.ValLit, Lit: d.Float64(), Dec: &d, LitType: &mt}, nil
+}
+
+const moneyScale = 4

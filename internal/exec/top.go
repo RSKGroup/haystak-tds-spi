@@ -15,6 +15,9 @@ import (
 
 // TopCount is what a TOP expression stands for once its sub-selects are read: the count of rows, or for PERCENT the percent and the count of rows it is at least. outer names the column a sub-select left in it reads from the query that holds the TOP, which Msg 4115 refuses as it does any column of that query.
 func TopCount(ve *tds.ValueExpr, percent bool, outer func(*tds.Query) string) (int, float64, error) {
+	if name := undeclaredVariable(ve); name != "" {
+		return 0, 0, nameError(name)
+	}
 	var col string
 	agg := anyValue(ve, func(n *tds.ValueExpr) bool {
 		switch {
@@ -100,4 +103,33 @@ func topPercent(ve *tds.ValueExpr, v any) (int, float64, error) {
 		return 0, 0, &sqlError{1031, "Percent values must be between 0 and 100."}
 	}
 	return int(math.Ceil(p)), p, nil
+}
+
+// undeclaredVariable is the first variable of a TOP count that no DECLARE made, which SQL Server binds before it looks at a column: the batch layer writes the value of every variable it knows, so one left as a name is unknown.
+func undeclaredVariable(ve *tds.ValueExpr) string {
+	var name string
+	anyValue(ve, func(n *tds.ValueExpr) bool {
+		switch {
+		case n.Kind == tds.ValCol && strings.HasPrefix(n.Col, "@"):
+			name = n.Col
+		case n.Kind == tds.ValSubquery && n.Sub != nil:
+			name = undeclaredInSelect(n.Sub)
+		}
+		return name != ""
+	})
+	return name
+}
+
+func undeclaredInSelect(q *tds.Query) string {
+	for _, it := range q.Select {
+		if strings.HasPrefix(it.Column, "@") {
+			return it.Column
+		}
+		if it.Expr != nil {
+			if name := undeclaredVariable(it.Expr); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
 }

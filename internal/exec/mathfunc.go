@@ -360,9 +360,59 @@ func negateValue(ve *tds.ValueExpr, r any, env *Env) (any, bool, error) {
 	return nil, false, nil
 }
 
+// bitNotType is the type of ~ x: a bit stays a bit, a whole number keeps its own type, and the NULL with no type is an int.
+func bitNotType(rt types.Type) types.Type {
+	switch rt.Kind {
+	case types.Bool, types.Int8, types.Int16, types.Int32, types.Int64:
+		return types.Type{Kind: rt.Kind}
+	}
+	return types.Type{Kind: types.Int32}
+}
+
+// bitNotValue is ~ v for a bit or a whole number of the class given, a tinyint without its sign.
+func bitNotValue(v any, class wholeClass) any {
+	switch x := v.(type) {
+	case bool:
+		return !x
+	case int64:
+		if class == wcTiny {
+			return int64(^uint8(x))
+		}
+		return ^x
+	}
+	return nil
+}
+
+// bitNotClash is the error SQL Server raises at compile for ~ of anything but a bit, a whole number or a NULL: 8117 naming the type.
+func bitNotClash(ve *tds.ValueExpr, env *Env) error {
+	if ve.Kind != tds.ValBinary || ve.Op != "~" || ve.Right == nil || env == nil || env.plans == nil {
+		return nil
+	}
+	t := env.typeOf(ve.Right)
+	var name string
+	switch t.Kind {
+	case types.Float64, types.Decimal:
+		name = numberTypeName(ve.Right, nil, env)
+	case types.String:
+		var ok bool
+		if name, ok = plainOperandName(ve.Right, env); !ok {
+			return nil // an aggregate reads as a text here, and a text the expression does not declare is left to its value
+		}
+	case types.Bytes:
+		name = binaryTypeName(t)
+	case types.UUID:
+		name = "uniqueidentifier"
+	case types.Time:
+		name, _ = temporalType(ve.Right, env)
+	default:
+		return nil
+	}
+	return &sqlError{8117, "Operand data type " + name + " is invalid for '~' operator."}
+}
+
 // negateClash is the error SQL Server raises at compile for the unary minus of a bit, a text, a binary, a uniqueidentifier, a date or a time: 8117 naming the type, and 403 for a text constant.
 func negateClash(ve *tds.ValueExpr, env *Env) error {
-	if ve.Kind != tds.ValBinary || !ve.Unary || ve.Right == nil || env == nil || env.plans == nil {
+	if ve.Kind != tds.ValBinary || !ve.Unary || ve.Op == "~" || ve.Right == nil || env == nil || env.plans == nil {
 		return nil
 	}
 	t := env.typeOf(ve.Right)

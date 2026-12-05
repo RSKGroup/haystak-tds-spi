@@ -19,12 +19,14 @@ type word struct {
 	at, end    int
 	depth      int
 	parenAfter bool
+	comma      bool
 }
 
 // words lists s's identifiers and keywords with their paren depth, skipping strings and comments.
 func words(s string) []word {
 	var out []word
 	depth := 0
+	comma := false
 	for i := 0; i < len(s); {
 		if j := SkipComment(s, i); j > i {
 			i = j
@@ -37,7 +39,10 @@ func words(s string) []word {
 			j = skipString(s, i)
 		case c == '[':
 			j = skipBracket(s, i)
-			out = append(out, word{text: s[i:j], at: i, end: j, depth: depth})
+			out = append(out, word{text: s[i:j], at: i, end: j, depth: depth, comma: comma})
+			comma = false
+		case c == ',':
+			comma = true
 		case c == '(':
 			depth++
 			if n := len(out); n > 0 && strings.TrimSpace(s[out[n-1].end:i]) == "" {
@@ -51,7 +56,8 @@ func words(s string) []word {
 			for j < len(s) && isWordByte(s[j]) {
 				j++
 			}
-			out = append(out, word{text: s[i:j], at: i, end: j, depth: depth})
+			out = append(out, word{text: s[i:j], at: i, end: j, depth: depth, comma: comma})
+			comma = false
 		}
 		i = j
 	}
@@ -119,7 +125,7 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 				}
 			case u == "MERGE" && joinWord(ws[k-1].text): // a join hint: INNER MERGE JOIN
 			case u == "WITH":
-				if !hint && !afterTop(ws[:k]) && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "TIES")) {
+				if !hint && !afterTop(ws[:k]) && !afterTable(ws[:k]) && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "TIES")) {
 					return w.at
 				}
 			case leadWords[u]:
@@ -257,6 +263,37 @@ func afterTop(ws []word) bool {
 		return true
 	case n >= 2 && strings.EqualFold(ws[n-2].text, "TOP"):
 		return strings.Trim(ws[n-1].text, "0123456789") == ""
+	}
+	return false
+}
+
+// afterTable is whether the words end with a table of the FROM list, a name and perhaps an alias with or without AS, which a WITH after it belongs to as the start of a table hint, however it goes on; a table hint in brackets before the WITH ends the table, so a WITH after it starts a statement.
+func afterTable(ws []word) bool {
+	var top []word
+	for _, w := range ws {
+		if w.depth == 0 {
+			top = append(top, w)
+		}
+	}
+	for _, size := range []int{1, 2, 3} { // name, name alias, name AS alias
+		n := len(top) - size
+		if n < 1 || top[n].parenAfter {
+			continue
+		}
+		before := strings.ToUpper(top[n-1].text)
+		if before == "FROM" || before == "JOIN" || top[n].comma && inFromList(top[:n]) {
+			return true
+		}
+	}
+	return false
+}
+
+// inFromList is whether the words, before a name that follows a comma, hold a FROM: a name after a comma in a select list is no table.
+func inFromList(top []word) bool {
+	for _, w := range top {
+		if strings.EqualFold(w.text, "FROM") {
+			return true
+		}
 	}
 	return false
 }

@@ -389,7 +389,11 @@ func (w *itemWalk) window(spec *tds.WindowSpec) {
 	}
 	n := len(w.pending)
 	stop := func() bool { return w.failed || len(w.pending) > n }
-	for _, p := range spec.PartitionBy {
+	for i, p := range spec.PartitionBy {
+		if i < len(spec.PartitionExprs) && spec.PartitionExprs[i] != nil {
+			w.value(spec.PartitionExprs[i], false)
+			continue
+		}
 		w.col(p, false)
 	}
 	if stop() {

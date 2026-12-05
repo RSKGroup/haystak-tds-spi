@@ -489,6 +489,10 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `OVER` (window clause) | `internal/exec/window.go` | Y |
 | `TABLESAMPLE` | `internal/tsql/parser.go` | Y |
 | query hints (`OPTION`, `WITH (NOLOCK)`) | `internal/tsql/parser.go` | Y |
+| table hint in brackets (`FROM t (NOLOCK)`) | `internal/tsql/parser.go` | Y |
+| `OVER (PARTITION BY expression)` | `internal/tsql/parser.go + internal/exec/window.go` | Y |
+| bitwise not (`~`) | `internal/tsql/parser.go + internal/exec/mathfunc.go` | Y |
+| money literal (`$5`, `£5`) | `internal/tsql/lexer.go + internal/tsql/parser.go` | Y |
 
 ### DML
 
