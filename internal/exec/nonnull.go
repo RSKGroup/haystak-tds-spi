@@ -24,11 +24,14 @@ func nonNull(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) bool 
 	}
 	switch ve.Kind {
 	case tds.ValLit:
-		return ve.Lit != nil && ve.LitType == nil
+		return ve.Lit != nil && (ve.LitType == nil || moneyName(*ve.LitType) != "")
 	case tds.ValCol:
 		i, ok := resolveCol(idx, ve.Col)
 		return ok && cols[i].Type.NonNull
 	case tds.ValBinary:
+		if ve.Op == "~" {
+			return nonNull(ve.Right, cols, idx)
+		}
 		if ve.Unary {
 			return ve.Right != nil && ve.Right.Kind == tds.ValLit && nonNull(ve.Right, cols, idx)
 		}

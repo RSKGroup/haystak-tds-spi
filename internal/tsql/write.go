@@ -135,7 +135,7 @@ func (p *parser) parseUpdate() (*tds.Update, error) {
 	}
 	// Hints are no-ops but must be CONSUMED: leaving them made isKeyword("WHERE") false, so the
 	// predicate was dropped and the write widened to every row.
-	if err := p.tableHints(); err != nil {
+	if err := p.tableHints(hintSource{write: true}); err != nil {
 		return nil, err
 	}
 	up := &tds.Update{Database: db, Schema: sch, Table: tbl}
@@ -182,7 +182,7 @@ func (p *parser) parseDelete() (*tds.Delete, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.tableHints(); err != nil {
+	if err := p.tableHints(hintSource{write: true}); err != nil {
 		return nil, err
 	}
 	del := &tds.Delete{Database: db, Schema: sch, Table: tbl}

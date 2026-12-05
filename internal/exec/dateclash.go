@@ -171,6 +171,9 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 	if err := negateClash(ve, env); err != nil {
 		return err
 	}
+	if err := bitNotClash(ve, env); err != nil {
+		return err
+	}
 	if err := mathArgClash(ve, env); err != nil {
 		return err
 	}
@@ -270,6 +273,11 @@ func staticChecks(q *tds.Query, env *Env) error {
 		}
 		for _, a := range w.Args {
 			if err := walk(a); err != nil {
+				return err
+			}
+		}
+		for _, e := range w.PartitionExprs {
+			if err := walk(e); err != nil {
 				return err
 			}
 		}

@@ -104,9 +104,11 @@ type WindowSpec struct {
 	Func        string
 	Args        []*ValueExpr
 	PartitionBy []string
-	OrderBy     []OrderItem
-	WithinGroup []OrderItem  // PERCENTILE_CONT/DISC ordered-set aggregate: WITHIN GROUP (ORDER BY …)
-	Frame       *WindowFrame // the ROWS or RANGE clause of the OVER; nil is SQL Server's default frame
+	// PartitionExprs holds at each index of PartitionBy that names no column, but an expression, that expression; nil when every term is a column.
+	PartitionExprs []*ValueExpr
+	OrderBy        []OrderItem
+	WithinGroup    []OrderItem  // PERCENTILE_CONT/DISC ordered-set aggregate: WITHIN GROUP (ORDER BY …)
+	Frame          *WindowFrame // the ROWS or RANGE clause of the OVER; nil is SQL Server's default frame
 }
 
 // WindowFrame is the ROWS or RANGE clause of an OVER: the rows of a partition a window aggregate reads, from Start to End.

@@ -209,6 +209,9 @@ func decimalDigits(ve *tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (prec, 
 		}
 		return typeDigits(t(ve))
 	case tds.ValBinary:
+		if ve.Op == "~" {
+			return 0, 0, false, false
+		}
 		if m, isMoney := moneyBinaryType(ve.Op, moneySide(ve.Left, t(ve.Left)), moneySide(ve.Right, t(ve.Right))); isMoney {
 			return m.Precision, m.Scale, true, true
 		}

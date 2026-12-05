@@ -25,6 +25,7 @@ const (
 	tLParen
 	tRParen
 	tOp
+	tMoney    // a currency symbol, spaces, a sign and a number, as in $5 or £ -.5
 	tBad      // a character no token starts with
 	tOpenText // a quoted string or name that runs to the end of the text with no closing quote
 )
@@ -119,7 +120,7 @@ func lex(s string) ([]token, error) {
 		case c == '+' || c == '-' || c == '/' || c == '%':
 			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
-		case c == '&' || c == '|' || c == '^':
+		case c == '&' || c == '|' || c == '^' || c == '~':
 			toks = append(toks, token{kind: tOp, text: string(c)})
 			i++
 		case c == '!' || c == '<' || c == '>':
@@ -177,6 +178,10 @@ func lex(s string) ([]token, error) {
 			}
 			toks = append(toks, token{kind: tIdent, text: s[i+1 : j], quoted: true})
 			i = j + 1
+		case moneySymbolLen(s[i:]) > 0:
+			j := moneyEnd(s, i)
+			toks = append(toks, token{kind: tMoney, text: s[i:j]})
+			i = j
 		case c == '@': // @@global
 			j := i + 1
 			for j < n && (s[j] == '@' || isIdentPart(s[j])) {
@@ -226,6 +231,45 @@ func lex(s string) ([]token, error) {
 	}
 	toks = append(toks, token{kind: tEOF, text: ""})
 	return toks, tail
+}
+
+// moneySymbols are the currency symbols SQL Server opens a money literal with, besides $.
+var moneySymbols = map[rune]bool{}
+
+func init() {
+	for _, r := range "¢£¤¥৲৳฿៛₠₡₢₣₤₥₦₧₨₩₪₫€₭₮₯₰₱﷼﹩＄￠￡￥￦" {
+		moneySymbols[r] = true
+	}
+}
+
+// moneySymbolLen is the length of the currency symbol that starts s, or 0.
+func moneySymbolLen(s string) int {
+	r, w := utf8.DecodeRuneInString(s)
+	if r == '$' || moneySymbols[r] {
+		return w
+	}
+	return 0
+}
+
+// moneyEnd is the end of the money literal that starts at i: its symbol, the spaces after it, one sign, and the digits of a number with a point and its digits; each part may be missing, and the literal is then a zero.
+func moneyEnd(s string, i int) int {
+	j := i + moneySymbolLen(s[i:])
+	for j < len(s) && s[j] == ' ' {
+		j++
+	}
+	if j < len(s) && (s[j] == '+' || s[j] == '-') {
+		j++
+	}
+	for j < len(s) && isDigit(s[j]) {
+		j++
+	}
+	if j < len(s) && s[j] == '.' {
+		j++
+		for j < len(s) && isDigit(s[j]) {
+			j++
+		}
+	}
+	return j
 }
 
 // nextChar is the position of the first character at or after i that is not white space or a comment.
@@ -288,7 +332,7 @@ func isHexDigit(c byte) bool { return isDigit(c) || (c >= 'a' && c <= 'f') || (c
 func isIdentStart(c byte) bool {
 	return c == '_' || c == '#' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
-func isIdentPart(c byte) bool { return isIdentStart(c) || isDigit(c) }
+func isIdentPart(c byte) bool { return isIdentStart(c) || isDigit(c) || c == '$' }
 
 func skipBlockComment(s string, i int) (int, bool) {
 	depth := 0

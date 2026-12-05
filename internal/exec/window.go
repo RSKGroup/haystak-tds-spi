@@ -109,7 +109,11 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env) ([]any, error) {
 	out := make([]any, len(rows))
 	pIdx := make([]int, 0, len(w.PartitionBy))
-	for _, pc := range w.PartitionBy {
+	for k, pc := range w.PartitionBy {
+		if k < len(w.PartitionExprs) && w.PartitionExprs[k] != nil {
+			pIdx = append(pIdx, -1)
+			continue
+		}
 		i, ok := resolveCol(idx, pc)
 		if !ok {
 			return nil, fmt.Errorf("exec: unknown PARTITION BY column %q", pc)
@@ -119,7 +123,10 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	partitions := map[string][]int{}
 	var order []string
 	for r := range rows {
-		key := partKey(rows[r], pIdx)
+		key, err := partKey(rows[r], pIdx, w.PartitionExprs, idx, env)
+		if err != nil {
+			return nil, err
+		}
 		if _, ok := partitions[key]; !ok {
 			order = append(order, key)
 		}
@@ -137,15 +144,23 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	return out, nil
 }
 
-func partKey(row []any, pIdx []int) string {
+func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, env *Env) (string, error) {
 	if len(pIdx) == 0 {
-		return "__all__"
+		return "__all__", nil
 	}
 	parts := make([]any, len(pIdx))
 	for i, ci := range pIdx {
-		parts[i] = row[ci]
+		if ci >= 0 {
+			parts[i] = row[ci]
+			continue
+		}
+		v, err := evalValue(idx, row, exprs[i], env)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = v
 	}
-	return fold.RowKey(parts, nil)
+	return fold.RowKey(parts, nil), nil
 }
 
 // orderMembers stably sorts the partition's row indices by the window ORDER BY.

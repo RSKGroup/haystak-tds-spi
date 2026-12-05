@@ -128,9 +128,10 @@ func isWindowNode(n *tds.ValueExpr) bool { return n.Kind == tds.ValWindow }
 
 func hasWindow(ve *tds.ValueExpr) bool { return anyValue(ve, isWindowNode) }
 
-// specValues are the expressions a window reads: its arguments and the expression terms of its ORDER BY and WITHIN GROUP.
+// specValues are the expressions a window reads: its arguments and the expression terms of its PARTITION BY, ORDER BY and WITHIN GROUP.
 func specValues(w *tds.WindowSpec) []*tds.ValueExpr {
 	out := append([]*tds.ValueExpr{}, w.Args...)
+	out = append(out, w.PartitionExprs...)
 	for _, o := range w.OrderBy {
 		out = append(out, o.Expr)
 	}
@@ -356,6 +357,14 @@ func (h *hoister) spec(w *tds.WindowSpec) *tds.WindowSpec {
 	c.Args = make([]*tds.ValueExpr, len(w.Args))
 	for i, a := range w.Args {
 		c.Args[i] = rewriteValue(a, h.visit)
+	}
+	if w.PartitionExprs != nil {
+		c.PartitionExprs = make([]*tds.ValueExpr, len(w.PartitionExprs))
+		for i, e := range w.PartitionExprs {
+			if e != nil {
+				c.PartitionExprs[i] = rewriteValue(e, h.visit)
+			}
+		}
 	}
 	c.OrderBy = h.orders(w.OrderBy)
 	c.WithinGroup = h.orders(w.WithinGroup)

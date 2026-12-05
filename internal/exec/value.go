@@ -231,6 +231,13 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		}
 		return row[i], nil
 	case tds.ValBinary:
+		if ve.Op == "~" {
+			r, err := evalValue(idx, row, ve.Right, env)
+			if err != nil {
+				return nil, err
+			}
+			return bitNotValue(r, env.classOf(ve.Right)), nil
+		}
 		ve = arithCast(ve, env)
 		l, err := evalValue(idx, row, ve.Left, env)
 		if err != nil {
@@ -1032,6 +1039,9 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 	case tds.ValBinary:
 		lt := exprTypeIn(m, ve.Left, cols, idx)
 		rt := exprTypeIn(m, ve.Right, cols, idx)
+		if ve.Op == "~" {
+			return bitNotType(rt)
+		}
 		if arithOp(ve.Op) && (lt.Kind == types.Bool || lt.Kind == types.String || rt.Kind == types.Bool || rt.Kind == types.String) {
 			env := typingEnv(cols, idx)
 			env.memo = m
