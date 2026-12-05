@@ -61,6 +61,19 @@ func (b odbcBackend) Describe(ctx context.Context) (catalog.Schema, error) {
 		catalog.Table{Name: "tk", Columns: []catalog.Column{intCol("b", false), intCol("a", false)}, PrimaryKey: []string{"b", "a"}},
 		catalog.Table{Name: "fr", Columns: []catalog.Column{intCol("id", false), intCol("p", false), intCol("q", false)},
 			ForeignKeys: []catalog.ForeignKey{{Columns: []string{"q", "p"}, RefTable: "tk", RefColumns: []string{"b", "a"}}}},
+		catalog.Table{Name: "tsk", Columns: append(indexableColumns(false), catalog.Column{Name: "c_ts", Type: types.Type{Kind: types.Bytes, Name: "timestamp"}}), PrimaryKey: columnNames(indexableColumns(false))},
+		catalog.Table{Name: "tsk2", Columns: indexableColumns(true), Indexes: []catalog.Index{{Name: "UQ_tsk2", Columns: columnNames(indexableColumns(true)), Unique: true}}},
+		catalog.Table{Name: "tpu", Columns: []catalog.Column{intCol("a", false), intCol("b", true), intCol("c", false), intCol("d", true)}, PrimaryKey: []string{"a"}, Indexes: []catalog.Index{
+			{Name: "PK_tpu", Columns: []string{"a"}, Primary: true},
+			{Name: "CX_tpu", Columns: []string{"b"}, Unique: true, Clustered: true},
+			{Name: "UQ_tpu_c", Columns: []string{"c"}, Unique: true},
+			{Name: "IX_tpu_d", Columns: []string{"d"}},
+		}},
+		catalog.Table{Name: "tsv", Columns: []catalog.Column{intCol("id", false), {Name: "ver", Type: types.Type{Kind: types.Bytes, Name: "timestamp"}}, varcharCol("nm", 10)}},
+		catalog.Table{Name: "tpp", Columns: []catalog.Column{intCol("a", false), intCol("b", true)}, Indexes: []catalog.Index{{Name: "PK_tpp", Columns: []string{"a"}, Primary: true}}},
+		catalog.Table{Name: "tid", Columns: []catalog.Column{{Name: "a", Type: types.Type{Kind: types.Int32, Name: "int", Nullable: true}, Identity: true}, intCol("b", true)}, Indexes: []catalog.Index{{Name: "UQ_tid", Columns: []string{"a"}, Unique: true}}},
+		catalog.Table{Name: "tpn", Columns: []catalog.Column{intCol("a", true), intCol("b", true)}, PrimaryKey: []string{"a"}},
+		catalog.Table{Name: "tsw", Columns: []catalog.Column{intCol("id", true), varcharCol("nm", 10)}, Indexes: []catalog.Index{{Name: "UQ_tsw", Columns: []string{"id"}, Unique: true}}},
 		catalog.Table{Name: "tnu", Columns: []catalog.Column{
 			{Name: "a", Type: types.Type{Kind: types.Decimal, Name: "numeric", Precision: 10, Nullable: true}, Identity: true},
 			{Name: "b", Type: types.Type{Kind: types.Decimal, Name: "decimal", Precision: 5}},
@@ -68,6 +81,26 @@ func (b odbcBackend) Describe(ctx context.Context) (catalog.Schema, error) {
 		catalog.Table{Name: "tnv", Columns: []catalog.Column{{Name: "a", Type: types.Type{Kind: types.Decimal, Name: "decimal", Precision: 9}, Identity: true}}},
 	)
 	return s, err
+}
+
+// indexableColumns are the columns of odbcTypeColumns a SQL Server index can hold as a key.
+func indexableColumns(nullable bool) []catalog.Column {
+	skip := map[string]bool{"c_vmax": true, "c_nvmax": true, "c_vbmax": true, "c_xml": true, "c_text": true, "c_ntext": true, "c_image": true, "c_var": true, "c_ts": true}
+	var out []catalog.Column
+	for _, c := range odbcTypeColumns(nullable) {
+		if !skip[c.Name] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func columnNames(cs []catalog.Column) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Name)
+	}
+	return out
 }
 
 func intCol(name string, nullable bool) catalog.Column {
@@ -91,6 +124,21 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 	t.Helper()
 	b := odbcBackend{newDiscoveryBackend(t)}
 	ctx := context.Background()
+	for _, ddl := range []string{
+		"CREATE PROCEDURE pall @p_int int, @p_big bigint, @p_small smallint, @p_tiny tinyint, @p_bit bit, @p_real real, @p_f53 float, @p_mon money, @p_smon smallmoney, @p_sdt smalldatetime, @p_dt datetime, @p_date date, @p_time time(5), @p_dt2 datetime2(1), @p_dtoff datetimeoffset(2), @p_dec decimal(10,3), @p_num numeric(5,0), @p_uid uniqueidentifier, @p_char char(5), @p_nchar nchar(7), @p_vc varchar(5), @p_nvc nvarchar(9), @p_bin binary(4), @p_vbin varbinary(9), @p_sn sysname, @p_vmax varchar(max), @p_nvmax nvarchar(max), @p_vbmax varbinary(max), @p_xml xml, @p_var sql_variant, @p_f24 float(24), @p_t0 time, @p_dt20 datetime2, @p_dto datetimeoffset AS SELECT 1",
+		"CREATE PROCEDURE pdef @a char, @b varchar, @c nvarchar, @d nchar, @e binary, @f varbinary, @g decimal, @h numeric, @i time(0), @j datetime2(0), @k datetimeoffset(0), @l dec(10,2), @m integer, @n float(30), @o float(53), @p NVARCHAR(MAX), @q Int, @r VarChar(20), @s text, @t ntext, @u image AS SELECT 1",
+		"CREATE PROCEDURE pparse @a decimal(10, 2), @b int, @c nvarchar(10) = N'x', @d int OUTPUT, @e varchar ( 5 ), @f int=5, @g varchar(7) = 'k' OUTPUT, @h int out, @i float(30) output AS SELECT 1",
+		"CREATE VIEW vts AS SELECT id, ver FROM tsvq",
+		"CREATE PROCEDURE pflt @a float(24), @b float(25), @c float(1), @d float(53), @e float, @f real AS SELECT 1",
+		"CREATE PROCEDURE pdflt @a char = ')', @b varchar(5) = 'x(y)', @c int = NULL AS SELECT 1",
+		"CREATE PROCEDURE pnop WITH RECOMPILE AS SELECT 1",
+		"CREATE PROCEDURE pu_a @a int AS SELECT 1",
+		"CREATE PROCEDURE puxa @b int AS SELECT 1",
+	} {
+		if _, _, err := engine.Exec(ctx, b, ddl); err != nil {
+			t.Fatalf("%s: %v", ddl, err)
+		}
+	}
 	tables := []catalog.Table{
 		{Name: "sa", Columns: []catalog.Column{intCol("id", false), varcharCol("nm", 10)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
 			{Name: "PK_sa", Columns: []string{"id"}, Unique: true, Primary: true, Clustered: true},
@@ -123,6 +171,7 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 			boolCol("b1"), boolCol("b2"), boolCol("b3"), notNullVarchar("d1", 200), notNullVarchar("d2", 200), notNullVarchar("d3", 76),
 			{Name: "dbl", Type: types.Type{Kind: types.Int32, Name: "int", Nullable: true}, Computed: "id*2"},
 		}, PrimaryKey: []string{"id"}},
+		{Name: "tsvq", Columns: []catalog.Column{intCol("id", false), {Name: "ver", Type: types.Type{Kind: types.Bytes, Name: "timestamp"}}, varcharCol("nm", 10)}},
 		{Name: "pg1", Columns: []catalog.Column{intCol("id", false), notNullVarchar("nm", 10)}},
 		{Name: "tpi", Columns: []catalog.Column{intCol("id", false), varcharCol("nm", 10)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
 			{Name: "PK_tpi", Columns: []string{"id"}, Primary: true, Clustered: true},
