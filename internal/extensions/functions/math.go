@@ -6,6 +6,7 @@ package functions
 import (
 	"errors"
 	"math"
+	"math/big"
 	"math/rand"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
@@ -107,8 +108,11 @@ func init() {
 		if v, ok := argInt(a, 1); ok {
 			n = v
 		}
-		f := math.Pow(10, float64(n))
-		return math.Round(x*f) / f
+		trunc := false
+		if f, ok := argInt(a, 2); ok {
+			trunc = f != 0
+		}
+		return roundFloat(x, n, trunc)
 	})
 	register("SIGN", func(a []any) any {
 		if d, ok := arg0(a).(sqlvalue.Decimal); ok {
@@ -178,4 +182,42 @@ func toFloatOk(v any) (float64, bool) {
 		return float64(x), true
 	}
 	return 0, false
+}
+
+// roundFloat is ROUND of a float at digits places as SQL Server rounds it: on the exact binary value (5.55 is 5.5499999999999998, so ROUND(5.55, 1) is 5.5), half away from zero, or cut toward zero for a truncate flag; a zero result of a negative number keeps its sign (SQL Server's own rule for the sign of that zero is 1392).
+func roundFloat(x float64, digits int64, truncate bool) float64 {
+	if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 || digits > 330 {
+		return x
+	}
+	if digits < -330 {
+		return 0
+	}
+	scale := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(max(digits, -digits)), nil))
+	r := new(big.Rat).SetFloat64(x)
+	if digits >= 0 {
+		r.Mul(r, scale)
+	} else {
+		r.Quo(r, scale)
+	}
+	q := new(big.Int).Quo(r.Num(), r.Denom())
+	if !truncate {
+		frac := new(big.Rat).Sub(r, new(big.Rat).SetInt(q))
+		if frac.Abs(frac).Cmp(big.NewRat(1, 2)) >= 0 {
+			q.Add(q, big.NewInt(int64(r.Sign())))
+		}
+	}
+	out := new(big.Rat).SetInt(q)
+	if digits >= 0 {
+		out.Quo(out, scale)
+	} else {
+		out.Mul(out, scale)
+	}
+	f, _ := out.Float64()
+	switch {
+	case math.IsInf(f, 0):
+		return x
+	case f == 0 && x < 0:
+		return math.Copysign(0, -1)
+	}
+	return f
 }

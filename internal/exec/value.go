@@ -1119,6 +1119,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		switch ve.Func {
 		case "ABS", "ROUND", "FLOOR", "CEILING", "SIGN", "POWER", "DEGREES", "RADIANS":
 			if len(ve.Args) > 0 {
+				if roundNullLength(ve) {
+					return types.Type{Kind: types.Float64}
+				}
 				at := exprType(ve.Args[0], cols, idx)
 				if t, ok := moneyFunctionType(ve.Func, at); ok {
 					return t

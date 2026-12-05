@@ -59,6 +59,11 @@ func mathFuncType(fn string, at types.Type) (types.Type, bool) {
 	return types.Type{}, false
 }
 
+// roundNullLength says a ROUND is given a NULL for its length, which makes it a float whatever its first argument is.
+func roundNullLength(ve *tds.ValueExpr) bool {
+	return ve.Func == "ROUND" && len(ve.Args) > 1 && isNullLit(ve.Args[1])
+}
+
 // negateType is the type of the unary minus of a type: a tinyint is a smallint, any other number keeps its type, a NULL is an int; false for a money, a date and any other type.
 func negateType(rt types.Type) (types.Type, bool) {
 	switch rt.Kind {
@@ -86,6 +91,9 @@ func (e *Env) mathPlanOf(ve *tds.ValueExpr) mathPlan {
 	}
 	at := e.typeOf(ve.Args[0])
 	rt, ok := mathFuncType(ve.Func, at)
+	if ok && roundNullLength(ve) {
+		rt = types.Type{Kind: types.Float64}
+	}
 	p := mathPlan{at, rt, ok}
 	e.plans.math.Store(ve, p)
 	return p
@@ -100,8 +108,8 @@ func mathFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 	if !plan.ok {
 		return nil, false, nil
 	}
-	for _, a := range args {
-		if a == nil {
+	for i, a := range args {
+		if a == nil && !(ve.Func == "ROUND" && i == 2) { // a NULL third argument of ROUND is no truncate
 			return nil, true, nil
 		}
 	}
