@@ -375,6 +375,7 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				if ov, mv, err = timeNumberValues(env, ve.Operand, w.Match, ov, mv); err != nil {
 					return nil, err
 				}
+				ov, mv = binaryNationalValues(ov, mv, isNationalType(env.typeOf(ve.Operand)), isNationalType(env.typeOf(w.Match)))
 				if c, ok := compare(ov, mv); ok && c == 0 {
 					matched = true
 				}

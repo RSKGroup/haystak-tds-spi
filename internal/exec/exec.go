@@ -558,6 +558,9 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if err != nil {
 			return truthFalse, err
 		}
+		if t, ok := binaryNationalIn(env, p, v, list); ok {
+			return t, nil
+		}
 		v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
 		return inTruth(v, list, p.CaseSensitive), nil
 	case tds.OpLike:
@@ -615,6 +618,7 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	if v, rhs, err = numberTextOperands(env, p, v, rhs); err != nil {
 		return truthFalse, err
 	}
+	v, rhs = binaryNationalOperands(env, p, v, rhs)
 	v, rhs = binaryWholeOperands(env, p, v, rhs)
 	v, rhs = realOperands(env, p, v, rhs)
 	return cmpTruth(op, v, rhs, p.CaseSensitive), nil

@@ -3102,7 +3102,9 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		}
 		var vals []any
 		var exprs []*tds.ValueExpr
+		var nationals []bool
 		for {
+			national := p.peek().kind == tString && p.peek().national
 			v, ve, err := p.inMember()
 			if err != nil {
 				return nil, err
@@ -3112,6 +3114,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			}
 			vals = append(vals, v)
 			exprs = append(exprs, ve)
+			nationals = append(nationals, national)
 			if p.peek().kind != tComma {
 				break
 			}
@@ -3122,13 +3125,20 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		}
 		p.next()
 		if !slices.ContainsFunc(exprs, func(e *tds.ValueExpr) bool { return e != nil }) {
-			return wrap(mk(tds.OpIn, vals)), nil
+			in := mk(tds.OpIn, vals)
+			if slices.Contains(nationals, true) {
+				in.Pred.ValueNational = nationals
+			}
+			return wrap(in), nil
 		}
 		eqs := make([]*tds.Expr, len(vals))
 		for i := range vals {
-			if exprs[i] != nil {
+			switch {
+			case exprs[i] != nil:
 				eqs[i] = mk(tds.OpEq, exprs[i])
-			} else {
+			case nationals[i]:
+				eqs[i] = mk(tds.OpEq, &tds.ValueExpr{Kind: tds.ValLit, Lit: vals[i], National: true})
+			default:
 				eqs[i] = mk(tds.OpEq, vals[i])
 			}
 		}
@@ -3228,9 +3238,9 @@ func (p *parser) likeEscape() (rune, error) {
 	return r, nil
 }
 
-// boundValue keeps a literal BETWEEN bound in its literal form and an expression bound as an expression.
+// boundValue keeps a literal BETWEEN bound in its literal form, an N'..' literal and an expression bound as an expression.
 func boundValue(ve *tds.ValueExpr) any {
-	if ve.Kind == tds.ValLit {
+	if ve.Kind == tds.ValLit && !ve.National {
 		return ve.Lit
 	}
 	return ve

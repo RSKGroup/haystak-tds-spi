@@ -37,6 +37,9 @@ type Predicate struct {
 	Cmp      Op     // OpAny, OpAll: the comparison made with each value
 	Escape   rune   // OpLike: the ESCAPE character, 0 for none; such a pattern comes as a *ValueExpr, not pushable text
 
+	// ValueNational[i] is true where member i of an OpIn Value was written N'...', an nvarchar where a bare text is a varchar; nil, as a backend that ignores it sees, reads every text as a varchar.
+	ValueNational []bool
+
 	// CaseSensitive is set by a _CS_ COLLATE. False means ASCII case-insensitive, which a pushing backend must match.
 	CaseSensitive bool
 }
@@ -187,6 +190,9 @@ type OrderItem struct {
 	Ordinal int        // 1-based select-list position (ORDER BY n); 0 = use Column/Expr
 	Expr    *ValueExpr // set when the term is an expression rather than a bare column
 	Desc    bool
+
+	// ValueNational[i] is true where member i of an OpIn Value was written N'...', an nvarchar where a bare text is a varchar; nil, as a backend that ignores it sees, reads every text as a varchar.
+	ValueNational []bool
 
 	// CaseSensitive is set by a _CS_ COLLATE. False means strings sort ASCII case-insensitively.
 	CaseSensitive bool

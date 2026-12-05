@@ -55,7 +55,7 @@ func numberTextIn(env *Env, p *tds.Predicate, v any, list []any) (any, []any, er
 	out := append([]any(nil), list...)
 	for i, m := range out {
 		if s, ok := m.(string); ok {
-			n, err := convertNumber(s, lt, false, "", false)
+			n, err := convertNumber(s, lt, false, "", listNational(p, i))
 			if err != nil {
 				return v, list, err
 			}
@@ -143,9 +143,9 @@ func textLiteralClash(p *tds.Predicate, env *Env) error {
 	}
 	switch x := p.Value.(type) {
 	case []any:
-		for _, m := range x {
+		for i, m := range x {
 			if s, ok := m.(string); ok {
-				if _, err := convertNumber(s, lt, false, "", false); err != nil {
+				if _, err := convertNumber(s, lt, false, "", listNational(p, i)); err != nil {
 					return err
 				}
 			}

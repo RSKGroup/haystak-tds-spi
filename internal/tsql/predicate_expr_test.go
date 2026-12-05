@@ -4,6 +4,7 @@
 package tsql
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -69,5 +70,49 @@ func TestParseConvertStyleAndLength(t *testing.T) {
 	ve = mustParse(t, "SELECT CAST(d AS decimal(10, 2)) FROM t").Select[0].Expr
 	if ve == nil || ve.Cast != "DECIMAL" || ve.CastLen != 0 {
 		t.Errorf("CAST(d AS decimal(10, 2)) = %#v", ve)
+	}
+}
+
+func TestABetweenBoundOfAnNLiteralKeepsItsN(t *testing.T) {
+	and := mustParse(t, "SELECT a FROM t WHERE a BETWEEN N'x' AND 'y'").Where.And
+	if len(and) != 2 {
+		t.Fatalf("BETWEEN = %#v", and)
+	}
+	if lo, ok := and[0].Pred.Value.(*tds.ValueExpr); !ok || !lo.National || lo.Lit != "x" {
+		t.Errorf("BETWEEN N bound = %#v, want the N literal as an expression", and[0].Pred.Value)
+	}
+	if and[1].Pred.Value != "y" {
+		t.Errorf("BETWEEN plain bound = %#v, want the bare text", and[1].Pred.Value)
+	}
+}
+
+func TestAnInListMarksTheMembersWrittenWithAnN(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want []bool
+	}{
+		{"SELECT a FROM t WHERE a IN (N'x', 'y', N'z')", []bool{true, false, true}},
+		{"SELECT a FROM t WHERE a IN ('x', 'y')", nil},
+		{"SELECT a FROM t WHERE a IN (N'x', 1, NULL)", []bool{true, false, false}},
+		{"SELECT a FROM t WHERE a NOT IN (N'x')", []bool{true}},
+	}
+	for _, c := range cases {
+		w := mustParse(t, c.sql).Where
+		if w.Not != nil {
+			w = w.Not
+		}
+		if fmt.Sprint(w.Pred.ValueNational) != fmt.Sprint(c.want) {
+			t.Errorf("%s: marks %v, want %v", c.sql, w.Pred.ValueNational, c.want)
+		}
+	}
+	or := mustParse(t, "SELECT a FROM t WHERE a IN (N'x', b + 1, 'y')").Where.Or
+	if len(or) != 3 {
+		t.Fatalf("an IN with an expression = %#v", or)
+	}
+	if ve, ok := or[0].Pred.Value.(*tds.ValueExpr); !ok || !ve.National || ve.Lit != "x" {
+		t.Errorf("the N member of an IN with an expression = %#v, want the N literal", or[0].Pred.Value)
+	}
+	if or[2].Pred.Value != "y" {
+		t.Errorf("the plain member of an IN with an expression = %#v", or[2].Pred.Value)
 	}
 }
