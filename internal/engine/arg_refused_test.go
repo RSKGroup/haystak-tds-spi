@@ -116,6 +116,10 @@ func TestAFunctionRefusesTheTypesItTakesNoneOfAsError8116(t *testing.T) {
 		{"EOMONTH(n)", head + "int is invalid for argument 1 of eomonth function."},
 		{"EOMONTH(CAST('12:00' AS time))", head + "time is invalid for argument 1 of eomonth function."},
 		{"STR(g, CAST(1 AS float))", head + "float is invalid for argument 2 of str function."},
+		{"ISNUMERIC(dd)", head + "date is invalid for argument 1 of isnumeric function."},
+		{"ISNUMERIC(CAST('12:00' AS time))", head + "time is invalid for argument 1 of isnumeric function."},
+		{"ISNUMERIC(CAST('2026-03-06' AS datetime2))", head + "datetime2 is invalid for argument 1 of isnumeric function."},
+		{"ISNUMERIC(CAST('2026-03-06' AS datetimeoffset))", head + "datetimeoffset is invalid for argument 1 of isnumeric function."},
 		{"SUBSTRING(CAST(1 AS float), g, 1)", head + "float is invalid for argument 1 of substring function."},
 	}
 	for _, rows := range []bool{false, true} {
@@ -188,6 +192,11 @@ func TestAFunctionStillReadsTheTypesItTakes(t *testing.T) {
 		"EOMONTH(dd)",
 		"EOMONTH(CAST('2026-03-06' AS datetime))",
 		"EOMONTH(dd, 1)",
+		"ISNUMERIC(v)",
+		"ISNUMERIC(n)",
+		"ISNUMERIC(CAST('2026-03-06' AS datetime))",
+		"ISNUMERIC(CAST('2026-03-06' AS smalldatetime))",
+		"ISNUMERIC(g)",
 	}
 	for _, rows := range []bool{false, true} {
 		b := argRefusedBackend(t, rows)

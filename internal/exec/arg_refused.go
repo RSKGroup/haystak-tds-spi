@@ -35,6 +35,7 @@ var argRefused = map[string]map[int]string{
 	"DATEADD":       {2: "bit dat tim txt bin uid"},
 	"DATETRUNC":     {2: numbersRefused + " bit bin uid"},
 	"EOMONTH":       {1: numbersRefused + " bit tim bin uid"},
+	"ISNUMERIC":     {1: "=date =time =datetime2 =datetimeoffset"},
 }
 
 // argRefusedNull are the arguments an untyped NULL is refused for, which is error 8116 naming NULL.
@@ -106,7 +107,8 @@ func argRefusal(ve *tds.ValueExpr, env *Env) error {
 			}
 		case rules[i+1] != "":
 			name = declaredArgName(a, env)
-			if group := typeGroup[strings.TrimSuffix(name, "(max)")]; group == "" || !strings.Contains(" "+rules[i+1]+" ", " "+group+" ") {
+			kind := strings.TrimSuffix(name, "(max)")
+			if !strings.Contains(" "+rules[i+1]+" ", " "+typeGroup[kind]+" ") && !strings.Contains(" "+rules[i+1]+" ", " ="+kind+" ") || kind == "" {
 				name = ""
 			}
 		}
