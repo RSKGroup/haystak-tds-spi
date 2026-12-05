@@ -423,15 +423,15 @@ func indexesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 
 func indexColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
-		intc("object_id"), intc("index_id"), intc("index_column_id"), intc("column_id"),
-		intc("key_ordinal"), intc("is_descending_key"), intc("is_included_column"),
+		int32c("object_id"), int32c("index_id"), int32c("index_column_id"), int32c("column_id"),
+		tinyc("key_ordinal"), tinyc("partition_ordinal"), nbitc("is_descending_key"), nbitc("is_included_column"), tinyc("column_store_order_ordinal"),
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for i, ix := range TableIndexes(t) {
 			for j, c := range ix.Columns {
 				rows = append(rows, []any{
-					oid(t.Name), int64(i + 1), int64(j + 1), colID(t, c), int64(j + 1), int64(0), int64(0),
+					oid(t.Name), int64(i + 1), int64(j + 1), colID(t, c), int64(j + 1), int64(0), false, false, int64(0),
 				})
 			}
 		}
