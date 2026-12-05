@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/crmath"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -266,7 +267,7 @@ func moneyFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 			return nil, true, nil
 		}
 		x := moneyValue(u, "money").Float64()
-		f := math.Pow(x, y)
+		f := crmath.Pow(x, y)
 		if err := floatFuncError("POWER", []any{x, y}, f); err != nil {
 			return nil, true, err
 		}
