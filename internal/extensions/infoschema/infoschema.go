@@ -58,6 +58,11 @@ func SupportedViews() []string {
 // Resolve answers a query against INFORMATION_SCHEMA.* from a backend's declared schema and routines.
 // Returns handled=false when the query does not target INFORMATION_SCHEMA.
 func Resolve(schema catalog.Schema, rts []*tds.Routine, q *tds.Query) (rows tds.Rows, handled bool, err error) {
+	return ResolveWith(schema, rts, q, nil)
+}
+
+// ResolveWith is Resolve whose WHERE, select list and ORDER BY are read with env, so a sub-select in them runs.
+func ResolveWith(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env) (rows tds.Rows, handled bool, err error) {
 	if !strings.EqualFold(q.Schema, "INFORMATION_SCHEMA") {
 		return nil, false, nil
 	}
@@ -66,7 +71,7 @@ func Resolve(schema catalog.Schema, rts []*tds.Routine, q *tds.Query) (rows tds.
 		return nil, true, fmt.Errorf("infoschema: INFORMATION_SCHEMA.%s not supported", q.Table)
 	}
 	cols, data := build()
-	r, err := exec.Apply(cols, data, q)
+	r, err := exec.ApplyWith(cols, data, q, env)
 	return r, true, err
 }
 

@@ -386,8 +386,11 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 	case tds.ValCast:
 		return convertCall(idx, row, ve, env)
 	case tds.ValSubquery:
-		if ve.Sub == nil || env == nil || env.Sub == nil {
+		if ve.Sub == nil {
 			return nil, nil
+		}
+		if env == nil || env.Sub == nil {
+			return nil, errNoSubRunner
 		}
 		rows, err := env.Sub(row, idx, env.srcCols, ve.Sub)
 		if err != nil {

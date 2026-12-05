@@ -118,6 +118,11 @@ func SupportedViews() []string {
 // Resolve answers a query against sys.* catalog views from a backend's declared schema and stored
 // routines. Returns handled=false when the query does not target the sys schema.
 func Resolve(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query) (tds.Rows, bool, error) {
+	return ResolveWith(schema, rts, dbs, p, sess, spid, q, nil)
+}
+
+// ResolveWith is Resolve whose WHERE, select list and ORDER BY run the sub-selects of base.
+func ResolveWith(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query, base *exec.Env) (tds.Rows, bool, error) {
 	if !strings.EqualFold(q.Schema, "sys") {
 		return nil, false, nil
 	}
@@ -129,6 +134,9 @@ func Resolve(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Prin
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
 	tbl, kind := exec.CatalogObjects(schema, rts)
 	env := &exec.Env{ObjectName: obj, DBName: db, Table: tbl, ObjectKind: kind, RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
+	if base != nil {
+		env.Sub, env.SubType = base.Sub, base.SubType
+	}
 	r, err := exec.ApplyWith(cols, data, q, env)
 	return r, true, err
 }

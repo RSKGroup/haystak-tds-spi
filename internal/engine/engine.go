@@ -385,9 +385,12 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
 		q = &c
 	}
+	if err := resolveStatementSubqueries(ctx, b, q); err != nil {
+		return nil, err
+	}
 	if isTempName(q.Table) && q.FromSub == nil && len(q.Joins) == 0 {
 		if s := tempStoreFrom(ctx); s != nil {
-			return runTempQuery(s, q)
+			return runTempQuery(ctx, b, s, q)
 		}
 	}
 	if q.CTEs != nil && q.Table != "" && !qualified(q.Schema, q.Written, q.Table) {
@@ -408,7 +411,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 					}
 					return runParsed(ctx, &cteOverlay{real: b, name: q.Table, cols: cols, rows: data}, &rest)
 				}
-				return exec.Apply(cols, data, q)
+				return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 			}
 			sub := *cte
 			sub.CTEs = q.CTEs
@@ -429,7 +432,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		if err != nil {
 			return nil, err
 		}
-		rows, handled, err := infoschema.Resolve(schema, listRoutines(ctx, b, q.Database), q)
+		rows, handled, err := infoschema.ResolveWith(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false))
 		if err != nil {
 			return nil, err
 		}
@@ -458,7 +461,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 			}
 			rts = listRoutines(ctx, b, q.Database)
 		}
-		rows, handled, err := sysviews.Resolve(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q)
+		rows, handled, err := sysviews.ResolveWith(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false))
 		if err != nil {
 			return nil, err
 		}
@@ -474,28 +477,6 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if q.Table != "" && len(q.Joins) == 0 && q.FromSub == nil && !isSystemSchema(q.Schema) {
 		if rs, handled, err := expandViewIfAny(ctx, b, q); handled {
 			return rs, err
-		}
-	}
-
-	// Every source of q, joined ones included, can be read by a correlated subquery.
-	quals := sourceQuals(q, false)
-	if err := resolveSubqueries(ctx, b, q.Where, quals); err != nil {
-		return nil, err
-	}
-	if err := resolveSubqueries(ctx, b, q.Having, quals); err != nil {
-		return nil, err
-	}
-	for _, j := range q.Joins {
-		if err := resolveSubqueries(ctx, b, j.On, quals); err != nil {
-			return nil, err
-		}
-	}
-	foldLikePatterns(q.Where)
-	for _, it := range q.Select {
-		if it.Expr != nil {
-			if err := resolveValueSubqueries(ctx, b, it.Expr, quals); err != nil {
-				return nil, err
-			}
 		}
 	}
 
@@ -516,7 +497,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	}
 
 	if q.Table == "" && len(q.Joins) == 0 {
-		return exec.ApplyWith(nil, [][]any{{}}, q, catalogEnv(ctx, b, q, nil))
+		return exec.ApplyWith(nil, [][]any{{}}, q, subEnv(ctx, b, q, false))
 	}
 
 	caps := b.Capabilities()
@@ -565,6 +546,32 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 	}
 	return nil, fmt.Errorf("engine: backend cannot answer query for %q", q.Table)
+}
+
+// resolveStatementSubqueries runs the sub-selects of q that read nothing of q's own sources, once, and leaves the correlated ones to exec's per-row runner.
+func resolveStatementSubqueries(ctx context.Context, b tds.Backend, q *tds.Query) error {
+	// Every source of q, joined ones included, can be read by a correlated subquery.
+	quals := sourceQuals(q, false)
+	if err := resolveSubqueries(ctx, b, q.Where, quals); err != nil {
+		return err
+	}
+	if err := resolveSubqueries(ctx, b, q.Having, quals); err != nil {
+		return err
+	}
+	for _, j := range q.Joins {
+		if err := resolveSubqueries(ctx, b, j.On, quals); err != nil {
+			return err
+		}
+	}
+	foldLikePatterns(q.Where)
+	for _, it := range q.Select {
+		if it.Expr != nil {
+			if err := resolveValueSubqueries(ctx, b, it.Expr, quals); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // resolveLimit is q with the count of its TOP (expression) read into Limit.
@@ -1427,7 +1434,7 @@ func runPivot(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err != nil {
 		return nil, err
 	}
-	return exec.ApplyWith(cols, data, q, catalogEnv(ctx, b, q, nil))
+	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
 
 func materializeFromSource(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.Column, [][]any, error) {

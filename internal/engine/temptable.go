@@ -188,7 +188,7 @@ func splitTopList(s string) []string {
 	return append(out, strings.TrimSpace(s[start:]))
 }
 
-func runTempQuery(s *tempStore, q *tds.Query) (tds.Rows, error) {
+func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query) (tds.Rows, error) {
 	t, ok := s.get(q.Table)
 	if !ok {
 		return nil, exec.InvalidObjectError(q.Table)
@@ -198,5 +198,5 @@ func runTempQuery(s *tempStore, q *tds.Query) (tds.Rows, error) {
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)
 	}
-	return exec.Apply(cols, data, q)
+	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
