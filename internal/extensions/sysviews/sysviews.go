@@ -298,8 +298,8 @@ func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 			prec, scale := systypes.PrecScale(t)
 			rows = append(rows, []any{
 				oid(r.Name), p.Name, int64(i + 1),
-				paramTypeID(p.Type, systypes.SystemIDOfName), paramTypeID(p.Type, systypes.UserIDOfName),
-				systypes.Len(t), prec, scale, false,
+				systypes.SystemID(t), systypes.UserID(t),
+				systypes.Len(t), prec, scale, p.Output,
 			})
 		}
 	}
@@ -400,6 +400,9 @@ func referencedIndexID(t catalog.Table, cols []string) int64 {
 	}
 	return 1
 }
+
+// IndexIDs is the index_id of each index of a table in sys.indexes: the clustered one is 1, the rest follow from 2.
+func IndexIDs(ixs []catalog.Index) []int64 { return indexIDs(ixs) }
 
 // TableIndexes returns a table's declared indexes, synthesizing the clustered PK index from PrimaryKey when no explicit primary index was declared.
 func TableIndexes(t catalog.Table) []catalog.Index { return exec.TableIndexes(t) }
@@ -980,14 +983,6 @@ func ntinyc(n string) catalog.Column {
 }
 func nsname(n string) catalog.Column {
 	return catalog.Column{Name: n, Type: types.Type{Kind: types.String, Nullable: true}}
-}
-
-// paramTypeID is a declared parameter type's id, nvarchar's when it names no system type.
-func paramTypeID(decl string, of func(string) (int64, bool)) int64 {
-	if id, ok := of(decl); ok {
-		return id
-	}
-	return 231
 }
 
 func boolInt(b bool) int64 {

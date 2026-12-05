@@ -100,8 +100,9 @@ const (
 
 // RoutineParam is one procedure parameter: its @name and declared T-SQL type text.
 type RoutineParam struct {
-	Name string // includes the leading @
-	Type string // declared type as written, e.g. "int", "nvarchar(50)"
+	Name   string // includes the leading @
+	Type   string // declared type as written, e.g. "int", "nvarchar(50)"
+	Output bool   // declared OUTPUT (or OUT)
 }
 
 // Routine is a stored view or procedure definition. The gateway parses and runs Body (the text after

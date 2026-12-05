@@ -213,6 +213,12 @@ func FromDeclared(decl string) types.Type {
 	open := strings.IndexByte(decl, '(')
 	end := strings.LastIndexByte(decl, ')')
 	if open < 0 || end < open {
+		switch t.Name {
+		case "char", "varchar", "nchar", "nvarchar", "binary", "varbinary":
+			t.MaxLen = 1
+		case "time", "datetime2", "datetimeoffset":
+			t.Scale = 7
+		}
 		return t
 	}
 	args := strings.Split(decl[open+1:end], ",")
@@ -229,6 +235,10 @@ func FromDeclared(decl string) types.Type {
 		}
 	case "time", "datetime2", "datetimeoffset":
 		t.Scale = n
+	case "float":
+		if n <= 24 {
+			t.Name = "real"
+		}
 	default:
 		t.MaxLen = n
 	}

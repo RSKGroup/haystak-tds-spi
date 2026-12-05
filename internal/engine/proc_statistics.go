@@ -37,7 +37,7 @@ func spStatistics(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows,
 		return nil, true, errWrongDatabase
 	}
 	if acc, null := a.textOr("@accuracy", "Q"); !null && firstUpper(acc) != "Q" && firstUpper(acc) != "E" {
-		return nil, true, &procError{15251, 1, "Invalid 'accuracy' specified. It must be 'Q' or 'E'."}
+		return nil, true, invalidArg("accuracy", "'Q' or 'E'")
 	}
 	uniqueText, uniqueNull := a.textOr("@is_unique", "N")
 	uniqueOnly := uniqueNull || firstUpper(uniqueText) == "Y"
