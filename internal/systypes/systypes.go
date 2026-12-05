@@ -5,6 +5,7 @@
 package systypes
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -189,4 +190,73 @@ func Len(t types.Type) int64 {
 		return -1
 	}
 	return r[5].(int64)
+}
+
+// Collation is the collation a column of this type has, nil for a type that has none.
+func Collation(t types.Type) any { return row(t)[8] }
+
+// AnsiPadded is whether a column of this type is padded, as sys.columns.is_ansi_padded says.
+func AnsiPadded(t types.Type) bool {
+	switch row(t)[0].(string) {
+	case "char", "varchar", "nchar", "nvarchar", "binary", "varbinary", "sysname":
+		return true
+	}
+	return false
+}
+
+// FromDeclared is the column type a declared type names: "nvarchar(10)", "decimal(10,2)", "datetime2(3)" or "int".
+func FromDeclared(decl string) types.Type {
+	t := types.Type{Name: declaredName(decl)}
+	if r, ok := byName[t.Name]; ok {
+		t.Kind = kindOf(r[0].(string))
+	}
+	open := strings.IndexByte(decl, '(')
+	end := strings.LastIndexByte(decl, ')')
+	if open < 0 || end < open {
+		return t
+	}
+	args := strings.Split(decl[open+1:end], ",")
+	first := strings.ToLower(strings.TrimSpace(args[0]))
+	n, err := strconv.Atoi(first)
+	if err != nil {
+		return t
+	}
+	switch t.Name {
+	case "decimal", "numeric":
+		t.Precision = n
+		if len(args) > 1 {
+			t.Scale, _ = strconv.Atoi(strings.TrimSpace(args[1]))
+		}
+	case "time", "datetime2", "datetimeoffset":
+		t.Scale = n
+	default:
+		t.MaxLen = n
+	}
+	return t
+}
+
+func kindOf(name string) types.Kind {
+	switch name {
+	case "bit":
+		return types.Bool
+	case "tinyint":
+		return types.Int8
+	case "smallint":
+		return types.Int16
+	case "int":
+		return types.Int32
+	case "bigint":
+		return types.Int64
+	case "float", "real":
+		return types.Float64
+	case "decimal", "numeric", "money", "smallmoney":
+		return types.Decimal
+	case "binary", "varbinary", "image", "timestamp":
+		return types.Bytes
+	case "date", "time", "datetime", "datetime2", "datetimeoffset", "smalldatetime":
+		return types.Time
+	case "uniqueidentifier":
+		return types.UUID
+	}
+	return types.String
 }

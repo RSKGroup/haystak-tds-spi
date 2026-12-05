@@ -295,9 +295,12 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `sys.objects` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.tables` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.views` | `internal/extensions/sysviews/sysviews.go` | Y |
+| `sys.all_views` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.procedures` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.sql_modules` | `internal/extensions/sysviews/sysviews.go` | Y |
+| `sys.all_sql_modules` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.parameters` | `internal/extensions/sysviews/sysviews.go` | Y |
+| `sys.all_parameters` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.triggers` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.all_objects` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.system_objects` | `internal/extensions/sysviews/sysviews.go` | Y |
