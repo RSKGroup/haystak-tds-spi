@@ -322,6 +322,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := guidNullif(ve, args, env); ok {
 			return out, err
 		}
+		if out, ok, err := timeNullif(ve, args, env); ok {
+			return out, err
+		}
 		if out, ok, err := moneyFunc(ve, args, env); ok {
 			return out, err
 		}
@@ -367,6 +370,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 				}
 				mv, err := evalValue(idx, row, w.Match, env)
 				if err != nil {
+					return nil, err
+				}
+				if ov, mv, err = timeNumberValues(env, ve.Operand, w.Match, ov, mv); err != nil {
 					return nil, err
 				}
 				if c, ok := compare(ov, mv); ok && c == 0 {

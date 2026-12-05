@@ -112,7 +112,10 @@ func textLiteralClashes(e *tds.Expr, env *Env) error {
 		return nil
 	}
 	if e.Pred != nil {
-		return textLiteralClash(e.Pred, env)
+		if err := textLiteralClash(e.Pred, env); err != nil {
+			return err
+		}
+		return timeDaysClash(e.Pred, env)
 	}
 	for _, group := range [][]*tds.Expr{e.And, e.Or, {e.Not}} {
 		for _, c := range group {

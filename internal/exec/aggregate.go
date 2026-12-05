@@ -594,7 +594,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			rhs = row[j]
 		}
-		return cmpTruth(p.Op, v, rhs, p.CaseSensitive), nil
+		return compareOperands(env, p, p.Op, v, rhs)
 	}
 }
 
