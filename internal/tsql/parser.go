@@ -408,6 +408,10 @@ type parser struct {
 	noOrder   bool   // the SELECT read next stands inside parentheses as a query primary, where an ORDER BY is a syntax error
 
 	castPrec, castScale int // the precision and scale castType read for the last DECIMAL or NUMERIC
+
+	collated   []*tds.ValueExpr // the operands of the SELECT being read that a COLLATE follows, which the SELECT keeps for the engine to check
+	collatedAt []int            // the position of the COLLATE of each
+	collateCS  bool             // a _CS_ COLLATE was read since the predicate, the ORDER BY term or the GROUP BY term being read began
 }
 
 func (p *parser) peek() token { return p.toks[p.pos] }
@@ -749,6 +753,17 @@ func (p *parser) expectKeyword(kw string) error {
 }
 
 func (p *parser) selectStmt() (*tds.Query, error) {
+	collated, at, cs := p.collated, p.collatedAt, p.collateCS
+	p.collated, p.collatedAt = nil, nil
+	q, err := p.selectBody()
+	if q != nil {
+		q.Collated = p.collated
+	}
+	p.collated, p.collatedAt, p.collateCS = collated, at, cs
+	return q, err
+}
+
+func (p *parser) selectBody() (*tds.Query, error) {
 	noOrder := p.noOrder
 	p.noOrder = false
 	if err := p.expectKeyword("SELECT"); err != nil {
@@ -1225,7 +1240,7 @@ func (p *parser) aggIsOperand() bool {
 					return false
 				}
 				n := p.toks[j]
-				return n.kind == tStar || (n.kind == tOp && len(n.text) == 1 && strings.Contains("+-/%&|^", n.text))
+				return n.kind == tStar || n.isWord("COLLATE") || (n.kind == tOp && len(n.text) == 1 && strings.Contains("+-/%&|^", n.text))
 			}
 		}
 	}
@@ -1519,10 +1534,39 @@ func (p *parser) factor() (*tds.ValueExpr, error) {
 func (p *parser) primaryValue() (*tds.ValueExpr, error) {
 	bound := p.peek().bound
 	ve, err := p.primaryOperand()
-	if err == nil && bound && ve.Kind == tds.ValLit {
+	if err != nil {
+		return ve, err
+	}
+	if bound && ve.Kind == tds.ValLit {
 		ve.Bound = true
 	}
-	return ve, err
+	return ve, p.collateOperand(ve)
+}
+
+// collateOperand reads the COLLATE that follows an operand, which binds tighter than any operator, and keeps the operand for the engine: SQL Server takes the clause on a text operand only.
+func (p *parser) collateOperand(ve *tds.ValueExpr) error {
+	if !p.peekIs("COLLATE") {
+		return nil
+	}
+	at := p.pos
+	p.next()
+	t := p.peek()
+	if t.kind != tIdent || t.quoted {
+		return p.syntaxNear()
+	}
+	p.next()
+	p.collateCS = p.collateCS || fold.CaseSensitive(t.text)
+	for n := len(p.collatedAt); n > 0 && p.collatedAt[n-1] >= at; n-- { // a COLLATE read again after the parser stepped back
+		p.collated, p.collatedAt = p.collated[:n-1], p.collatedAt[:n-1]
+	}
+	if ve.Collate != "" {
+		cp := *ve
+		ve = &cp
+	}
+	ve.Collate = t.text
+	p.collated = append(p.collated, ve)
+	p.collatedAt = append(p.collatedAt, at)
+	return nil
 }
 
 func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
@@ -2086,7 +2130,7 @@ func (p *parser) optAlias() string {
 		p.holdAliasErr()
 		return ""
 	}
-	if (p.identLike() && !p.peekIs("OPTION")) || p.peek().kind == tString || p.peek().kind == tOpenText { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints; a string is an alias in a select list
+	if (p.identLike() && !p.peekIs("OPTION") && !p.peekIs("COLLATE")) || p.peek().kind == tString || p.peek().kind == tOpenText { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints; a string is an alias in a select list
 		return p.takeAlias()
 	}
 	return ""
@@ -2670,9 +2714,10 @@ func (p *parser) groupTermList(q *tds.Query) ([]string, error) {
 
 func (p *parser) groupTerm(q *tds.Query) (string, error) {
 	start := p.pos
+	p.collateCS = false
 	if name, ok := p.qualifiedName(); ok {
 		if next := p.peek(); next.kind != tLParen && next.kind != tOp && next.kind != tStar {
-			return name, p.groupCollate(q, name)
+			return name, p.groupColumn(q, name)
 		}
 	}
 	p.pos = start
@@ -2685,22 +2730,25 @@ func (p *parser) groupTerm(q *tds.Query) (string, error) {
 		return "", err
 	}
 	if ve.Kind == tds.ValCol {
-		return ve.Col, p.groupCollate(q, ve.Col)
+		p.groupCollate(q, ve.Col)
+		return ve.Col, nil
 	}
 	name := fmt.Sprintf("__grp%d", len(q.GroupExprs))
 	q.GroupExprs = append(q.GroupExprs, tds.GroupExpr{Name: name, Expr: ve})
-	return name, p.groupCollate(q, name)
+	p.groupCollate(q, name)
+	return name, nil
 }
 
 // groupIdentList is identList that also accepts `col COLLATE name`, recording _CS_ columns on q.
 func (p *parser) groupIdentList(q *tds.Query) ([]string, error) {
 	var out []string
 	for {
+		p.collateCS = false
 		name, ok := p.qualifiedName()
 		if !ok {
 			return nil, p.syntaxNear()
 		}
-		if err := p.groupCollate(q, name); err != nil {
+		if err := p.groupColumn(q, name); err != nil {
 			return nil, err
 		}
 		out = append(out, name)
@@ -2713,18 +2761,21 @@ func (p *parser) groupIdentList(q *tds.Query) ([]string, error) {
 	return out, nil
 }
 
-func (p *parser) groupCollate(q *tds.Query, name string) error {
-	cs, err := p.optCollate()
-	if err != nil || !cs {
+// groupColumn reads the COLLATE after a column of GROUP BY.
+func (p *parser) groupColumn(q *tds.Query, name string) error {
+	if err := p.collateOperand(&tds.ValueExpr{Kind: tds.ValCol, Col: name}); err != nil {
 		return err
 	}
-	for _, c := range q.GroupByCaseSensitive {
-		if c == name {
-			return nil
-		}
+	p.groupCollate(q, name)
+	return nil
+}
+
+// groupCollate records a GROUP BY term that a _CS_ COLLATE was read after.
+func (p *parser) groupCollate(q *tds.Query, name string) {
+	if !p.collateCS || slices.Contains(q.GroupByCaseSensitive, name) {
+		return
 	}
 	q.GroupByCaseSensitive = append(q.GroupByCaseSensitive, name)
-	return nil
 }
 
 // optCollate consumes a trailing `COLLATE name` and reports whether that collation is case-sensitive.
@@ -2783,11 +2834,12 @@ func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) 
 			}
 			p.next()
 		} else {
+			p.collateCS = false
 			name, ok := p.qualifiedName()
 			if !ok {
 				return nil, nil, p.syntaxNear()
 			}
-			if err := p.groupCollate(q, name); err != nil {
+			if err := p.groupColumn(q, name); err != nil {
 				return nil, nil, err
 			}
 			set = []string{name}
@@ -3026,18 +3078,14 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 }
 
 func (p *parser) predicate() (*tds.Expr, error) {
+	p.collateCS = false
 	left, err := p.valueExpr()
 	if err != nil {
 		return nil, err
 	}
-	cs, err := p.optCollate()
-	if err != nil {
-		return nil, err
-	}
-	collate := func() error {
-		c, err := p.optCollate()
-		cs = cs || c
-		return err
+	cs := p.collateCS
+	collate := func() {
+		cs = cs || p.collateCS
 	}
 	col := ""
 	var leftExpr *tds.ValueExpr
@@ -3107,9 +3155,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := collate(); err != nil {
-				return nil, err
-			}
+			collate()
 			vals = append(vals, v)
 			exprs = append(exprs, ve)
 			if p.peek().kind != tComma {
@@ -3143,9 +3189,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := collate(); err != nil {
-			return nil, err
-		}
+		collate()
 		if p.peekIs("ESCAPE") {
 			p.next()
 			esc, err := p.likeEscape()
@@ -3168,9 +3212,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := collate(); err != nil {
-			return nil, err
-		}
+		collate()
 		if err := p.expectKeyword("AND"); err != nil {
 			return nil, err
 		}
@@ -3178,9 +3220,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := collate(); err != nil {
-			return nil, err
-		}
+		collate()
 		return wrap(&tds.Expr{And: []*tds.Expr{mk(tds.OpGe, boundValue(lo)), mk(tds.OpLe, boundValue(hi))}}), nil
 	}
 
@@ -3208,9 +3248,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := collate(); err != nil {
-		return nil, err
-	}
+	collate()
 	return mk(op, rhs), nil
 }
 
@@ -3239,8 +3277,15 @@ func boundValue(ve *tds.ValueExpr) any {
 // inMember reads an IN list member: a plain literal (a backend can push it) or an expression.
 func (p *parser) inMember() (any, *tds.ValueExpr, error) {
 	start := p.pos
-	if v, err := p.literal(); err == nil && (p.peek().kind == tComma || p.peek().kind == tRParen || p.peekIs("COLLATE")) {
-		return v, nil, nil
+	if v, err := p.literal(); err == nil {
+		if text, ok := v.(string); ok && p.peekIs("COLLATE") {
+			if err := p.collateOperand(&tds.ValueExpr{Kind: tds.ValLit, Lit: text}); err != nil {
+				return nil, nil, err
+			}
+		}
+		if p.peek().kind == tComma || p.peek().kind == tRParen {
+			return v, nil, nil
+		}
 	}
 	p.pos = start
 	ve, err := p.valueExpr()
@@ -3428,17 +3473,15 @@ func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 	for {
 		var item tds.OrderItem
 		start := p.pos
+		p.collateCS = false
+		held := len(p.collated)
 		ve, err := p.valueExpr()
 		if err != nil {
 			return nil, err
 		}
 		written := p.pos - start
-		collate := p.peekIs("COLLATE")
-		cs, err := p.optCollate()
-		if err != nil {
-			return nil, err
-		}
-		item.CaseSensitive = cs
+		collate := len(p.collated) > held
+		item.CaseSensitive = p.collateCS
 		switch n, whole := orderPosition(ve); {
 		case ve.Kind == tds.ValCol:
 			item.Column = ve.Col

@@ -171,6 +171,7 @@ type ValueExpr struct {
 	SubType   *types.Type       // ValSubquery: the type of the column its select list answers, read from the sub-query with its outer columns as typed NULLs
 	Bound     bool              // ValLit: the value of a variable or of a column of an enclosing query, which is not a constant of the statement text
 	Window    *WindowSpec       // ValWindow: the window function call, as in x * 100.0 / SUM(x) OVER ()
+	Collate   string            // the collation a COLLATE after this operand names; the operand is then an entry of Query.Collated
 }
 
 // CaseWhen is one WHEN arm of a CASE expression.
@@ -296,4 +297,7 @@ type Query struct {
 
 	// GroupByCaseSensitive lists GroupBy columns under a _CS_ COLLATE; the rest group ASCII case-insensitively.
 	GroupByCaseSensitive []string
+
+	// Collated holds every operand of this SELECT written with a COLLATE clause, each with its Collate set; SQL Server takes the clause on a text operand only.
+	Collated []*ValueExpr
 }
