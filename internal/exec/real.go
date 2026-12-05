@@ -189,7 +189,7 @@ func threeDigitExponent(s string) string {
 	return s[:i+2] + exp
 }
 
-// realDecimal is a real as numeric(prec, scale), the exact value of its float32 rounded half away from zero; nil where it does not fit.
+// realDecimal is a real or a float as numeric(prec, scale), the exact value of its double rounded half away from zero; nil where it does not fit.
 func realDecimal(f float64, prec, scale int) any {
 	r := new(big.Rat)
 	if math.IsNaN(f) || math.IsInf(f, 0) || r.SetFloat64(f) == nil {

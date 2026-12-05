@@ -110,7 +110,7 @@ func convertCall(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 	}
 	if decimalKind(ve.Cast) && v != nil {
 		var out any
-		if f, isFloat := v.(float64); isFloat && env.isReal(ve.Left) {
+		if f, isFloat := v.(float64); isFloat {
 			out = realDecimal(f, ve.CastPrec, ve.CastScale)
 		} else {
 			out = convertDecimal(v, ve.CastPrec, ve.CastScale)
