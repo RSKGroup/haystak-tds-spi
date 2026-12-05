@@ -60,9 +60,15 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	data = realRows(cols, data)
 
+	where := q.Where
+	if t, folded := foldLiterals(where); q.LimitTop && q.Limit == 0 && q.LimitExpr == nil {
+		where = constCond(false)
+	} else if folded {
+		where = constCond(t == truthTrue)
+	}
 	var filtered [][]any
 	for _, row := range data {
-		ok, err := evalExpr(idx, row, q.Where, env)
+		ok, err := evalExpr(idx, row, where, env)
 		if err != nil {
 			return nil, err
 		}
@@ -537,6 +543,10 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if err != nil {
 			return truthFalse, err
 		}
+		v, list, err := numberTextIn(env, p, v, list)
+		if err != nil {
+			return truthFalse, err
+		}
 		v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
 		return inTruth(v, list, p.CaseSensitive), nil
 	case tds.OpLike:
@@ -586,6 +596,9 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 		return truthFalse, err
 	}
 	if v, rhs, err = timeTextOperands(env, p, v, rhs); err != nil {
+		return truthFalse, err
+	}
+	if v, rhs, err = numberTextOperands(env, p, v, rhs); err != nil {
 		return truthFalse, err
 	}
 	v, rhs = binaryWholeOperands(env, p, v, rhs)

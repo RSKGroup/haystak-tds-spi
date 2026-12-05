@@ -338,6 +338,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 		if err := walkExpr(j.On); err != nil {
 			return err
 		}
+		if err := textLiteralClashes(j.On, env); err != nil {
+			return err
+		}
 	}
 	for _, it := range q.Select {
 		if err := walk(it.Expr); err != nil {
@@ -360,6 +363,11 @@ func staticChecks(q *tds.Query, env *Env) error {
 	}
 	if err := walkExpr(q.Where); err != nil {
 		return err
+	}
+	if _, folded := foldLiterals(q.Where); !folded && q.Table != "" && !(q.LimitTop && q.Limit == 0 && q.LimitExpr == nil) {
+		if err := textLiteralClashes(q.Where, env); err != nil {
+			return err
+		}
 	}
 	if err := walkExpr(q.Having); err != nil {
 		return err
