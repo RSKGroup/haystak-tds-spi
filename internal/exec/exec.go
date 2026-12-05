@@ -534,6 +534,9 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		if err != nil {
 			return truthFalse, err
 		}
+		if vals, err = timeNumberList(env, p, v, vals); err != nil {
+			return truthFalse, err
+		}
 		return inTruth(v, vals, p.CaseSensitive), nil
 	}
 	switch p.Op {
@@ -546,6 +549,9 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 		}
 		list, err := timeTextList(env, p, v, list)
 		if err != nil {
+			return truthFalse, err
+		}
+		if list, err = timeNumberList(env, p, v, list); err != nil {
 			return truthFalse, err
 		}
 		v, list, err := numberTextIn(env, p, v, list)
@@ -601,6 +607,9 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 		return truthFalse, err
 	}
 	if v, rhs, err = timeTextOperands(env, p, v, rhs); err != nil {
+		return truthFalse, err
+	}
+	if v, rhs, err = timeNumberValues(env, sideExpr(p.LeftExpr, p.Column), rightExpr(p), v, rhs); err != nil {
 		return truthFalse, err
 	}
 	if v, rhs, err = numberTextOperands(env, p, v, rhs); err != nil {

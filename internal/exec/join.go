@@ -6,6 +6,7 @@ package exec
 import (
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalog.Column, rrows [][]any, on *tds.Expr, env *Env) ([]catalog.Column, [][]any, error) {
@@ -19,6 +20,7 @@ func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalo
 	cols = append(cols, lcols...)
 	cols = append(cols, rcols...)
 	idx := indexCols(cols)
+	env = joinEnv(env, cols, idx)
 	rightMatched := make([]bool, len(rrows))
 	var out [][]any
 	for _, lr := range lrows {
@@ -55,4 +57,20 @@ func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalo
 		}
 	}
 	return cols, out, nil
+}
+
+// joinEnv is env knowing the types of the joined columns, which an ON reads its comparisons by.
+func joinEnv(env *Env, cols []catalog.Column, idx map[string]int) *Env {
+	var e Env
+	if env != nil {
+		e = *env
+	}
+	e.colType = func(name string) (types.Type, bool) {
+		if i, ok := resolveCol(idx, name); ok {
+			return cols[i].Type, true
+		}
+		return types.Type{}, false
+	}
+	e.srcTypes(cols, idx)
+	return &e
 }
