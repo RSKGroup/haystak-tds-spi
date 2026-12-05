@@ -464,9 +464,10 @@ type Env struct {
 	SPID       int            // @@SPID; 0 = no session
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
-	colType func(string) (types.Type, bool)     // the declared type of a source column, for CAST's default text
-	colFrom func(string) (string, string, bool) // the table a source column comes from as the FROM names it and the column's own name, for error 260
-	setOp   bool                                // the rows are the result of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only its select list
+	colType   func(string) (types.Type, bool)             // the declared type of a source column, for CAST's default text
+	colFrom   func(string) (string, string, bool)         // the table a source column comes from as the FROM names it and the column's own name, for error 260
+	OuterFrom func(*tds.ValueExpr) (string, string, bool) // the same for a literal bound from a column of an enclosing query; nil where there is none
+	setOp     bool                                        // the rows are the result of a UNION, INTERSECT or EXCEPT, whose ORDER BY may name only its select list
 
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known

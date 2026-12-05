@@ -71,15 +71,22 @@ func nullTimeType(ve *tds.ValueExpr, lt, rt types.Type) (types.Type, bool) {
 	return types.Type{}, false
 }
 
-// columnTable is the table and the own name of a stored column of the given date type (a cast to the type it already has is the column itself), which SQL Server names where it refuses to convert it; false for any other expression.
+// columnTable is the table and the own name of a stored column of the given date type (a cast to the type it already has is the column itself), which SQL Server names where it refuses to convert it; false for any other expression. A column of an enclosing query that a sub-select reads has been bound into a literal, which the engine still knows it came from.
 func columnTable(ve *tds.ValueExpr, name string, env *Env) (string, string, bool) {
+	if env == nil {
+		return "", "", false
+	}
 	if ve != nil && ve.Kind == tds.ValCast && strings.EqualFold(ve.Cast, name) {
-		if inner := ve.Left; inner != nil && inner.Kind == tds.ValCol && timeName(inner, env) == name {
+		if inner := ve.Left; inner != nil && (inner.Kind == tds.ValCol || inner.Kind == tds.ValLit) && timeName(inner, env) == name {
 			ve = inner
 		}
 	}
-	if ve == nil || ve.Kind != tds.ValCol || env == nil || env.colFrom == nil {
-		return "", "", false
+	switch {
+	case ve == nil:
+	case ve.Kind == tds.ValCol && env.colFrom != nil:
+		return env.colFrom(ve.Col)
+	case ve.Kind == tds.ValLit && env.OuterFrom != nil:
+		return env.OuterFrom(ve)
 	}
-	return env.colFrom(ve.Col)
+	return "", "", false
 }

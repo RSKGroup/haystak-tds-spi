@@ -32,6 +32,11 @@ func sourceLabel(database, schema, table, current string) string {
 	return table
 }
 
+// ColumnSource is columnSource for the engine, which names the table of a column of an enclosing query that a sub-select reads.
+func ColumnSource(q *tds.Query, cols []catalog.Column, idx map[string]int, current string) func(string) (string, string, bool) {
+	return columnSource(q, cols, idx, current)
+}
+
 // columnSource is the table each column of q's FROM comes from as error 260 names it, with the column's own name: a table by the text the FROM wrote for it (not its alias), a derived table by its alias; false where the source is none of those.
 func columnSource(q *tds.Query, cols []catalog.Column, idx map[string]int, current string) func(string) (string, string, bool) {
 	if q == nil {
