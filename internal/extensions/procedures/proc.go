@@ -67,8 +67,9 @@ func parseProcHead(head string) (string, []tds.RoutineParam) {
 	rest = strings.TrimSpace(rest)
 	name, after := splitName(rest)
 	after = strings.TrimSpace(after)
-	after = strings.TrimPrefix(after, "(")
-	after = strings.TrimSuffix(strings.TrimSpace(after), ")")
+	if strings.HasPrefix(after, "(") {
+		after = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(after, "(")), ")")
+	}
 	var params []tds.RoutineParam
 	for _, part := range splitTopComma(after) {
 		toks := strings.Fields(strings.TrimSpace(part))

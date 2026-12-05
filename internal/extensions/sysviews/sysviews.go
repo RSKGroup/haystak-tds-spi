@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
@@ -34,9 +35,12 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 		"objects":                             func() ([]catalog.Column, [][]any) { return objectsRows(schema, rts) },
 		"all_objects":                         func() ([]catalog.Column, [][]any) { return objectsRows(schema, rts) },
 		"views":                               func() ([]catalog.Column, [][]any) { return viewsRows(rts) },
+		"all_views":                           func() ([]catalog.Column, [][]any) { return viewsRows(rts) },
 		"procedures":                          func() ([]catalog.Column, [][]any) { return proceduresRows(rts) },
 		"sql_modules":                         func() ([]catalog.Column, [][]any) { return sqlModulesRows(rts) },
+		"all_sql_modules":                     func() ([]catalog.Column, [][]any) { return sqlModulesRows(rts) },
 		"parameters":                          func() ([]catalog.Column, [][]any) { return parametersRows(rts) },
+		"all_parameters":                      func() ([]catalog.Column, [][]any) { return parametersRows(rts) },
 		"columns":                             func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
 		"all_columns":                         func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
 		"types":                               typesRows,
@@ -66,8 +70,8 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 		"database_permissions":                databasePermissionsRows,
 		"server_permissions":                  serverPermissionsRows,
 		"system_objects":                      func() ([]catalog.Column, [][]any) { return objectCols(), nil },
-		"stats":                               statsRows,
-		"stats_columns":                       statsColumnsRows,
+		"stats":                               func() ([]catalog.Column, [][]any) { return statsRows(schema) },
+		"stats_columns":                       func() ([]catalog.Column, [][]any) { return statsColumnsRows(schema) },
 		"partitions":                          func() ([]catalog.Column, [][]any) { return partitionsRows(schema) },
 		"database_files":                      databaseFilesRows,
 		"filegroups":                          filegroupsRows,
@@ -132,6 +136,9 @@ func ResolveWith(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.
 		return nil, true, fmt.Errorf("sysviews: sys.%s not supported", q.Table)
 	}
 	cols, data := build()
+	if shape, ok := viewShapes[strings.ToLower(q.Table)]; ok {
+		cols, data = shapeView(shape, cols, data)
+	}
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
 	tbl, kind := exec.CatalogObjects(schema, rts)
 	env := &exec.Env{ObjectName: obj, DBName: db, Table: tbl, ObjectKind: kind, RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
@@ -282,16 +289,19 @@ func sqlModulesRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 // parametersRows is sys.parameters: one row per procedure parameter, in declared order.
 func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
-		intc("object_id"), sname("name"), intc("parameter_id"),
-		intc("system_type_id"), intc("user_type_id"), intc("max_length"),
-		intc("precision"), intc("scale"), intc("is_output"),
+		int32c("object_id"), sname("name"), int32c("parameter_id"),
+		tinyc("system_type_id"), int32c("user_type_id"), smallc("max_length"),
+		tinyc("precision"), tinyc("scale"), bitc("is_output"),
 	}
 	var rows [][]any
 	for _, r := range rts {
 		for i, p := range r.Params {
+			t := systypes.FromDeclared(p.Type)
+			prec, scale := systypes.PrecScale(t)
 			rows = append(rows, []any{
 				oid(r.Name), p.Name, int64(i + 1),
-				paramTypeID(p.Type, systypes.SystemIDOfName), paramTypeID(p.Type, systypes.UserIDOfName), int64(-1), int64(0), int64(0), int64(0),
+				paramTypeID(p.Type, systypes.SystemIDOfName), paramTypeID(p.Type, systypes.UserIDOfName),
+				systypes.Len(t), prec, scale, false,
 			})
 		}
 	}
@@ -310,25 +320,29 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 		tinyc("generated_always_type"), sname("generated_always_type_desc"),
 		nint32c("encryption_type"), nsname("encryption_type_desc"), nsname("encryption_algorithm_name"),
 		nint32c("column_encryption_key_id"), nsname("column_encryption_key_database_name"),
-		bitc("is_hidden"), bitc("is_masked"), nint32c("graph_type"), nsname("graph_type_desc"),
+		bitc("is_hidden"), bitc("is_masked"), nint32c("graph_type"), nsname("graph_type_desc"), nbitc("is_data_deletion_filter_column"),
 		tinyc("ledger_view_column_type"), nsname("ledger_view_column_type_desc"), bitc("is_dropped_ledger_column"),
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
 			prec, scale := systypes.PrecScale(c.Type)
+			def := int64(0)
+			if c.Default != "" {
+				def = oid("DF_" + t.Name + "_" + c.Name)
+			}
 			rows = append(rows, []any{
 				oid(t.Name), c.Name, int64(j + 1),
 				systypes.SystemID(c.Type), systypes.UserID(c.Type), systypes.Len(c.Type),
 				prec, scale, c.Type.Nullable, false,
-				nil, true, false, false,
-				false, false, false, false,
+				systypes.Collation(c.Type), systypes.AnsiPadded(c.Type), false, c.Identity,
+				c.Computed != "", false, false, false,
 				false, false, false,
-				int64(0), int64(0), int64(0), false,
+				int64(0), def, int64(0), false,
 				int64(0), "NOT_APPLICABLE",
 				nil, nil, nil,
 				nil, nil,
-				false, false, nil, nil,
+				false, false, nil, nil, false,
 				int64(0), nil, false,
 			})
 		}
@@ -348,28 +362,45 @@ func typesRows() ([]catalog.Column, [][]any) {
 func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("object_id"), intc("parent_object_id"), intc("referenced_object_id"),
-		intc("schema_id"), sname("type"), sname("type_desc"), intc("is_disabled"),
+		intc("schema_id"), sname("type"), sname("type_desc"), intc("is_disabled"), int32c("key_index_id"),
 	}
 	idxOf := map[string]int{}
 	for i, t := range schema.Tables {
 		idxOf[strings.ToLower(t.Name)] = i
 	}
 	var rows [][]any
-	fkID := int64(200)
 	for _, t := range schema.Tables {
 		for _, fk := range t.ForeignKeys {
-			refOID := int64(0)
+			refOID, keyIndex := int64(0), int64(1)
 			if ri, ok := idxOf[strings.ToLower(fk.RefTable)]; ok {
 				refOID = oid(schema.Tables[ri].Name)
+				keyIndex = referencedIndexID(schema.Tables[ri], fk.RefColumns)
 			}
+			name := "FK_" + t.Name + "_" + fk.RefTable
 			rows = append(rows, []any{
-				"FK_" + t.Name + "_" + fk.RefTable, fkID, oid(t.Name), refOID,
-				int64(1), "F ", "FOREIGN_KEY_CONSTRAINT", int64(0),
+				name, oid(name), oid(t.Name), refOID,
+				int64(1), "F ", "FOREIGN_KEY_CONSTRAINT", int64(0), keyIndex,
 			})
-			fkID++
 		}
 	}
 	return cols, rows
+}
+
+// referencedIndexID is the index_id of the unique index a foreign key to these columns is held by.
+func referencedIndexID(t catalog.Table, cols []string) int64 {
+	ixs := TableIndexes(t)
+	for i, id := range indexIDs(ixs) {
+		if ixs[i].Unique && len(ixs[i].Columns) == len(cols) {
+			same := true
+			for k, c := range cols {
+				same = same && strings.EqualFold(ixs[i].Columns[k], c)
+			}
+			if same {
+				return id
+			}
+		}
+	}
+	return 1
 }
 
 // TableIndexes returns a table's declared indexes, synthesizing the clustered PK index from PrimaryKey
@@ -404,13 +435,11 @@ func indexesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 		if !clustered { // a table with no clustered index is a heap: one row at index_id 0 (SMO joins this)
 			rows = append(rows, []any{oid(t.Name), nil, int64(0), int64(0), "HEAP", int64(0), int64(0), int64(0), int64(0), int64(1), false})
 		}
-		next := int64(2)
-		for _, ix := range ixs {
-			id, typ, desc := next, int64(2), "NONCLUSTERED"
+		ids := indexIDs(ixs)
+		for i, ix := range ixs {
+			id, typ, desc := ids[i], int64(2), "NONCLUSTERED"
 			if ix.Clustered {
-				id, typ, desc = int64(1), int64(1), "CLUSTERED"
-			} else {
-				next++
+				typ, desc = int64(1), "CLUSTERED"
 			}
 			rows = append(rows, []any{
 				oid(t.Name), ix.Name, id, typ, desc,
@@ -428,10 +457,11 @@ func indexColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
-		for i, ix := range TableIndexes(t) {
-			for j, c := range ix.Columns {
+		ixs := TableIndexes(t)
+		for i, id := range indexIDs(ixs) {
+			for j, c := range ixs[i].Columns {
 				rows = append(rows, []any{
-					oid(t.Name), int64(i + 1), int64(j + 1), colID(t, c), int64(j + 1), int64(0), false, false, int64(0),
+					oid(t.Name), id, int64(j + 1), colID(t, c), int64(j + 1), int64(0), false, false, int64(0),
 				})
 			}
 		}
@@ -484,15 +514,35 @@ func foreignKeyColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
+// checkColumnID is the column a check constraint is on: the one its expression names alone, else 0 for a check across several.
+func checkColumnID(t catalog.Table, expr string) int64 {
+	found := int64(0)
+	inString := false
+	for _, w := range strings.FieldsFunc(expr, func(r rune) bool {
+		if r == '\'' {
+			inString = !inString
+		}
+		return inString || (r != '_' && r != '@' && r != '#' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && r <= 127)
+	}) {
+		if id := colID(t, w); id > 0 && found != id {
+			if found != 0 {
+				return 0
+			}
+			found = id
+		}
+	}
+	return found
+}
+
 func checkConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("object_id"), intc("parent_object_id"), intc("schema_id"),
-		sname("type"), sname("type_desc"), sname("definition"), intc("is_disabled"),
+		sname("type"), sname("type_desc"), sname("definition"), intc("is_disabled"), int32c("parent_column_id"),
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for _, ck := range t.Checks {
-			rows = append(rows, []any{ck.Name, oid(ck.Name), oid(t.Name), int64(1), "C", "CHECK_CONSTRAINT", ck.Expression, int64(0)})
+			rows = append(rows, []any{ck.Name, oid(ck.Name), oid(t.Name), int64(1), "C ", "CHECK_CONSTRAINT", ck.Expression, int64(0), checkColumnID(t, ck.Expression)})
 		}
 	}
 	return cols, rows
@@ -510,48 +560,41 @@ func defaultConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 				continue
 			}
 			name := "DF_" + t.Name + "_" + c.Name
-			rows = append(rows, []any{name, oid(name), oid(t.Name), int64(j + 1), int64(1), "D", "DEFAULT_CONSTRAINT", c.Default})
+			rows = append(rows, []any{name, oid(name), oid(t.Name), int64(j + 1), int64(1), "D ", "DEFAULT_CONSTRAINT", c.Default})
 		}
 	}
 	return cols, rows
+}
+
+// derivedColumns is the sys.columns row of each column the pick holds true for, with the extra columns SQL Server adds to the view of them.
+func derivedColumns(schema catalog.Schema, pick func(catalog.Column) bool, extra []catalog.Column, vals func(catalog.Column) []any) ([]catalog.Column, [][]any) {
+	cols, rows := columnsRows(schema)
+	cols = append(cols, extra...)
+	var out [][]any
+	n := 0
+	for _, t := range schema.Tables {
+		for _, c := range t.Columns {
+			if pick(c) {
+				out = append(out, append(append([]any(nil), rows[n]...), vals(c)...))
+			}
+			n++
+		}
+	}
+	return cols, out
 }
 
 func identityColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{
-		intc("object_id"), sname("name"), intc("column_id"), intc("system_type_id"),
-		intc("is_identity"), intc("seed_value"), intc("increment_value"), nintc("last_value"),
-	}
-	var rows [][]any
-	for _, t := range schema.Tables {
-		for j, c := range t.Columns {
-			if !c.Identity {
-				continue
-			}
-			rows = append(rows, []any{oid(t.Name), c.Name, int64(j + 1), systypes.SystemID(c.Type), int64(1), int64(1), int64(1), nil})
-		}
-	}
-	return cols, rows
+	return derivedColumns(schema, func(c catalog.Column) bool { return c.Identity },
+		[]catalog.Column{nintc("seed_value"), nintc("increment_value"), nintc("last_value")},
+		func(catalog.Column) []any { return []any{int64(1), int64(1), nil} })
 }
 
 func computedColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{
-		intc("object_id"), sname("name"), intc("column_id"), sname("definition"),
-		intc("is_persisted"), intc("is_computed"),
-	}
-	var rows [][]any
-	for _, t := range schema.Tables {
-		for j, c := range t.Columns {
-			if c.Computed == "" {
-				continue
-			}
-			rows = append(rows, []any{oid(t.Name), c.Name, int64(j + 1), c.Computed, int64(0), int64(1)})
-		}
-	}
-	return cols, rows
+	return derivedColumns(schema, func(c catalog.Column) bool { return c.Computed != "" },
+		[]catalog.Column{nsname("definition"), bitc("is_persisted")},
+		func(c catalog.Column) []any { return []any{c.Computed, false} })
 }
 
-// sqlExpressionDependenciesRows is sys.sql_expression_dependencies: view -> table/view references
-// parsed from each view body's FROM/JOIN clauses; referenced_id resolves when the target is known.
 func sqlExpressionDependenciesRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		intc("referencing_id"), intc("referencing_minor_id"), intc("referencing_class"), sname("referencing_class_desc"),
@@ -680,7 +723,9 @@ func databasePrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("principal_id"), sname("type"), sname("type_desc"),
 		nsname("default_schema_name"), intc("is_fixed_role"),
+		{Name: "sid", Type: types.Type{Kind: types.Bytes, Nullable: true}},
 	}
+	sids := map[string][]byte{"dbo": {1}, "guest": {0}}
 	desc := func(t string) string {
 		if t == "R" {
 			return "DATABASE_ROLE"
@@ -689,13 +734,17 @@ func databasePrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	}
 	var rows [][]any
 	for _, w := range wellKnownPrincipals {
-		rows = append(rows, []any{w.name, w.id, w.typ, desc(w.typ), defaultSchema(w.name), int64(0)})
+		var sid any
+		if b, ok := sids[w.name]; ok {
+			sid = b
+		}
+		rows = append(rows, []any{w.name, w.id, w.typ, desc(w.typ), defaultSchema(w.name), int64(0), sid})
 	}
 	if u := principalName(p); !isWellKnownName(u) {
-		rows = append(rows, []any{u, int64(5), "S", "SQL_USER", "dbo", int64(0)})
+		rows = append(rows, []any{u, int64(5), "S", "SQL_USER", "dbo", int64(0), nil})
 	}
 	for i, r := range p.Roles {
-		rows = append(rows, []any{r, int64(6 + i), "R", "DATABASE_ROLE", nil, int64(0)})
+		rows = append(rows, []any{r, int64(6 + i), "R", "DATABASE_ROLE", nil, int64(0), nil})
 	}
 	return cols, rows
 }
@@ -782,15 +831,49 @@ func tableTypesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 }
 
 // sequencesRows is sys.sequences: empty, no sequences are modeled.
-func statsRows() ([]catalog.Column, [][]any) {
-	return []catalog.Column{
-		intc("object_id"), sname("name"), intc("stats_id"),
-		intc("auto_created"), intc("user_created"), intc("no_recompute"), intc("has_filter"),
-	}, nil
+// indexIDs is the index_id of each index of a table in indexesRows: the clustered one is 1, the rest follow from 2.
+func indexIDs(ixs []catalog.Index) []int64 {
+	ids := make([]int64, len(ixs))
+	next := int64(2)
+	for i, ix := range ixs {
+		if ix.Clustered {
+			ids[i] = 1
+		} else {
+			ids[i] = next
+			next++
+		}
+	}
+	return ids
 }
 
-func statsColumnsRows() ([]catalog.Column, [][]any) {
-	return []catalog.Column{intc("object_id"), intc("stats_id"), intc("stats_column_id"), intc("column_id")}, nil
+// statsRows is one statistics object per index, which is what SQL Server keeps for an index it builds.
+func statsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
+	cols := []catalog.Column{
+		int32c("object_id"), sname("name"), int32c("stats_id"),
+		bitc("auto_created"), bitc("user_created"), bitc("no_recompute"), bitc("has_filter"),
+	}
+	var rows [][]any
+	for _, t := range schema.Tables {
+		ixs := TableIndexes(t)
+		for i, id := range indexIDs(ixs) {
+			rows = append(rows, []any{oid(t.Name), ixs[i].Name, id, false, false, false, false})
+		}
+	}
+	return cols, rows
+}
+
+func statsColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
+	cols := []catalog.Column{int32c("object_id"), int32c("stats_id"), int32c("stats_column_id"), int32c("column_id")}
+	var rows [][]any
+	for _, t := range schema.Tables {
+		ixs := TableIndexes(t)
+		for i, id := range indexIDs(ixs) {
+			for j, c := range ixs[i].Columns {
+				rows = append(rows, []any{oid(t.Name), id, int64(j + 1), colID(t, c)})
+			}
+		}
+	}
+	return cols, rows
 }
 
 func partitionsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
