@@ -202,7 +202,7 @@ func (a *varFrame) add(v any) error {
 	return nil
 }
 
-func (a *varFrame) result() (any, error) { return a.acc.result(a.fn), nil }
+func (a *varFrame) result() (any, error) { return a.acc.result(a.fn) }
 
 // extremeFrame is MIN and MAX.
 type extremeFrame struct {
