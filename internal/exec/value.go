@@ -846,6 +846,9 @@ func colByteLen(t types.Type) int64 {
 		return 17
 	case types.String:
 		if t.MaxLen > 0 {
+			if n := strings.ToLower(t.Name); n == "varchar" || n == "char" {
+				return int64(t.MaxLen)
+			}
 			return int64(t.MaxLen * 2)
 		}
 		return -1

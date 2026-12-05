@@ -433,13 +433,13 @@ func mathArgClash(ve *tds.ValueExpr, env *Env) error {
 	return nil
 }
 
-// isMaxValue says an expression is a varchar(max), an nvarchar(max) or a varbinary(max), whose length functions answer a bigint.
+// isMaxValue says an expression is a varchar(max), an nvarchar(max) or a varbinary(max), whose length functions answer a bigint; a varchar(n) is no max up to 8000.
 func isMaxValue(arg *tds.ValueExpr, t types.Type) bool {
 	switch t.Kind {
 	case types.Bytes:
 		return t.MaxLen < 0
 	case types.String:
-		return t.MaxLen <= 0 || t.MaxLen > 4000 || (arg.Kind == tds.ValCast && (arg.Cast == "VARCHAR" || arg.Cast == "NVARCHAR") && arg.CastLen == 0)
+		return t.MaxLen <= 0 || t.MaxLen > 8000 || (arg.Kind == tds.ValCast && (arg.Cast == "VARCHAR" || arg.Cast == "NVARCHAR") && arg.CastLen == 0)
 	}
 	return false
 }
