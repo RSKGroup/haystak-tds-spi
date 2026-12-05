@@ -184,6 +184,15 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 		}
 	}
 	c.Union = b.query(q.Union, local)
+	if q.Collated != nil {
+		c.Collated = make([]*tds.ValueExpr, len(q.Collated))
+		for i, ve := range q.Collated {
+			c.Collated[i] = b.val(ve, inner)
+			if c.Collated[i] != ve {
+				c.Collated[i].Collate = ve.Collate
+			}
+		}
+	}
 	return &c
 }
 
