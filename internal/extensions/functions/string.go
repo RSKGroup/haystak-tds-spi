@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
+	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -206,22 +207,21 @@ func init() {
 		if !ok {
 			return nil
 		}
-		length, dec := 10, 0
+		length, dec := int64(10), int64(0)
 		if len(a) > 1 {
 			n, ok := argInt(a, 1)
 			if !ok {
 				return nil
 			}
-			length = int(n)
+			length = n
 		}
 		if n, ok := argInt(a, 2); ok {
-			dec = int(n)
+			dec = n
 		}
-		s := strText(f, dec)
-		if len(s) > length {
-			return strings.Repeat("*", length) // does not fit -> asterisks, as SQL Server does
+		if length < 1 || length > 8000 || dec < 0 {
+			return nil
 		}
-		return fmt.Sprintf("%*s", length, s)
+		return strText(f, int(length), int(min(dec, 16)))
 	})
 	register("STRING_ESCAPE", func(a []any) any {
 		if len(a) < 2 || a[0] == nil || !strings.EqualFold(argStr(a, 1), "json") {
@@ -250,17 +250,45 @@ func init() {
 	})
 }
 
-// strText is a float written with dec decimals the way STR rounds it: by its exact binary value, a value halfway between two numbers going away from zero (STR(2.5) is 3 and STR(0.125, 6, 2) is 0.13, where STR(1.005, 6, 2) is 1.00 as 1.005 is a little under).
-func strText(f float64, dec int) string {
-	r := new(big.Rat)
-	if dec < 0 || r.SetFloat64(f) == nil {
-		return strconv.FormatFloat(f, 'f', dec, 64)
+// strText is STR: the 17 significant digits of the float cut to the decimals the width leaves (16 at most) and rounded half away from zero, right-aligned in length; stars where the whole part does not fit.
+func strText(f float64, length, dec int) any {
+	neg := f < 0
+	e := strconv.FormatFloat(math.Abs(f), 'e', 16, 64)
+	mant, exp, _ := strings.Cut(e, "e")
+	digits, ok := new(big.Int).SetString(strings.Replace(mant, ".", "", 1), 10)
+	exp10, _ := strconv.Atoi(exp)
+	if !ok {
+		return nil
 	}
-	s := sqlvalue.FormatExact(sqlvalue.RoundHalfAway(r.Abs(r), dec), dec)
-	if f < 0 {
-		s = "-" + s
+	whole := 1
+	if exp10 >= 0 {
+		whole = exp10 + 1
 	}
-	return s
+	sign := 0
+	if neg {
+		sign = 1
+	}
+	dec = max(min(dec, length-whole-sign-1), 0)
+	shift := exp10 - 16 + dec
+	q := new(big.Int).Set(digits)
+	if shift >= 0 {
+		q.Mul(q, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(shift)), nil))
+	} else {
+		unit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-shift)), nil)
+		r := new(big.Int)
+		q.QuoRem(q, unit, r)
+		if r.Lsh(r, 1).Cmp(unit) >= 0 {
+			q.Add(q, big.NewInt(1))
+		}
+	}
+	text := sqlvalue.FormatExact(q, dec)
+	if neg {
+		text = "-" + text
+	}
+	if len(text) > length {
+		return strings.Repeat("*", length)
+	}
+	return strings.Repeat(" ", length-len(text)) + text
 }
 
 // foldRune is a character as the default collation compares it: ASCII letters in either case are one.
