@@ -163,8 +163,8 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `COL_LENGTH` | `internal/exec/value.go` | Y |
 | `TYPE_ID` | `internal/extensions/functions/metadata.go` | Y |
 | `OBJECT_DEFINITION` | `internal/exec/value.go` | Y |
-| `OBJECTPROPERTY` | `internal/exec/value.go` | Y |
-| `OBJECTPROPERTYEX` | `internal/exec/value.go` | Y |
+| `OBJECTPROPERTY` | `internal/exec/objprops.go` | Y |
+| `OBJECTPROPERTYEX` | `internal/exec/objprops.go` | Y |
 | `COLUMNPROPERTY` | `internal/exec/value.go` | Y |
 | `INDEXPROPERTY` | `internal/exec/value.go` | Y |
 | `INDEXKEY_PROPERTY` | `internal/exec/value.go` | Y |

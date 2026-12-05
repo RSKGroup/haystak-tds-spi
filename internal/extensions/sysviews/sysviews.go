@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
@@ -140,8 +139,7 @@ func ResolveWith(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.
 		cols, data = shapeView(shape, cols, data)
 	}
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
-	tbl, kind := exec.CatalogObjects(schema, rts)
-	env := &exec.Env{ObjectName: obj, DBName: db, Table: tbl, ObjectKind: kind, RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
+	env := &exec.Env{ObjectName: obj, DBName: db, Table: exec.CatalogObjects(schema), ObjectProp: exec.CatalogObjectProps(schema, rts), RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
 	if base != nil {
 		env.Sub, env.SubType = base.Sub, base.SubType
 	}
@@ -403,21 +401,8 @@ func referencedIndexID(t catalog.Table, cols []string) int64 {
 	return 1
 }
 
-// TableIndexes returns a table's declared indexes, synthesizing the clustered PK index from PrimaryKey
-// when no explicit primary index was declared (SQL Server always backs a PK with an index).
-func TableIndexes(t catalog.Table) []catalog.Index {
-	idxs := append([]catalog.Index{}, t.Indexes...)
-	for _, ix := range idxs {
-		if ix.Primary {
-			return idxs
-		}
-	}
-	if len(t.PrimaryKey) > 0 {
-		pk := catalog.Index{Name: "PK_" + t.Name, Columns: t.PrimaryKey, Unique: true, Primary: true, Clustered: true}
-		idxs = append([]catalog.Index{pk}, idxs...)
-	}
-	return idxs
-}
+// TableIndexes returns a table's declared indexes, synthesizing the clustered PK index from PrimaryKey when no explicit primary index was declared.
+func TableIndexes(t catalog.Table) []catalog.Index { return exec.TableIndexes(t) }
 
 func indexesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
@@ -476,12 +461,14 @@ func keyConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
-		for i, ix := range TableIndexes(t) {
+		ixs := TableIndexes(t)
+		ids := indexIDs(ixs)
+		for i, ix := range ixs {
 			switch {
 			case ix.Primary:
-				rows = append(rows, []any{ix.Name, oid(ix.Name), oid(t.Name), int64(1), "PK", "PRIMARY_KEY_CONSTRAINT", int64(i + 1)})
+				rows = append(rows, []any{ix.Name, oid(ix.Name), oid(t.Name), int64(1), "PK", "PRIMARY_KEY_CONSTRAINT", ids[i]})
 			case ix.Unique:
-				rows = append(rows, []any{ix.Name, oid(ix.Name), oid(t.Name), int64(1), "UQ", "UNIQUE_CONSTRAINT", int64(i + 1)})
+				rows = append(rows, []any{ix.Name, oid(ix.Name), oid(t.Name), int64(1), "UQ", "UNIQUE_CONSTRAINT", ids[i]})
 			}
 		}
 	}
@@ -514,26 +501,6 @@ func foreignKeyColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// checkColumnID is the column a check constraint is on: the one its expression names alone, else 0 for a check across several.
-func checkColumnID(t catalog.Table, expr string) int64 {
-	found := int64(0)
-	inString := false
-	for _, w := range strings.FieldsFunc(expr, func(r rune) bool {
-		if r == '\'' {
-			inString = !inString
-		}
-		return inString || (r != '_' && r != '@' && r != '#' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && r <= 127)
-	}) {
-		if id := colID(t, w); id > 0 && found != id {
-			if found != 0 {
-				return 0
-			}
-			found = id
-		}
-	}
-	return found
-}
-
 func checkConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("object_id"), intc("parent_object_id"), intc("schema_id"),
@@ -542,7 +509,7 @@ func checkConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for _, ck := range t.Checks {
-			rows = append(rows, []any{ck.Name, oid(ck.Name), oid(t.Name), int64(1), "C ", "CHECK_CONSTRAINT", ck.Expression, int64(0), checkColumnID(t, ck.Expression)})
+			rows = append(rows, []any{ck.Name, oid(ck.Name), oid(t.Name), int64(1), "C ", "CHECK_CONSTRAINT", ck.Expression, int64(0), exec.CheckColumnID(t, ck.Expression)})
 		}
 	}
 	return cols, rows

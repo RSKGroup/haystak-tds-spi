@@ -689,10 +689,12 @@ func evalFunc(name string, a []any, env *Env) any {
 		}
 		return nil
 	case "OBJECTPROPERTY", "OBJECTPROPERTYEX":
-		if env != nil && len(a) >= 2 {
+		if env != nil && env.ObjectProp != nil && len(a) >= 2 {
 			if oid, ok := toInt(a[0]); ok {
 				prop, _ := a[1].(string)
-				return objectProperty(env, oid, prop)
+				if v, ok := env.ObjectProp(oid, prop); ok {
+					return v
+				}
 			}
 		}
 		return nil
@@ -794,22 +796,13 @@ func CatalogResolvers(schema catalog.Schema, routines []*tds.Routine, dbs []stri
 	return object, db
 }
 
-// CatalogObjects builds the COL_*/OBJECTPROPERTY resolvers: a table-by-object-id lookup plus an
-// object-kind ("U"/"V"/"P"/"FN"/"TR") lookup, keyed by the ids OBJECT_ID emits.
-func CatalogObjects(schema catalog.Schema, routines []*tds.Routine) (table func(int64) (catalog.Table, bool), kind func(int64) (string, bool)) {
+// CatalogObjects builds the COL_* resolver: a table-by-object-id lookup keyed by the ids OBJECT_ID emits.
+func CatalogObjects(schema catalog.Schema) func(int64) (catalog.Table, bool) {
 	tbls := map[int64]catalog.Table{}
-	kinds := map[int64]string{}
 	for _, t := range schema.Tables {
-		id := functions.ObjectID(t.Name)
-		tbls[id] = t
-		kinds[id] = "U"
+		tbls[functions.ObjectID(t.Name)] = t
 	}
-	for _, r := range routines {
-		kinds[functions.ObjectID(r.Name)] = routineKindCode(r.Kind)
-	}
-	table = func(id int64) (catalog.Table, bool) { t, ok := tbls[id]; return t, ok }
-	kind = func(id int64) (string, bool) { k, ok := kinds[id]; return k, ok }
-	return table, kind
+	return func(id int64) (catalog.Table, bool) { t, ok := tbls[id]; return t, ok }
 }
 
 // RoutineDefs builds the OBJECT_DEFINITION resolver: object_id -> reconstructed CREATE text.
@@ -889,45 +882,6 @@ func columnProperty(c catalog.Column, ordinal int, prop string) any {
 		return boolToInt(c.Identity)
 	case "iscomputed":
 		return boolToInt(c.Computed != "")
-	}
-	return nil
-}
-
-func objectProperty(env *Env, oid int64, prop string) any {
-	kind := ""
-	if env.ObjectKind != nil {
-		if k, ok := env.ObjectKind(oid); ok {
-			kind = k
-		}
-	}
-	t, haveTable := catalog.Table{}, false
-	if env.Table != nil {
-		t, haveTable = env.Table(oid)
-	}
-	switch strings.ToLower(prop) {
-	case "istable", "isusertable":
-		return boolToInt(kind == "U")
-	case "isview":
-		return boolToInt(kind == "V")
-	case "isprocedure":
-		return boolToInt(kind == "P")
-	case "isscalarfunction":
-		return boolToInt(kind == "FN")
-	case "istrigger":
-		return boolToInt(kind == "TR")
-	case "tablehasprimarykey":
-		return boolToInt(haveTable && len(t.PrimaryKey) > 0)
-	case "tablehasidentity":
-		if haveTable {
-			for _, c := range t.Columns {
-				if c.Identity {
-					return int64(1)
-				}
-			}
-		}
-		return int64(0)
-	case "ismsshipped":
-		return int64(0)
 	}
 	return nil
 }
