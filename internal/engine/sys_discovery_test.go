@@ -43,13 +43,35 @@ func (b discoveryBackend) Describe(ctx context.Context) (catalog.Schema, error) 
 			}},
 		catalog.Table{Name: "tr", Columns: []catalog.Column{
 			{Name: "id", Type: types.Type{Kind: types.Int32}},
-			{Name: "nm", Type: types.Type{Kind: types.String, Name: "varchar", MaxLen: 10}},
-		}, PrimaryKey: []string{"id"}, ForeignKeys: []catalog.ForeignKey{{Columns: []string{"nm"}, RefTable: "tp", RefColumns: []string{"nm"}}}},
+			{Name: "nm", Type: types.Type{Kind: types.String, Name: "varchar", MaxLen: 10}, Default: "('x')"},
+		}, PrimaryKey: []string{"id"}, ForeignKeys: []catalog.ForeignKey{{Columns: []string{"nm"}, RefTable: "tp", RefColumns: []string{"nm"}}},
+			Checks: []catalog.Check{{Name: "CK_tr_id", Expression: "([id]>(0))"}}},
+		catalog.Table{Name: "th", Columns: []catalog.Column{
+			{Name: "a", Type: types.Type{Kind: types.Int32, Nullable: true}},
+			{Name: "b", Type: types.Type{Kind: types.String, Name: "text", Nullable: true}},
+		}, Indexes: []catalog.Index{{Name: "IX_th_a", Columns: []string{"a"}}}},
+		catalog.Table{Name: "tz", Columns: []catalog.Column{{Name: "c", Type: types.Type{Kind: types.String, Name: "ntext", Nullable: true}}}},
+		catalog.Table{Name: "ti", Columns: []catalog.Column{{Name: "c", Type: types.Type{Kind: types.Bytes, Name: "image", Nullable: true}}}},
+		catalog.Table{Name: "tq", Columns: []catalog.Column{
+			{Name: "a", Type: types.Type{Kind: types.Int32}},
+			{Name: "b", Type: types.Type{Kind: types.Int32}, Identity: true},
+		}, PrimaryKey: []string{"a"}, Indexes: []catalog.Index{
+			{Name: "PK_tq", Columns: []string{"a"}, Unique: true, Primary: true},
+			{Name: "CX_tq", Columns: []string{"b"}, Clustered: true},
+		}},
+		catalog.Table{Name: "tm", Columns: []catalog.Column{
+			{Name: "a", Type: types.Type{Kind: types.Int32}},
+			{Name: "b", Type: types.Type{Kind: types.Int32}},
+		}, PrimaryKey: []string{"a", "b"}},
+		catalog.Table{Name: "tn", Columns: []catalog.Column{
+			{Name: "a", Type: types.Type{Kind: types.Int32}},
+			{Name: "b", Type: types.Type{Kind: types.Int32}},
+		}, ForeignKeys: []catalog.ForeignKey{{Columns: []string{"a", "b"}, RefTable: "tm", RefColumns: []string{"a", "b"}}}},
 	)
 	return s, err
 }
 
-func newDiscoveryBackend(t *testing.T) tds.Backend {
+func newDiscoveryBackend(t *testing.T) discoveryBackend {
 	t.Helper()
 	b := discoveryBackend{typedBackend{inmem.New()}}
 	for _, ddl := range []string{
@@ -60,6 +82,9 @@ func newDiscoveryBackend(t *testing.T) tds.Backend {
 		if _, _, err := engine.Exec(context.Background(), b, ddl); err != nil {
 			t.Fatalf("%s: %v", ddl, err)
 		}
+	}
+	if err := b.PutRoutine(context.Background(), &tds.Routine{Name: "fn1", Kind: tds.RoutineFunc, Body: "BEGIN RETURN 1 END"}); err != nil {
+		t.Fatal(err)
 	}
 	return b
 }
