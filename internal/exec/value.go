@@ -313,6 +313,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if out, ok, err := binaryFunc(ve, args, env); ok {
 			return out, err
 		}
+		if out, ok, err := guidNullif(ve, args, env); ok {
+			return out, err
+		}
 		if out, ok, err := moneyFunc(ve, args, env); ok {
 			return out, err
 		}
@@ -1222,6 +1225,11 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		case "DATEDIFF_BIG":
 			return types.Type{Kind: types.Int64}
 		case "ISNULL", "COALESCE", "CHOOSE":
+			if ve.Func != "ISNULL" {
+				if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+					return t
+				}
+			}
 			if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 				return t
 			}
@@ -1255,6 +1263,9 @@ func exprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) type
 		}
 		return types.Type{Kind: types.String, MaxLen: 255}
 	case tds.ValCase:
+		if t, ok := guidBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
+			return t
+		}
 		if t, ok := numericResult(ve, func(x *tds.ValueExpr) types.Type { return exprType(x, cols, idx) }); ok {
 			return t
 		}

@@ -72,3 +72,35 @@ var textLengthSurfaceCases = []Case{
 	{Element: "func:ISNULL", Name: "ISNULL/a-replacement-within-the-first-argument-is-whole", SQL: "SELECT ISNULL(CAST(NULL AS varchar(10)), 'abcdef')", Want: []any{"abcdef"}},
 	{Element: "func:UPPER", Name: "UPPER/a-text-past-255-characters-is-answered-whole", SQL: "SELECT UPPER(REPLICATE('x', 300))", Want: []any{strings.Repeat("X", 300)}},
 }
+
+func init() {
+	logicalCases = append(logicalCases, guidFuncSurfaceCases...)
+}
+
+// A uniqueidentifier given to a function that takes none is error 206 or 8116 at compile (1385).
+var guidFuncSurfaceCases = []Case{
+	{Element: "func:SUBSTRING", Name: "SUBSTRING/a-uniqueidentifier-is-8116", SQL: "SELECT SUBSTRING(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), 1, 8)", WantError: "Argument data type uniqueidentifier is invalid for argument 1 of substring function."},
+	{Element: "func:YEAR", Name: "YEAR/a-uniqueidentifier-is-206", SQL: "SELECT YEAR(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Operand type clash: uniqueidentifier is incompatible with datetime"},
+	{Element: "func:CHAR", Name: "CHAR/a-uniqueidentifier-is-206", SQL: "SELECT CHAR(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+	{Element: "func:HASHBYTES", Name: "HASHBYTES/a-uniqueidentifier-is-8116", SQL: "SELECT HASHBYTES('MD5', CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Argument data type uniqueidentifier is invalid for argument 2 of hashbytes function."},
+	{Element: "func:DATEADD", Name: "DATEADD/a-uniqueidentifier-amount-is-8116", SQL: "SELECT DATEADD(day, CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), GETDATE())", WantError: "Argument data type uniqueidentifier is invalid for argument 2 of dateadd function."},
+	{Element: "func:UPPER", Name: "UPPER/a-uniqueidentifier-is-answered", SQL: "SELECT UPPER(CAST('6f9619ff-8b86-d011-b42d-00c04fc964ff' AS uniqueidentifier))", Want: []any{"6F9619FF-8B86-D011-B42D-00C04FC964FF"}},
+}
+
+func init() {
+	logicalCases = append(logicalCases, guidBranchSurfaceCases...)
+}
+
+// A uniqueidentifier outranks a text in a CASE, COALESCE, ISNULL or UNION and is error 206 beside a number or a date (1386).
+var guidBranchSurfaceCases = []Case{
+	{Element: "func:COALESCE", Name: "COALESCE/a-uniqueidentifier-beside-an-int-is-206", SQL: "SELECT COALESCE(CAST(NULL AS uniqueidentifier), 1)", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+	{Element: "func:COALESCE", Name: "COALESCE/a-text-beside-a-uniqueidentifier-is-one", SQL: "SELECT COALESCE('6f9619ff-8b86-d011-b42d-00c04fc964ff', CAST(NULL AS uniqueidentifier))", Check: wantType(types.UUID, "")},
+	{Element: "func:ISNULL", Name: "ISNULL/a-text-replacing-a-uniqueidentifier-is-8169", SQL: "SELECT ISNULL(CAST(NULL AS uniqueidentifier), 'abc')", WantError: "Conversion failed when converting from a character string to uniqueidentifier."},
+	{Element: "func:ISNULL", Name: "ISNULL/an-int-replacing-a-uniqueidentifier-names-the-int-first", SQL: "SELECT ISNULL(CAST(NULL AS uniqueidentifier), 1)", WantError: "Operand type clash: int is incompatible with uniqueidentifier"},
+	{Name: "CASE/a-text-branch-beside-a-uniqueidentifier-is-read-when-chosen", SQL: "SELECT CASE WHEN 1 = 2 THEN CAST(NULL AS uniqueidentifier) ELSE 'abc' END", WantError: "Conversion failed when converting from a character string to uniqueidentifier."},
+	{Name: "UNION/a-uniqueidentifier-beside-an-int-is-206", SQL: "SELECT CAST(NULL AS uniqueidentifier) UNION ALL SELECT 1", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+	{Name: "UNION/a-text-arm-beside-a-uniqueidentifier-is-read-as-one", SQL: "SELECT '6f9619ff-8b86-d011-b42d-00c04fc964ff' UNION ALL SELECT CAST(NULL AS uniqueidentifier)", Check: wantType(types.UUID, "")}, {Element: "func:NULLIF", Name: "NULLIF/a-uniqueidentifier-beside-an-int-is-206", SQL: "SELECT NULLIF(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), 2)", WantError: "Operand type clash: uniqueidentifier is incompatible with tinyint"},
+	{Element: "func:NULLIF", Name: "NULLIF/a-date-beside-a-uniqueidentifier-names-the-date-first", SQL: "SELECT NULLIF(CAST('2026-03-06' AS date), CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier))", WantError: "Operand type clash: date is incompatible with uniqueidentifier"},
+	{Element: "func:NULLIF", Name: "NULLIF/a-text-that-is-no-guid-beside-a-uniqueidentifier-is-8169", SQL: "SELECT NULLIF(CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), 'abc')", WantError: "Conversion failed when converting from a character string to uniqueidentifier."},
+	{Name: "CASE/a-uniqueidentifier-compared-with-an-int-is-206", SQL: "SELECT CASE WHEN CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) = CAST(1 AS int) THEN 1 ELSE 0 END", WantError: "Operand type clash: uniqueidentifier is incompatible with int"},
+}

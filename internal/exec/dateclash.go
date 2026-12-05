@@ -95,7 +95,7 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 			return strings.ToLower(c), true
 		}
 	case tds.ValCol:
-		return typedOperandName(exprType(ve, env.srcCols, env.srcIdx), "nvarchar")
+		return typedOperandName(exprType(ve, env.srcCols, env.srcIdx), "varchar")
 	case tds.ValFunc:
 		switch ve.Func {
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
@@ -196,6 +196,15 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 		return err
 	}
 	if err := fromPartsClash(ve, env); err != nil {
+		return err
+	}
+	if err := guidFuncClash(ve, env); err != nil {
+		return err
+	}
+	if err := guidBranchClash(ve, env); err != nil {
+		return err
+	}
+	if err := guidNullifClash(ve, env); err != nil {
 		return err
 	}
 	if err := nullOnlyClash(ve); err != nil {
@@ -314,6 +323,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 			if err := timeTextClash(p, env); err != nil {
+				return err
+			}
+			if err := guidPredClash(p, env); err != nil {
 				return err
 			}
 			if err := walk(p.LeftExpr); err != nil {

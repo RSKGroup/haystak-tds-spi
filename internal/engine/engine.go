@@ -236,6 +236,10 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			break
 		}
 	}
+	armCols, err := exec.UnionGUIDs(armCols, armSel, armRows)
+	if err != nil {
+		return nil, err
+	}
 	outCols, err := exec.UnionDecimals(armCols, armSel, armRows)
 	if err != nil {
 		return nil, err

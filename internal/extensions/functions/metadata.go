@@ -125,8 +125,8 @@ func argInt(a []any, i int) (int64, bool) {
 
 // sysTypeNames reverses system_type_id → type name for TYPE_NAME (SQL Server's fixed system type ids).
 var sysTypeNames = map[int64]string{
-	34: "image", 35: "text", 36: "uniqueidentifier", 40: "date", 41: "time", 42: "datetime2",
-	48: "tinyint", 52: "smallint", 56: "int", 59: "real", 60: "money", 61: "datetime",
+	34: "image", 35: "text", 36: "uniqueidentifier", 40: "date", 41: "time", 42: "datetime2", 43: "datetimeoffset",
+	48: "tinyint", 52: "smallint", 56: "int", 58: "smalldatetime", 59: "real", 60: "money", 61: "datetime",
 	62: "float", 98: "sql_variant", 99: "ntext", 104: "bit", 106: "decimal", 108: "numeric",
 	122: "smallmoney", 127: "bigint", 165: "varbinary", 167: "varchar", 173: "binary",
 	175: "char", 231: "nvarchar", 239: "nchar", 241: "xml",
