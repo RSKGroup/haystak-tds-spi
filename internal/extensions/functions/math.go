@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"math/rand"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/crmath"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 )
 
@@ -37,15 +38,15 @@ func init() {
 	register("CEILING", func(a []any) any { return mathFn1(a, math.Ceil) })
 	register("FLOOR", func(a []any) any { return mathFn1(a, math.Floor) })
 	register("SQRT", func(a []any) any { return mathFn1(a, math.Sqrt) })
-	register("EXP", func(a []any) any { return mathFn1(a, math.Exp) })
-	register("LOG10", func(a []any) any { return mathFn1(a, math.Log10) })
-	register("SIN", func(a []any) any { return mathFn1(a, math.Sin) })
-	register("COS", func(a []any) any { return mathFn1(a, math.Cos) })
-	register("TAN", func(a []any) any { return mathFn1(a, math.Tan) })
-	register("COT", func(a []any) any { return mathFn1(a, func(x float64) float64 { return 1 / math.Tan(x) }) })
-	register("ASIN", func(a []any) any { return mathFn1(a, math.Asin) })
-	register("ACOS", func(a []any) any { return mathFn1(a, math.Acos) })
-	register("ATAN", func(a []any) any { return mathFn1(a, math.Atan) })
+	register("EXP", func(a []any) any { return mathFn1(a, crmath.Exp) })
+	register("LOG10", func(a []any) any { return mathFn1(a, crmath.Log10) })
+	register("SIN", func(a []any) any { return mathFn1(a, crmath.Sin) })
+	register("COS", func(a []any) any { return mathFn1(a, crmath.Cos) })
+	register("TAN", func(a []any) any { return mathFn1(a, crmath.Tan) })
+	register("COT", func(a []any) any { return mathFn1(a, func(x float64) float64 { return crmath.Cos(x) / crmath.Sin(x) }) })
+	register("ASIN", func(a []any) any { return mathFn1(a, crmath.Asin) })
+	register("ACOS", func(a []any) any { return mathFn1(a, crmath.Acos) })
+	register("ATAN", func(a []any) any { return mathFn1(a, crmath.Atan) })
 	register("DEGREES", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (180 / math.Pi) }) })
 	register("RADIANS", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * (math.Pi / 180) }) })
 	register("SQUARE", func(a []any) any { return mathFn1(a, func(x float64) float64 { return x * x }) })
@@ -64,7 +65,7 @@ func init() {
 			}
 			return nil
 		}
-		return mathFn2(a, math.Pow)
+		return mathFn2(a, crmath.Pow)
 	})
 	register("ATN2", func(a []any) any {
 		y, yok := toFloatOk(arg0(a))
@@ -72,7 +73,7 @@ func init() {
 		if yok && xok && x == 0 && y == 0 {
 			return &raised{3623, "An invalid floating point operation occurred."}
 		}
-		return mathFn2(a, math.Atan2)
+		return mathFn2(a, crmath.Atan2)
 	})
 	register("LOG", func(a []any) any {
 		x, ok := toFloatOk(arg0(a))
@@ -80,9 +81,9 @@ func init() {
 			return nil
 		}
 		if base, ok := toFloatOk(arg1(a)); ok {
-			return math.Log(x) / math.Log(base)
+			return crmath.Log(x) / crmath.Log(base)
 		}
-		return math.Log(x)
+		return crmath.Log(x)
 	})
 	register("ROUND", func(a []any) any {
 		if d, ok := arg0(a).(sqlvalue.Decimal); ok {

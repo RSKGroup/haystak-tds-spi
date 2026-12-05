@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/crmath"
 	"github.com/RSKGroup/haystak-tds-spi/internal/textnum"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
@@ -202,7 +203,7 @@ func wholeMath(ve *tds.ValueExpr, args []any, env *Env, wide bool) (any, bool, e
 		if !ok {
 			return nil, false, nil
 		}
-		f := math.Pow(float64(n), y)
+		f := crmath.Pow(float64(n), y)
 		if err := floatFuncError("POWER", []any{float64(n), y}, f); err != nil {
 			return nil, true, err
 		}
