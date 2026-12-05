@@ -10,6 +10,14 @@ var oracleErrors = []struct {
 	class, state uint8
 }{
 	{6521, "A .NET Framework error occurred during statement execution: \r\nSystem.InvalidCastException: Specified cast is not valid.", 16, 2},
+	{119, "Must pass parameter number 2 and subsequent parameters as '@name = value'. After the form '@name = value' has been used, all subsequent parameters must be passed in the form '@name = value'.", 15, 1},
+	{201, "Procedure or function 'sp_columns' expects parameter '@table_name', which was not supplied.", 16, 4},
+	{8143, "Parameter '@table_name' was supplied multiple times.", 16, 1},
+	{8144, "Procedure or function sp_columns has too many arguments specified.", 16, 2},
+	{8145, "@nosuch is not a parameter for procedure sp_columns.", 16, 1},
+	{15250, "The database name component of the object qualifier must be the name of the current database.", 16, 1},
+	{15251, "Invalid 'accuracy' specified. It must be 'Q' or 'E'.", 16, 1},
+	{15252, "The primary or foreign key table name must be given.", 16, 1},
 	{289, "Cannot construct data type date, some of the arguments have values which are not valid.", 16, 1},
 	{289, "Cannot construct data type datetime, some of the arguments have values which are not valid.", 16, 3},
 	{289, "Cannot construct data type time, some of the arguments have values which are not valid.", 16, 2},

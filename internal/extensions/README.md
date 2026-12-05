@@ -411,11 +411,12 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | Element | File | Status |
 | --- | --- | --- |
 | `sp_databases` | `internal/engine/proc.go` | Y |
-| `sp_tables` | `internal/engine/proc.go` | Y |
-| `sp_columns` | `internal/engine/proc.go` | Y |
-| `sp_pkeys` | `internal/engine/proc.go` | Y |
-| `sp_fkeys` | `internal/engine/proc.go` | Y |
-| `sp_statistics` | `internal/engine/proc.go` | Y |
+| `sp_tables` | `internal/engine/proc_tables.go` | Y |
+| `sp_columns` | `internal/engine/proc_columns.go` | Y |
+| `sp_columns_90` | `internal/engine/proc_columns.go` | Y |
+| `sp_pkeys` | `internal/engine/proc_keys.go` | Y |
+| `sp_fkeys` | `internal/engine/proc_keys.go` | Y |
+| `sp_statistics` | `internal/engine/proc_statistics.go` | Y |
 | `sp_special_columns` | `internal/engine/proc.go` | Y |
 | `sp_stored_procedures` | `internal/engine/proc.go` | Y |
 | `sp_sproc_columns` | `internal/engine/proc.go` | Y |

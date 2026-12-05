@@ -47,16 +47,20 @@ func typeSubSelects(cols []catalog.Column, idx map[string]int, q *tds.Query, env
 	if env.SubType == nil {
 		return
 	}
-	for _, it := range q.Select {
-		anyValue(it.Expr, func(n *tds.ValueExpr) bool {
-			if n.Kind == tds.ValSubquery && n.Sub != nil && n.SubType == nil {
-				if t, ok := env.SubType(cols, idx, n.Sub); ok {
-					t.Nullable = true
-					n.SubType = &t
-				}
+	typed := func(n *tds.ValueExpr) bool {
+		if n.Kind == tds.ValSubquery && n.Sub != nil && n.SubType == nil {
+			if t, ok := env.SubType(cols, idx, n.Sub); ok {
+				t.Nullable = true
+				n.SubType = &t
 			}
-			return false
-		})
+		}
+		return false
+	}
+	for _, it := range q.Select {
+		anyValue(it.Expr, typed)
+	}
+	for _, ve := range q.Collated {
+		anyValue(ve, typed)
 	}
 }
 
