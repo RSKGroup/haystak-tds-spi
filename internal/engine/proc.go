@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
-	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/infoschema"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/sysviews"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -23,17 +22,11 @@ type procFunc func(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows
 
 // procDispatch is the built-in sp_* dispatch table; its keys are the wired set SupportedProcs reports.
 var procDispatch = map[string]procFunc{
-	"sp_databases": func(ctx context.Context, b tds.Backend, _ []procArg) (tds.Rows, bool, error) {
-		return spDatabases(ctx, b)
-	},
 	"sp_tables":            spTables,
 	"sp_helptext":          spHelptext,
 	"sp_help":              spHelp,
 	"sp_pkeys":             spPkeys,
 	"sp_fkeys":             spFkeys,
-	"sp_special_columns":   spSpecialColumns,
-	"sp_stored_procedures": spStoredProcedures,
-	"sp_sproc_columns":     spSprocColumns,
 	"sp_helpindex":         spHelpindex,
 	"sp_helpconstraint":    spHelpconstraint,
 	"sp_helpdb":            spHelpdb,
@@ -42,8 +35,6 @@ var procDispatch = map[string]procFunc{
 	"sp_server_info":       spServerInfo,
 	"sp_datatype_info":     spDatatypeInfo,
 	"sp_datatype_info_100": spDatatypeInfo,
-	"sp_table_privileges":  spTablePrivileges,
-	"sp_column_privileges": spColumnPrivileges,
 	"sp_helptrigger":       spHelptrigger,
 	"sp_depends":           spDepends,
 	"sp_who":               spWho,
@@ -72,6 +63,12 @@ func init() {
 	procDispatch["sp_columns"] = spColumns
 	procDispatch["sp_statistics"] = spStatistics
 	procDispatch["sp_columns_90"] = spColumns90
+	procDispatch["sp_special_columns"] = spSpecialColumns
+	procDispatch["sp_databases"] = spDatabases
+	procDispatch["sp_stored_procedures"] = spStoredProcedures
+	procDispatch["sp_sproc_columns"] = spSprocColumns
+	procDispatch["sp_table_privileges"] = spTablePrivileges
+	procDispatch["sp_column_privileges"] = spColumnPrivileges
 	procDispatch["xp_msver"] = xpMsver
 	// Registry reads: a missing key returns nothing in SQL Server, so a no-op lets SMO fall back to defaults.
 	procDispatch["xp_instance_regread"] = xpRegreadNoop
@@ -402,20 +399,6 @@ func str(v any) string {
 	return ""
 }
 
-func spDatabases(ctx context.Context, b tds.Backend) (tds.Rows, bool, error) {
-	_, dbs, err := introspectSchema(ctx, b, &tds.Query{})
-	if err != nil {
-		return nil, true, err
-	}
-	cols := []catalog.Column{sn("DATABASE_NAME"), in32("DATABASE_SIZE"), nstr("REMARKS")}
-	var data [][]any
-	for _, db := range dbs {
-		data = append(data, []any{db, nil, nil})
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
 // spHelptext is the classic definition dump: one row per line of the object's reconstructed CREATE text.
 func spHelptext(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
 	name := unqualifyProc(arg(args, "@objname", 0))
@@ -485,85 +468,6 @@ func routineTypeLabel(k tds.RoutineKind) string {
 	default:
 		return "view"
 	}
-}
-
-// spSpecialColumns is the getBestRowIdentifier backing proc: the PK columns as the best row id.
-func spSpecialColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	table := unqualifyProc(arg(args, "@table_name", 0))
-	qualifier := defaultQualifier(ctx, arg(args, "@table_qualifier", 2))
-	cols := []catalog.Column{
-		in16("SCOPE"), sn("COLUMN_NAME"), in16("DATA_TYPE"), sn("TYPE_NAME"),
-		in32("PRECISION"), in32("LENGTH"), in16("SCALE"), in16("PSEUDO_COLUMN"),
-	}
-	var data [][]any
-	if t, ok, err := findTable(ctx, b, qualifier, table); err != nil {
-		return nil, true, err
-	} else if ok {
-		for _, c := range t.PrimaryKey {
-			cd, found := colDef(t, c)
-			if !found {
-				continue
-			}
-			data = append(data, []any{
-				int64(0), c, odbcType(cd.Type), infoschema.TypeName(cd.Type),
-				typePrecision(cd.Type), typeLength(cd.Type), typeScale(cd.Type), int64(1),
-			})
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
-// spStoredProcedures is the getProcedures backing proc: stored procedures and functions.
-func spStoredProcedures(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	qualifier := defaultQualifier(ctx, arg(args, "@procedure_qualifier", 2))
-	namePat := arg(args, "@procedure_name", 0)
-	cols := []catalog.Column{
-		sn("PROCEDURE_QUALIFIER"), sn("PROCEDURE_OWNER"), sn("PROCEDURE_NAME"),
-		in32("NUM_INPUT_PARAMS"), in32("NUM_OUTPUT_PARAMS"), in32("NUM_RESULT_SETS"), nstr("REMARKS"), in16("PROCEDURE_TYPE"),
-	}
-	var data [][]any
-	for _, r := range listRoutines(ctx, b, qualifier) {
-		if r.Kind != tds.RoutineProc && r.Kind != tds.RoutineFunc {
-			continue
-		}
-		if !matchLike(r.Name, namePat) {
-			continue
-		}
-		ptype := int64(1)
-		if r.Kind == tds.RoutineFunc {
-			ptype = 2
-		}
-		data = append(data, []any{qualifier, "dbo", r.Name + ";1", int64(len(r.Params)), int64(0), int64(-1), nil, ptype})
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
-// spSprocColumns is the getProcedureColumns backing proc: a procedure's/function's parameters.
-func spSprocColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	proc := unqualifyProc(arg(args, "@procedure_name", 0))
-	qualifier := defaultQualifier(ctx, arg(args, "@procedure_qualifier", 2))
-	cols := []catalog.Column{
-		sn("PROCEDURE_QUALIFIER"), sn("PROCEDURE_OWNER"), sn("PROCEDURE_NAME"), sn("COLUMN_NAME"),
-		in16("COLUMN_TYPE"), in16("DATA_TYPE"), sn("TYPE_NAME"), in32("PRECISION"), in32("LENGTH"),
-		in16("SCALE"), in16("RADIX"), in16("NULLABLE"), nstr("REMARKS"),
-	}
-	var data [][]any
-	for _, r := range listRoutines(ctx, b, qualifier) {
-		if !strings.EqualFold(r.Name, proc) {
-			continue
-		}
-		for _, p := range r.Params {
-			ty := declType(p.Type)
-			data = append(data, []any{
-				qualifier, "dbo", r.Name + ";1", p.Name, int64(1), odbcType(ty), infoschema.TypeName(ty),
-				typePrecision(ty), typeLength(ty), typeScale(ty), typeRadix(ty), int64(1), nil,
-			})
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
 }
 
 // spHelpindex is the SSMS index summary: name, description, and key columns per index.
@@ -833,64 +737,6 @@ func indexDesc(ix catalog.Index) string {
 	return strings.Join(parts, ", ") + " located on PRIMARY"
 }
 
-// declType maps a declared T-SQL type ("int", "nvarchar(50)", "decimal(10,2)") to the value model.
-func declType(decl string) types.Type {
-	s := strings.ToLower(strings.TrimSpace(decl))
-	inner := ""
-	if i := strings.IndexByte(s, '('); i >= 0 {
-		if j := strings.IndexByte(s, ')'); j > i {
-			inner = s[i+1 : j]
-		}
-		s = strings.TrimSpace(s[:i])
-	}
-	t := types.Type{}
-	switch s {
-	case "bit":
-		t.Kind = types.Bool
-	case "tinyint", "smallint", "int", "integer":
-		t.Kind = types.Int32
-	case "bigint":
-		t.Kind = types.Int64
-	case "float":
-		t.Kind = types.Float64
-	case "real":
-		t = types.Type{Kind: types.Float64, Name: "real"}
-	case "decimal", "dec", "numeric":
-		t.Kind = types.Decimal
-	case "money":
-		t = types.Type{Kind: types.Decimal, Precision: 19, Scale: 4, Name: "money"}
-	case "smallmoney":
-		t = types.Type{Kind: types.Decimal, Precision: 10, Scale: 4, Name: "smallmoney"}
-	case "date", "time", "datetime", "datetime2", "smalldatetime":
-		t.Kind = types.Time
-	case "uniqueidentifier":
-		t.Kind = types.UUID
-	case "binary", "varbinary", "image":
-		t.Kind = types.Bytes
-	default:
-		t.Kind = types.String
-	}
-	if inner != "" {
-		if t.Kind == types.Decimal {
-			parts := strings.SplitN(inner, ",", 2)
-			t.Precision = atoiOr(parts[0], 18)
-			if len(parts) == 2 {
-				t.Scale = atoiOr(parts[1], 0)
-			}
-		} else if n, err := strconv.Atoi(strings.TrimSpace(inner)); err == nil {
-			t.MaxLen = n
-		}
-	}
-	return t
-}
-
-func atoiOr(s string, d int) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
-		return n
-	}
-	return d
-}
-
 // defaultQualifier uses the explicit @table_qualifier if given, else the session's current database.
 func defaultQualifier(ctx context.Context, explicit string) string {
 	if explicit != "" {
@@ -917,216 +763,11 @@ func catOf(t catalog.Table, fallback string) any {
 	return nil
 }
 
-// matchLike does a case-insensitive SQL LIKE with %/_ wildcards; empty/"%" matches everything.
-func matchLike(s, pat string) bool {
-	if pat == "" || pat == "%" {
-		return true
-	}
-	s, pat = strings.ToLower(s), strings.ToLower(pat)
-	return likeMatch(s, pat)
-}
-
-func likeMatch(s, pat string) bool {
-	if pat == "" {
-		return s == ""
-	}
-	if pat[0] == '%' {
-		for i := 0; i <= len(s); i++ {
-			if likeMatch(s[i:], pat[1:]) {
-				return true
-			}
-		}
-		return false
-	}
-	if s == "" {
-		return false
-	}
-	if pat[0] == '_' || pat[0] == s[0] {
-		return likeMatch(s[1:], pat[1:])
-	}
-	return false
-}
-
-func declBase(decl string) string {
-	name := strings.ToLower(strings.TrimSpace(decl))
-	if i := strings.IndexByte(name, '('); i >= 0 {
-		name = strings.TrimSpace(name[:i])
-	}
-	return name
-}
-
-func odbcType(t types.Type) int64 {
-	switch declBase(t.Name) {
-	case "bit":
-		return -7
-	case "tinyint":
-		return -6
-	case "smallint":
-		return 5
-	case "int":
-		return 4
-	case "bigint":
-		return -5
-	case "real":
-		return 7
-	case "float":
-		return 8
-	case "decimal", "money", "smallmoney":
-		return 3
-	case "numeric":
-		return 2
-	case "char":
-		return 1
-	case "varchar":
-		return 12
-	case "nchar":
-		return -8
-	case "nvarchar":
-		return -9
-	case "binary":
-		return -2
-	case "varbinary":
-		return -3
-	case "uniqueidentifier":
-		return -11
-	case "date":
-		return 91
-	case "time":
-		return 92
-	case "datetime", "smalldatetime", "datetime2":
-		return 93
-	case "datetimeoffset":
-		return -155
-	case "text":
-		return -1
-	case "ntext":
-		return -10
-	case "image":
-		return -4
-	case "xml":
-		return -152
-	}
-	switch t.Kind {
-	case types.Bool:
-		return -7
-	case types.Int32:
-		return 4
-	case types.Int64:
-		return -5
-	case types.Float64:
-		return 8
-	case types.Decimal:
-		return 3
-	case types.Bytes:
-		return -3
-	case types.Time:
-		return 93
-	case types.UUID:
-		return -11
-	default:
-		return -9
-	}
-}
-
-func typePrecision(t types.Type) int64 {
-	switch t.Kind {
-	case types.Int32:
-		return 10
-	case types.Int64:
-		return 19
-	case types.Float64:
-		return 53
-	case types.Decimal:
-		if t.Precision > 0 {
-			return int64(t.Precision)
-		}
-		return 18
-	case types.String:
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen)
-		}
-		return 0
-	}
-	return 0
-}
-
-func typeLength(t types.Type) int64 {
-	switch declBase(t.Name) {
-	case "tinyint":
-		return 1
-	case "smallint":
-		return 2
-	case "bigint":
-		return 8
-	case "real":
-		return 4
-	case "char", "varchar", "binary", "varbinary":
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen)
-		}
-		return 0
-	case "nchar", "nvarchar":
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen * 2)
-		}
-		return 0
-	}
-	switch t.Kind {
-	case types.Int32:
-		return 4
-	case types.Int64:
-		return 8
-	case types.Float64:
-		return 8
-	case types.Bool:
-		return 1
-	case types.String:
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen * 2)
-		}
-		return 0
-	}
-	return typePrecision(t)
-}
-
-func typeScale(t types.Type) any {
-	if t.Kind == types.Decimal {
-		return int64(t.Scale)
-	}
-	return nil
-}
-
-func typeRadix(t types.Type) any {
-	switch t.Kind {
-	case types.Int32, types.Int64, types.Float64, types.Decimal:
-		return int64(10)
-	}
-	return nil
-}
-
 func yesNo(nullable bool) string {
 	if nullable {
 		return "YES"
 	}
 	return "NO"
-}
-
-func spTablePrivileges(_ context.Context, _ tds.Backend, _ []procArg) (tds.Rows, bool, error) {
-	cols := []catalog.Column{
-		sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"),
-		nstr("GRANTOR"), nstr("GRANTEE"), sn("PRIVILEGE"), nstr("IS_GRANTABLE"),
-	}
-	rs, err := exec.Apply(cols, nil, &tds.Query{}) // no permission model: correct columns, zero rows
-	return rs, true, err
-}
-
-func spColumnPrivileges(_ context.Context, _ tds.Backend, _ []procArg) (tds.Rows, bool, error) {
-	cols := []catalog.Column{
-		sn("TABLE_QUALIFIER"), sn("TABLE_OWNER"), sn("TABLE_NAME"), sn("COLUMN_NAME"),
-		nstr("GRANTOR"), nstr("GRANTEE"), sn("PRIVILEGE"), nstr("IS_GRANTABLE"),
-	}
-	rs, err := exec.Apply(cols, nil, &tds.Query{})
-	return rs, true, err
 }
 
 // spHelptrigger projects the trigger routines whose ON-table matches @tabname.

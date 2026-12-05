@@ -65,6 +65,9 @@ func (a boundArgs) textOr(name, def string) (string, bool) {
 func bindProcArgs(sig procSig, args []procArg) (boundArgs, error) {
 	out := boundArgs{}
 	named := false
+	if len(sig.params) == 0 && len(args) > 0 {
+		return nil, &procError{8146, 2, fmt.Sprintf("Procedure %s has no parameters and arguments were supplied.", sig.name)}
+	}
 	for i, a := range args {
 		var key string
 		if a.name == "" {
@@ -122,7 +125,7 @@ func (a boundArgs) flag(name string, def bool) (bool, error) {
 			return f != 0, nil
 		}
 	}
-	return false, &procError{8114, 1, "Error converting data type nvarchar to bit."}
+	return false, &procError{8114, 5, "Error converting data type nvarchar to bit."}
 }
 
 // integer reads an int parameter: left out or NULL is def.
@@ -167,6 +170,11 @@ func dbQualifierOf(ctx context.Context, v any) qualifierKind {
 }
 
 var errWrongDatabase = &procError{15250, 1, "The database name component of the object qualifier must be the name of the current database."}
+
+// invalidArg is SQL Server's refusal of a value a parameter does not take: allowed names the values it takes, quoted.
+func invalidArg(param, allowed string) *procError {
+	return &procError{15251, 1, fmt.Sprintf("Invalid '%s' specified. It must be %s.", param, allowed)}
+}
 
 // nameMatches is whether a name is the one a procedure's argument names: by LIKE when the call reads patterns, else equal; the argument's trailing spaces do not count.
 func nameMatches(name, arg string, pattern bool) bool {

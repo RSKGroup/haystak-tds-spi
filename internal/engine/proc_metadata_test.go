@@ -49,7 +49,7 @@ func TestSpStoredProcedures(t *testing.T) {
 	for _, r := range qry(t, "EXEC sp_stored_procedures") {
 		got[cell(r[2])] = true // PROCEDURE_NAME
 	}
-	if !got["uspGetUser;1"] || !got["uspAddOrder;1"] || !got["ufnPriceWithTax;1"] {
+	if !got["uspGetUser;1"] || !got["uspAddOrder;1"] || !got["ufnPriceWithTax;0"] || !got["sp_columns;1"] {
 		t.Errorf("sp_stored_procedures = %v", got)
 	}
 }
@@ -59,8 +59,8 @@ func TestSpSprocColumns(t *testing.T) {
 	for _, r := range qry(t, "EXEC sp_sproc_columns 'uspAddOrder'") {
 		got = append(got, cell(r[3])) // COLUMN_NAME
 	}
-	if len(got) != 2 || got[0] != "@user_id" || got[1] != "@amount" {
-		t.Errorf("sp_sproc_columns = %v, want @user_id + @amount", got)
+	if len(got) != 3 || got[0] != "@RETURN_VALUE" || got[1] != "@user_id" || got[2] != "@amount" {
+		t.Errorf("sp_sproc_columns = %v, want @RETURN_VALUE, @user_id and @amount", got)
 	}
 }
 
