@@ -4,6 +4,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -354,7 +355,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 			out[m] = v
 		}
 	case "PERCENTILE_CONT", "PERCENTILE_DISC":
-		return percentileWindow(w, members, rows, idx, out)
+		return percentileWindow(w, members, rows, idx, env, out)
 	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP":
 		return aggWindow(w, members, rows, idx, env, out)
 	default:
@@ -447,7 +448,7 @@ func decimalCells(vals []any) bool {
 }
 
 // percentileWindow computes PERCENTILE_CONT/DISC over a partition and assigns the one result to every row.
-func percentileWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int, out []any) error {
+func percentileWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int, env *Env, out []any) error {
 	if len(w.WithinGroup) == 0 {
 		return fmt.Errorf("exec: %s requires WITHIN GROUP (ORDER BY …)", w.Func)
 	}
@@ -455,6 +456,10 @@ func percentileWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[st
 	ci, ok := resolveCol(idx, oc.Column)
 	if !ok {
 		return fmt.Errorf("exec: unknown WITHIN GROUP column %q", oc.Column)
+	}
+	p, err := percentileFraction(w, env)
+	if err != nil {
+		return err
 	}
 	vals := make([]float64, 0, len(members))
 	for _, m := range members {
@@ -466,10 +471,6 @@ func percentileWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[st
 		sort.Sort(sort.Reverse(sort.Float64Slice(vals)))
 	} else {
 		sort.Float64s(vals)
-	}
-	p := float64(0)
-	if len(w.Args) > 0 {
-		p, _ = toFloatOk(asLit(w.Args[0]))
 	}
 	var result any
 	if len(vals) > 0 {
@@ -483,6 +484,30 @@ func percentileWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[st
 		out[m] = result
 	}
 	return nil
+}
+
+// percentileFraction reads the constant fraction as a float, as SQL Server does: NULL or outside 0 to 1 is Msg 8727, a column Msg 8726.
+func percentileFraction(w *tds.WindowSpec, env *Env) (float64, error) {
+	var v any
+	if len(w.Args) > 0 {
+		if env == nil {
+			env = &Env{}
+		}
+		var err error
+		v, err = evalValue(nil, nil, &tds.ValueExpr{Kind: tds.ValCast, Cast: "FLOAT", Left: w.Args[0]}, env)
+		var se *sqlError
+		if errors.As(err, &se) && se.number == 207 {
+			return 0, &sqlError{8726, "Input parameter of " + w.Func + " function must be a constant."}
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	p, ok := toFloatOk(v)
+	if !ok || !(p >= 0 && p <= 1) {
+		return 0, &sqlError{8727, "Input parameter of percentile function is outside of range [0, 1]."}
+	}
+	return p, nil
 }
 
 func percentileDisc(vals []float64, p float64) float64 {
