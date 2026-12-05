@@ -118,10 +118,10 @@ func typedNull(typ, textCast string, isText bool) string {
 	return "NULL"
 }
 
-// declaredTyped is a bit, a date or a time type, a decimal, a float or a money, which a variable's value is cast to as it is bound so that it is read as that type; the whole numbers stay bare, for a filter on one is pushed to the store only as a literal.
+// declaredTyped is a bit, a whole number, a date or a time type, a decimal, a float or a money, which a variable's value is cast to as it is bound so that it is read as that type; the parser reads the cast of a whole literal as the literal, so a filter on a whole number is still pushed to the store as one.
 func declaredTyped(typ string) bool {
 	switch strings.ToUpper(firstWord(strings.ReplaceAll(strings.TrimSpace(typ), "(", " ("))) {
-	case "BIT", "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "DECIMAL", "NUMERIC", "FLOAT", "MONEY", "SMALLMONEY":
+	case "BIT", "TINYINT", "SMALLINT", "INT", "BIGINT", "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "DECIMAL", "NUMERIC", "FLOAT", "MONEY", "SMALLMONEY":
 		return true
 	}
 	return false

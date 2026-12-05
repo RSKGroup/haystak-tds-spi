@@ -3254,11 +3254,16 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		}
 		return quantified(col, leftExpr, op, word, sub, cs), nil
 	}
+	at := p.pos
+	whole, width := p.wholeVariable()
 	rhs, err := p.valueExpr()
 	if err != nil {
 		return nil, err
 	}
 	collate()
+	if whole != nil && op == tds.OpEq && p.pos-at == width {
+		rhs = whole
+	}
 	return mk(op, rhs), nil
 }
 
@@ -3326,6 +3331,10 @@ func (p *parser) literal() (any, error) {
 	if p.isKeyword("NULL") {
 		p.next()
 		return nil, nil
+	}
+	if whole, width := p.wholeVariable(); whole != nil {
+		p.pos += width
+		return whole.Lit, nil
 	}
 	if p.peek().kind != tString && strings.EqualFold(p.peek().text, "CAST") && p.peekN(1).kind == tLParen && strings.EqualFold(p.peekN(2).text, "NULL") && p.peekN(2).kind != tString {
 		p.next()

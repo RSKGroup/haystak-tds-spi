@@ -11,9 +11,9 @@ import (
 
 func TestResolve(t *testing.T) {
 	cases := []struct{ name, in, want string }{
-		{"simple int", `declare @loanId int = 1; SELECT id FROM t WHERE id = @loanId`, "SELECT id FROM t WHERE id = 1"},
-		{"string literal untouched", `declare @x int = 5; SELECT '@x' AS a, id FROM t WHERE id = @x`, "SELECT '@x' AS a, id FROM t WHERE id = 5"},
-		{"multi declare", `declare @a int = 1, @b int = 2; SELECT @a, @b`, "SELECT 1, 2"},
+		{"simple int", `declare @loanId int = 1; SELECT id FROM t WHERE id = @loanId`, "SELECT id FROM t WHERE id = CAST((1) AS int)"},
+		{"string literal untouched", `declare @x int = 5; SELECT '@x' AS a, id FROM t WHERE id = @x`, "SELECT '@x' AS a, id FROM t WHERE id = CAST((5) AS int)"},
+		{"multi declare", `declare @a int = 1, @b int = 2; SELECT @a, @b`, "SELECT CAST((1) AS int), CAST((2) AS int)"},
 		{"string value", `declare @n varchar(50) = 'Acme'; SELECT name FROM t WHERE name = @n`, "SELECT name FROM t WHERE name = 'Acme'"},
 		{"no vars passthrough", `SELECT 1`, "SELECT 1"},
 	}
@@ -31,12 +31,12 @@ func TestResolve(t *testing.T) {
 
 func TestResolveComments(t *testing.T) {
 	cases := []struct{ name, in, want string }{
-		{"line comment before DECLARE", "DECLARE @x int = 1; -- a\nDECLARE @y int = 2;\nSELECT @x + @y AS z", "SELECT 1 + 2 AS z"},
-		{"block comment before DECLARE", "DECLARE @x int = 1; /* a */ DECLARE @y int = 2; SELECT @y", "SELECT 2"},
-		{"apostrophe in a comment", "DECLARE @n int = 7; /* the user's id; */ SELECT @n AS a -- it's\n", "SELECT 7 AS a -- it's"},
-		{"variable in a comment", "DECLARE @n int = 7; SELECT @n /* @n */", "SELECT 7 /* @n */"},
-		{"comment after the value", "DECLARE @n int = 7 /* seven */; SELECT @n", "SELECT 7"},
-		{"nested block comment", "DECLARE @n int = 7; /* a /* b; */ c; */ SELECT @n", "SELECT 7"},
+		{"line comment before DECLARE", "DECLARE @x int = 1; -- a\nDECLARE @y int = 2;\nSELECT @x + @y AS z", "SELECT CAST((1) AS int) + CAST((2) AS int) AS z"},
+		{"block comment before DECLARE", "DECLARE @x int = 1; /* a */ DECLARE @y int = 2; SELECT @y", "SELECT CAST((2) AS int)"},
+		{"apostrophe in a comment", "DECLARE @n int = 7; /* the user's id; */ SELECT @n AS a -- it's\n", "SELECT CAST((7) AS int) AS a -- it's"},
+		{"variable in a comment", "DECLARE @n int = 7; SELECT @n /* @n */", "SELECT CAST((7) AS int) /* @n */"},
+		{"comment after the value", "DECLARE @n int = 7 /* seven */; SELECT @n", "SELECT CAST((7) AS int)"},
+		{"nested block comment", "DECLARE @n int = 7; /* a /* b; */ c; */ SELECT @n", "SELECT CAST((7) AS int)"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)
@@ -99,7 +99,7 @@ func TestSplitWithoutSemicolons(t *testing.T) {
 		}
 	}
 	got, err := Resolve("DECLARE @x int = 1\nDECLARE @y int = 2\nSELECT @x + @y AS z")
-	if err != nil || strings.TrimSpace(got) != "SELECT 1 + 2 AS z" {
+	if err != nil || strings.TrimSpace(got) != "SELECT CAST((1) AS int) + CAST((2) AS int) AS z" {
 		t.Errorf("Resolve without semicolons = %q, %v", got, err)
 	}
 }
@@ -113,7 +113,7 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @x varchar(3) = UPPER(@y); SELECT @x", "SELECT CAST((UPPER(@y)) AS varchar(3))"},
 		{"DECLARE @x varchar(1); SET @x = 'zz'; SELECT @x", "SELECT 'z'"},
 		{"DECLARE @x varchar(max) = 'abc'; SELECT @x", "SELECT 'abc'"},
-		{"DECLARE @n int = 12345; SELECT @n", "SELECT 12345"},
+		{"DECLARE @n int = 12345; SELECT @n", "SELECT CAST((12345) AS int)"},
 		{"DECLARE @x varchar(3) = NULL; SELECT @x", "SELECT CAST(NULL AS varchar(3))"},
 		{"DECLARE @x int = NULL; SELECT @x", "SELECT CAST(NULL AS int)"},
 		{"DECLARE @x decimal(10,2); SELECT @x", "SELECT CAST(NULL AS decimal(10,2))"},
@@ -133,8 +133,8 @@ func TestResolveFitsDeclaredTextTypes(t *testing.T) {
 		{"DECLARE @m smallmoney = -2.50; SELECT @m", "SELECT CAST((-2.50) AS smallmoney)"},
 		{"DECLARE @d decimal(10,2); SELECT @d", "SELECT CAST(NULL AS decimal(10,2))"},
 		{"DECLARE @d decimal(10,2) = 1; SET @d = @d + 1.5; SELECT @d", "SELECT CAST((CAST((1) AS decimal(10,2)) + 1.5) AS decimal(10,2))"},
-		{"DECLARE @i int = 12345; SELECT @i", "SELECT 12345"},
-		{"DECLARE @b bigint = 5; SELECT @b", "SELECT 5"},
+		{"DECLARE @i int = 12345; SELECT @i", "SELECT CAST((12345) AS int)"},
+		{"DECLARE @b bigint = 5; SELECT @b", "SELECT CAST((5) AS bigint)"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)
@@ -156,7 +156,7 @@ func TestResolveReadsABitAndADateVariableAsItsType(t *testing.T) {
 		{"DECLARE @t datetime = NULL; SET @t = '2026-03-06'; SELECT @t", "SELECT CAST(('2026-03-06') AS datetime)"},
 		{"DECLARE @t datetime; SELECT @t", "SELECT CAST(NULL AS datetime)"},
 		{"DECLARE @b bit; SELECT @b", "SELECT CAST(NULL AS bit)"},
-		{"DECLARE @n smallint = 7; SELECT @n", "SELECT 7"},
+		{"DECLARE @n smallint = 7; SELECT @n", "SELECT CAST((7) AS smallint)"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)
@@ -240,13 +240,13 @@ func TestAWithListIsNotEndedByTheParenthesizedQueryThatFollowsIt(t *testing.T) {
 
 func TestResolveWritesAnExpressionOrNegativeValueInParentheses(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"DECLARE @v int = 1 + 2; SELECT @v * 2", "SELECT (1 + 2) * 2"},
-		{"DECLARE @v int = 1 + 2; SELECT 10 - @v", "SELECT 10 - (1 + 2)"},
-		{"DECLARE @v int = -5; SELECT 1-@v", "SELECT 1-(-5)"},
-		{"DECLARE @n int = (SELECT MAX(id) FROM T); SELECT @n + 1", "SELECT (SELECT MAX(id) FROM T) + 1"},
-		{"DECLARE @v int = 7; SELECT @v AS a, @v + 1 AS b", "SELECT 7 AS a, 7 + 1 AS b"},
-		{"DECLARE @n int = 3; SELECT TOP (@n) id FROM T", "SELECT TOP (3) id FROM T"},
-		{"DECLARE @n int = 2 SELECT @n * 3", "SELECT 2 * 3"},
+		{"DECLARE @v int = 1 + 2; SELECT @v * 2", "SELECT CAST((1 + 2) AS int) * 2"},
+		{"DECLARE @v int = 1 + 2; SELECT 10 - @v", "SELECT 10 - CAST((1 + 2) AS int)"},
+		{"DECLARE @v int = -5; SELECT 1-@v", "SELECT 1-CAST((-5) AS int)"},
+		{"DECLARE @n int = (SELECT MAX(id) FROM T); SELECT @n + 1", "SELECT CAST(((SELECT MAX(id) FROM T)) AS int) + 1"},
+		{"DECLARE @v int = 7; SELECT @v AS a, @v + 1 AS b", "SELECT CAST((7) AS int) AS a, CAST((7) AS int) + 1 AS b"},
+		{"DECLARE @n int = 3; SELECT TOP (@n) id FROM T", "SELECT TOP (CAST((3) AS int)) id FROM T"},
+		{"DECLARE @n int = 2 SELECT @n * 3", "SELECT CAST((2) AS int) * 3"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)
@@ -258,14 +258,14 @@ func TestResolveWritesAnExpressionOrNegativeValueInParentheses(t *testing.T) {
 
 func TestResolveReadsTheVariablesOfAnInitializerAndASet(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"DECLARE @v int = 5; DECLARE @w int = @v * 2; SELECT @w", "SELECT (5 * 2)"},
-		{"DECLARE @a int = 1; SET @a = @a + 5; SELECT @a", "SELECT (1 + 5)"},
-		{"DECLARE @a int = 1; DECLARE @b int; SET @b = @a + 1; SELECT @b", "SELECT (1 + 1)"},
+		{"DECLARE @v int = 5; DECLARE @w int = @v * 2; SELECT @w", "SELECT CAST((CAST((5) AS int) * 2) AS int)"},
+		{"DECLARE @a int = 1; SET @a = @a + 5; SELECT @a", "SELECT CAST((CAST((1) AS int) + 5) AS int)"},
+		{"DECLARE @a int = 1; DECLARE @b int; SET @b = @a + 1; SELECT @b", "SELECT CAST((CAST((1) AS int) + 1) AS int)"},
 		{"DECLARE @a real = 0.1; DECLARE @b real = @a * 2; SELECT CAST(@b AS float)", "SELECT CAST(CAST((CAST((0.1) AS real) * 2) AS real) AS float)"},
 		{"DECLARE @a real = 0.1; SET @a = @a * 2; SELECT CAST(@a AS float)", "SELECT CAST(CAST((CAST((0.1) AS real) * 2) AS real) AS float)"},
 		{"DECLARE @s varchar(5) = 'ab'; DECLARE @t varchar(10) = @s + 'cd'; SELECT @t", "SELECT CAST(('ab' + 'cd') AS varchar(10))"},
 		{"DECLARE @s varchar(5) = 'ab'; SET @s = @s + 'cdefgh'; SELECT @s", "SELECT CAST(('ab' + 'cdefgh') AS varchar(5))"},
-		{"DECLARE @x int = 2; DECLARE @y int = @x * @x * @x; SELECT @y", "SELECT (2 * 2 * 2)"},
+		{"DECLARE @x int = 2; DECLARE @y int = @x * @x * @x; SELECT @y", "SELECT CAST((CAST((2) AS int) * CAST((2) AS int) * CAST((2) AS int)) AS int)"},
 	}
 	for _, c := range cases {
 		got, err := Resolve(c.in)
