@@ -30,11 +30,11 @@ func TestSysIndexes(t *testing.T) {
 		t.Fatalf("products indexes = %v, want 2 (PK + unique sku)", rows)
 	}
 	if cell(rows[0][0]) != "PK_products" || strings.TrimSpace(cell(rows[0][1])) != "CLUSTERED" ||
-		cell(rows[0][2]) != "1" || cell(rows[0][3]) != "1" {
+		cell(rows[0][2]) != "true" || cell(rows[0][3]) != "true" {
 		t.Errorf("index[0] = %v, want PK_products CLUSTERED unique pk", rows[0])
 	}
 	if cell(rows[1][0]) != "UX_products_sku" || strings.TrimSpace(cell(rows[1][1])) != "NONCLUSTERED" ||
-		cell(rows[1][2]) != "1" || cell(rows[1][3]) != "0" {
+		cell(rows[1][2]) != "true" || cell(rows[1][3]) != "false" {
 		t.Errorf("index[1] = %v, want UX_products_sku NONCLUSTERED unique non-pk", rows[1])
 	}
 }
