@@ -207,6 +207,12 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 	if err := guidNullifClash(ve, env); err != nil {
 		return err
 	}
+	if err := timeNullifClash(ve, env); err != nil {
+		return err
+	}
+	if err := timeCaseClash(ve, env); err != nil {
+		return err
+	}
 	if err := nullOnlyClash(ve); err != nil {
 		return err
 	}
@@ -326,6 +332,9 @@ func staticChecks(q *tds.Query, env *Env) error {
 				return err
 			}
 			if err := guidPredClash(p, env); err != nil {
+				return err
+			}
+			if err := timeNumberClash(p, env); err != nil {
 				return err
 			}
 			if err := walk(p.LeftExpr); err != nil {

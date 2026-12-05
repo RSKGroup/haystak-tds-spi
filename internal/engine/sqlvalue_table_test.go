@@ -18,7 +18,6 @@ import (
 
 // gatewayDrift names each case this engine answers differently from SQL Server and why; a case that starts to agree must leave the list.
 var gatewayDrift = map[string]string{
-	"money compared with a date is 402":                  "a comparison of a number with a date is not refused, where SQL Server stops with the type clash",
 	"hex: CASE WHEN 0x4100 = N'A' THEN 'y' ELSE 'n' END": "a literal on the right of a comparison is held as its bare value, so the N of an N'..' literal is lost and the text is read by the code page (1299)",
 	"hex: CASE WHEN 0x4100 > N'A' THEN 'y' ELSE 'n' END": "a literal on the right of a comparison is held as its bare value, so the N of an N'..' literal is lost and the text is read by the code page (1299)",
 	"hex: ~0x10": "the bitwise not operator is not in the gateway's parser",
