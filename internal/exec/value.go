@@ -294,6 +294,11 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if ve.Func == "FORMAT" {
 			return formatCall(ve, args, env)
 		}
+		if ve.Func == "CHECKSUM" || ve.Func == "BINARY_CHECKSUM" {
+			if out, handled, err := checksumCall(ve, args, env); handled {
+				return out, err
+			}
+		}
 		if ve.Func == "DATEADD" && len(args) == 3 {
 			var err error
 			if args[1], err = moneyAmount(ve.Args[1], args[1], env); err != nil {
