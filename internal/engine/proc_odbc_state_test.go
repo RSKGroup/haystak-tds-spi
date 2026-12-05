@@ -20,7 +20,7 @@ func TestTheOdbcProcedureErrorsCarrySqlServersState(t *testing.T) {
 		number int
 		state  uint8
 	}{
-		{`EXEC sp_tables @fUsePattern = N'x', @table_name = N'tc'`, 8114, 1},
+		{`EXEC sp_tables @fUsePattern = N'x', @table_name = N'tc'`, 8114, 5},
 		{`EXEC sp_tables @table_name = N'tc', @nosuch = 1`, 8145, 1},
 		{`EXEC sp_tables @table_name = N'tc', @table_name = N'tc'`, 8143, 1},
 		{`EXEC sp_tables @table_name = N'tc', @table_qualifier = N'master'`, 15250, 1},
@@ -30,6 +30,23 @@ func TestTheOdbcProcedureErrorsCarrySqlServersState(t *testing.T) {
 		{`EXEC sp_columns @table_name = N'tc', @ODBCVer = N'x'`, 8114, 5},
 		{`EXEC sp_fkeys`, 15252, 1},
 		{`EXEC sp_statistics @table_name = N'sa', @accuracy = N'X'`, 15251, 1},
+		{`EXEC sp_special_columns @table_name = N'tp', @table_qualifier = N'master'`, 15250, 1},
+		{`EXEC sp_special_columns @table_name = N'tp', @col_type = N'X'`, 15251, 1},
+		{`EXEC sp_special_columns @table_name = N'tp', @ODBCVer = N'x'`, 8114, 5},
+		{`EXEC sp_special_columns`, 201, 4},
+		{`EXEC sp_special_columns N'tp', N'dbo', N'testdb', N'R', N'T', N'U', 2, 1`, 8144, 2},
+		{`EXEC sp_table_privileges`, 201, 4},
+		{`EXEC sp_table_privileges @table_name = N'tp', @fUsePattern = N'x'`, 8114, 5},
+		{`EXEC sp_column_privileges @table_name = N'tp', @table_qualifier = N'master'`, 15250, 1},
+		{`EXEC sp_column_privileges`, 201, 4},
+		{`EXEC sp_stored_procedures @sp_name = N'pq', @fUsePattern = N'x'`, 8114, 5},
+		{`EXEC sp_stored_procedures @sp_name = N'pq', @sp_qualifier = N'master'`, 15250, 1},
+		{`EXEC sp_stored_procedures @sp_name = N'pq', @nosuch = 1`, 8145, 1},
+		{`EXEC sp_sproc_columns @procedure_name = N'pq;x'`, 245, 1},
+		{`EXEC sp_sproc_columns @procedure_name = N'pq', @ODBCVer = N'x'`, 8114, 5},
+		{`EXEC sp_sproc_columns @procedure_name = N'pq', @procedure_qualifier = N'master'`, 15250, 1},
+		{`EXEC sp_databases @x = 1`, 8146, 2},
+		{`EXEC sp_databases 1`, 8146, 2},
 	} {
 		_, err := engine.Query(ctx, b, c.sql)
 		if err == nil {

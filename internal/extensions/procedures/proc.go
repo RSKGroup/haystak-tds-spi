@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -72,17 +73,39 @@ func parseProcHead(head string) (string, []tds.RoutineParam) {
 	}
 	var params []tds.RoutineParam
 	for _, part := range splitTopComma(after) {
-		toks := strings.Fields(strings.TrimSpace(part))
-		if len(toks) == 0 || !strings.HasPrefix(toks[0], "@") {
-			continue
+		if p, ok := parseParam(part); ok {
+			params = append(params, p)
 		}
-		typ := ""
-		if len(toks) > 1 {
-			typ = toks[1]
-		}
-		params = append(params, tds.RoutineParam{Name: toks[0], Type: typ})
 	}
 	return routines.Unqualify(name), params
+}
+
+// parseParam reads one parameter of a proc header: "@name type[(n[, m])] [= default] [OUT[PUT]]".
+func parseParam(part string) (tds.RoutineParam, bool) {
+	part = strings.TrimSpace(part)
+	if !strings.HasPrefix(part, "@") {
+		return tds.RoutineParam{}, false
+	}
+	name, rest := part, ""
+	if i := strings.IndexFunc(part, unicode.IsSpace); i >= 0 {
+		name, rest = part[:i], strings.TrimSpace(part[i:])
+	}
+	words := strings.Fields(part)
+	last := strings.ToUpper(words[len(words)-1])
+	return tds.RoutineParam{Name: name, Type: paramType(rest), Output: last == "OUT" || last == "OUTPUT"}, true
+}
+
+// paramType is the type word of the text after a parameter's name, with the parenthesised sizes that follow it.
+func paramType(s string) string {
+	end := strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '(' || r == '=' })
+	if end < 0 {
+		return s
+	}
+	typ, tail := s[:end], strings.TrimLeftFunc(s[end:], unicode.IsSpace)
+	if j := strings.IndexByte(tail, ')'); strings.HasPrefix(tail, "(") && j >= 0 {
+		return typ + tail[:j+1]
+	}
+	return typ
 }
 
 // substituteParams replaces each @parameter in the body with its supplied value as a literal

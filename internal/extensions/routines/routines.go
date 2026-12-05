@@ -184,5 +184,8 @@ func writeParams(b *strings.Builder, params []tds.RoutineParam) {
 			b.WriteString(", ")
 		}
 		b.WriteString(p.Name + " " + p.Type)
+		if p.Output {
+			b.WriteString(" OUTPUT")
+		}
 	}
 }
