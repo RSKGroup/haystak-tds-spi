@@ -18,7 +18,6 @@ import (
 
 // gatewayDrift names each case this engine answers differently from SQL Server and why; a case that starts to agree must leave the list.
 var gatewayDrift = map[string]string{
-	"hex: ~0x10": "the bitwise not operator is not in the gateway's parser",
 	"hex: CASE WHEN 0x10 = CAST(0.0016 AS money) THEN 'y' ELSE 'n' END":          "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
 	"hex: CASE WHEN 0x10 < CAST(1 AS smallmoney) THEN 'y' ELSE 'n' END":          "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
 	"hex: CASE WHEN 0x10 < CAST('2026-03-06' AS datetime) THEN 'y' ELSE 'n' END": "a binary compared with a money or a datetime is read by the value of the other side, not by the type SQL Server converts it to",
