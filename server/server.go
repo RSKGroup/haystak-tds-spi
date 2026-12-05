@@ -247,6 +247,7 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 	ctx := tds.WithCurrentSession(tds.WithPrincipal(context.Background(), princ), info)
 	seeAll := s.SessionVisibility != nil && s.SessionVisibility(ctx, princ)
 	sess := engine.NewSession(s.Backend, initialDB)
+	sess.StreamRows()
 	for {
 		msg, err := wire.ReadMessage(conn)
 		if err != nil {

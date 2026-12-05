@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/procedures/control"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -43,7 +44,8 @@ func sessionOf(ctx context.Context) []tds.SessionInfo {
 type Session struct {
 	b        tds.Backend
 	db       string
-	rowCount int // SET ROWCOUNT n; 0 = unlimited
+	rowCount int  // SET ROWCOUNT n; 0 = unlimited
+	stream   bool // the session answers the client: a statement that fails on a row answers the rows before it and then the error
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -53,6 +55,9 @@ func NewSession(b tds.Backend, db string) *Session {
 	}
 	return &Session{b: b, db: db}
 }
+
+// StreamRows makes the session answer a statement that fails on a row with the rows before it and then the error, as SQL Server sends them; a caller that reads the rows without asking for their error must not set it.
+func (s *Session) StreamRows() { s.stream = true }
 
 // Database is the session's current database.
 func (s *Session) Database() string { return s.db }
@@ -107,15 +112,23 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			s.rowCount = n
 			continue
 		}
-		rs, aff, err := queryOne(WithDatabase(ctx, s.db), s.b, stmt)
+		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
+		rs, aff, err := queryOne(sctx, s.b, stmt)
 		if err != nil {
 			return nil, envDB, err
 		}
 		if rs != nil {
 			if s.rowCount > 0 {
+				rs = exec.CapStreamed(rs, s.rowCount)
+			}
+			failed := exec.Pending(rs) != nil
+			if s.rowCount > 0 {
 				rs = &limitRows{Rows: rs, n: s.rowCount}
 			}
 			res = append(res, Result{Rows: rs, Affected: -1})
+			if failed {
+				break
+			}
 		} else if aff >= 0 {
 			res = append(res, Result{Affected: aff})
 		}

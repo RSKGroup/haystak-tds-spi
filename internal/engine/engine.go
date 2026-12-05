@@ -134,6 +134,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	}
 	prepareQuery(q, db)
 	ctx = withRecursion(ctx, q.MaxRecursion)
+	if on, _ := ctx.Value(streamKey{}).(bool); on {
+		ctx = context.WithValue(ctx, topKey{}, q)
+	}
 	ctx = withSchemaCache(ctx) // per-statement memo: repeated catalog introspection (APPLY/correlated subqueries over sys.*) derives the schema once
 	fresh := func() *tds.Query {
 		again, perr := tsql.Parse(sql)
@@ -375,9 +378,13 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		return nil, err
 	}
 	if q.LimitExpr != nil {
+		from := q
 		var err error
 		if q, err = resolveLimit(ctx, b, q); err != nil {
 			return nil, err
+		}
+		if ctx.Value(topKey{}) == from {
+			ctx = context.WithValue(ctx, topKey{}, q)
 		}
 	}
 	if probing(ctx) && (!q.LimitTop || q.Limit != 0) {
@@ -702,6 +709,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 
 func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec.Env {
 	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, joined))
+	env.Stream = ctx.Value(topKey{}) == q
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	return env
 }
@@ -806,6 +814,10 @@ func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) ex
 }
 
 type probeKey struct{}
+
+// streamKey marks the statements whose rows are answered up to the row that fails; topKey holds the SELECT of the statement the client sent, the one of them that is.
+type streamKey struct{}
+type topKey struct{}
 
 // probing reports a run that only names the columns and types of a sub-query: every query in it is a TOP 0 and no backend aggregate or join side is read.
 func probing(ctx context.Context) bool {

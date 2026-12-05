@@ -36,6 +36,16 @@ func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.
 }
 
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
+	rs, err := applyWith(cols, data, q, env)
+	if err != nil && env != nil && env.Stream {
+		if got, ok := streamedBeforeError(cols, data, q, env); ok {
+			return got, nil
+		}
+	}
+	return rs, err
+}
+
+func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
 		env = &Env{}
@@ -476,6 +486,8 @@ type Env struct {
 	srcIdx  map[string]int
 	plans   *typePlans
 	memo    *typeMemo // the types read so far where the typing of one expression is under way
+
+	Stream bool // the statement the client sent: its rows are answered up to the row that fails, where a query nested in it answers the error alone
 }
 
 // errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.
