@@ -50,7 +50,7 @@ var typeGroup = map[string]string{
 	"binary": "bin", "uniqueidentifier": "uid",
 }
 
-// declaredArgName is the SQL type of an argument that the expression itself declares (a literal, a cast, a stored column or a text function); "" for any other, so an argument whose type the engine only infers is read as it was before.
+// declaredArgName is the SQL type of an argument that is a literal, a cast, a stored column or a function, as the engine types it; "" for any other expression, which is read as it was before.
 func declaredArgName(a *tds.ValueExpr, env *Env) string {
 	if env.typeOf(a).Kind == types.UUID {
 		return "uniqueidentifier"
@@ -62,9 +62,6 @@ func declaredArgName(a *tds.ValueExpr, env *Env) string {
 	}
 	if name, ok := plainOperandName(a, env); ok {
 		return sizedName(a, name, env)
-	}
-	if a.Kind == tds.ValFunc {
-		return ""
 	}
 	return guidSourceName(a, env)
 }
