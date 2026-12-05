@@ -10,6 +10,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -25,7 +26,7 @@ type viewBuilder func() ([]catalog.Column, [][]any)
 // viewBuilders is the INFORMATION_SCHEMA.* dispatch table; its keys are the wired set SupportedViews reports.
 func viewBuilders(schema catalog.Schema, rts []*tds.Routine) map[string]viewBuilder {
 	return map[string]viewBuilder{
-		"TABLES":                  func() ([]catalog.Column, [][]any) { return tablesRows(schema) },
+		"TABLES":                  func() ([]catalog.Column, [][]any) { return tablesRows(schema, rts) },
 		"COLUMNS":                 func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
 		"VIEWS":                   func() ([]catalog.Column, [][]any) { return viewsRows(rts) },
 		"ROUTINES":                func() ([]catalog.Column, [][]any) { return routinesRows(rts) },
@@ -71,47 +72,15 @@ func ResolveWith(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *e
 		return nil, true, fmt.Errorf("infoschema: INFORMATION_SCHEMA.%s not supported", q.Table)
 	}
 	cols, data := build()
+	cols, data = applySpec(strings.ToUpper(q.Table), cols, data)
 	r, err := exec.ApplyWith(cols, data, q, env)
 	return r, true, err
 }
 
 // TypeName maps the canonical type model to the T-SQL type name reported by the catalog.
-func TypeName(t types.Type) string {
-	if n := declTypeName(t.Name); n != "" {
-		return n
-	}
-	switch t.Kind {
-	case types.Bool:
-		return "bit"
-	case types.Int32:
-		return "int"
-	case types.Int64:
-		return "bigint"
-	case types.Float64:
-		return "float"
-	case types.Decimal:
-		return "decimal"
-	case types.String:
-		return "nvarchar"
-	case types.Bytes:
-		return "varbinary"
-	case types.Time:
-		return "datetime2"
-	case types.UUID:
-		return "uniqueidentifier"
-	}
-	return "sql_variant"
-}
+func TypeName(t types.Type) string { return systypes.Name(t) }
 
-func declTypeName(decl string) string {
-	name := strings.ToLower(strings.TrimSpace(decl))
-	if i := strings.IndexByte(name, '('); i >= 0 {
-		name = strings.TrimSpace(name[:i])
-	}
-	return name
-}
-
-func tablesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
+func tablesRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"), strCol("TABLE_TYPE"),
 	}
@@ -119,23 +88,34 @@ func tablesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	for _, t := range schema.Tables {
 		rows = append(rows, []any{catalogOf(t), schemaName, t.Name, "BASE TABLE"})
 	}
+	for _, r := range rts {
+		if r.Kind == tds.RoutineView {
+			rows = append(rows, []any{catalogName, schemaName, r.Name, "VIEW"})
+		}
+	}
 	return cols, rows
 }
 
 func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"),
-		strCol("COLUMN_NAME"), intCol("ORDINAL_POSITION"), strCol("IS_NULLABLE"),
-		strCol("DATA_TYPE"), nintCol("CHARACTER_MAXIMUM_LENGTH"),
-		nintCol("NUMERIC_PRECISION"), nintCol("NUMERIC_SCALE"),
+		strCol("COLUMN_NAME"), intCol("ORDINAL_POSITION"), nstrCol("COLUMN_DEFAULT"), strCol("IS_NULLABLE"),
+		strCol("DATA_TYPE"), nintCol("CHARACTER_MAXIMUM_LENGTH"), nintCol("CHARACTER_OCTET_LENGTH"),
+		nintCol("NUMERIC_PRECISION"), nintCol("NUMERIC_PRECISION_RADIX"), nintCol("NUMERIC_SCALE"), nintCol("DATETIME_PRECISION"),
+		nstrCol("CHARACTER_SET_NAME"), nstrCol("COLLATION_NAME"),
 	}
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for i, c := range t.Columns {
+			a := typeAttrs(c.Type)
+			var def any
+			if c.Default != "" {
+				def = c.Default
+			}
 			rows = append(rows, []any{
-				catalogOf(t), schemaName, t.Name, c.Name, int64(i + 1),
-				yesNo(c.Type.Nullable), TypeName(c.Type),
-				charLen(c.Type), numPrec(c.Type), numScale(c.Type),
+				catalogOf(t), schemaName, t.Name, c.Name, int64(i + 1), def,
+				yesNo(c.Type.Nullable), columnDataType(c.Type),
+				charLen(c.Type), a.octets, a.precision, a.radix, a.scale, a.datetime, a.charset, systypes.Collation(c.Type),
 			})
 		}
 	}
@@ -216,14 +196,26 @@ func tableConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("CONSTRAINT_CATALOG"), strCol("CONSTRAINT_SCHEMA"), strCol("CONSTRAINT_NAME"),
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"), strCol("CONSTRAINT_TYPE"),
+		strCol("IS_DEFERRABLE"), strCol("INITIALLY_DEFERRED"),
 	}
 	var rows [][]any
+	add := func(t catalog.Table, name, kind string) {
+		rows = append(rows, []any{catalogOf(t), schemaName, name, catalogOf(t), schemaName, t.Name, kind, "NO", "NO"})
+	}
 	for _, t := range schema.Tables {
-		if len(t.PrimaryKey) > 0 {
-			rows = append(rows, []any{catalogOf(t), schemaName, "PK_" + t.Name, catalogOf(t), schemaName, t.Name, "PRIMARY KEY"})
+		for _, ix := range exec.TableIndexes(t) {
+			switch {
+			case ix.Primary:
+				add(t, ix.Name, "PRIMARY KEY")
+			case ix.Unique:
+				add(t, ix.Name, "UNIQUE")
+			}
 		}
 		for _, fk := range t.ForeignKeys {
-			rows = append(rows, []any{catalogOf(t), schemaName, "FK_" + t.Name + "_" + fk.RefTable, catalogOf(t), schemaName, t.Name, "FOREIGN KEY"})
+			add(t, "FK_"+t.Name+"_"+fk.RefTable, "FOREIGN KEY")
+		}
+		for _, ck := range t.Checks {
+			add(t, ck.Name, "CHECK")
 		}
 	}
 	return cols, rows
@@ -236,13 +228,20 @@ func keyColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 		strCol("COLUMN_NAME"), intCol("ORDINAL_POSITION"),
 	}
 	var rows [][]any
+	add := func(t catalog.Table, name, col string, ord int) {
+		rows = append(rows, []any{catalogOf(t), schemaName, name, catalogOf(t), schemaName, t.Name, col, int64(ord)})
+	}
 	for _, t := range schema.Tables {
-		for i, c := range t.PrimaryKey {
-			rows = append(rows, []any{catalogOf(t), schemaName, "PK_" + t.Name, catalogOf(t), schemaName, t.Name, c, int64(i + 1)})
+		for _, ix := range exec.TableIndexes(t) {
+			if ix.Primary || ix.Unique {
+				for i, c := range ix.Columns {
+					add(t, ix.Name, c, i+1)
+				}
+			}
 		}
 		for _, fk := range t.ForeignKeys {
 			for i, c := range fk.Columns {
-				rows = append(rows, []any{catalogOf(t), schemaName, "FK_" + t.Name + "_" + fk.RefTable, catalogOf(t), schemaName, t.Name, c, int64(i + 1)})
+				add(t, "FK_"+t.Name+"_"+fk.RefTable, c, i+1)
 			}
 		}
 	}
@@ -255,17 +254,37 @@ func referentialConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]an
 		strCol("UNIQUE_CONSTRAINT_CATALOG"), strCol("UNIQUE_CONSTRAINT_SCHEMA"), strCol("UNIQUE_CONSTRAINT_NAME"),
 		strCol("MATCH_OPTION"), strCol("UPDATE_RULE"), strCol("DELETE_RULE"),
 	}
+	byName := map[string]catalog.Table{}
+	for _, t := range schema.Tables {
+		byName[strings.ToLower(t.Name)] = t
+	}
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for _, fk := range t.ForeignKeys {
 			rows = append(rows, []any{
 				catalogOf(t), schemaName, "FK_" + t.Name + "_" + fk.RefTable,
-				catalogOf(t), schemaName, "PK_" + fk.RefTable,
-				"NONE", "NO ACTION", "NO ACTION",
+				catalogOf(t), schemaName, referencedKeyName(byName[strings.ToLower(fk.RefTable)], fk),
+				"SIMPLE", "NO ACTION", "NO ACTION",
 			})
 		}
 	}
 	return cols, rows
+}
+
+// referencedKeyName is the name of the unique key a foreign key refers to: the primary key or unique constraint over the referenced columns.
+func referencedKeyName(ref catalog.Table, fk catalog.ForeignKey) string {
+	for _, ix := range exec.TableIndexes(ref) {
+		if (ix.Primary || ix.Unique) && len(ix.Columns) == len(fk.RefColumns) {
+			same := true
+			for i, c := range fk.RefColumns {
+				same = same && strings.EqualFold(ix.Columns[i], c)
+			}
+			if same {
+				return ix.Name
+			}
+		}
+	}
+	return "PK_" + fk.RefTable
 }
 
 // schemataRows is INFORMATION_SCHEMA.SCHEMATA: the schemas in this catalog.
@@ -295,8 +314,7 @@ func checkConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// constraintColumnUsageRows is INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE: PK columns on their table,
-// FK columns on the referenced table, and CHECK columns the clause brackets.
+// constraintColumnUsageRows is INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE: the columns each key, foreign key and check constraint is on, on its own table.
 func constraintColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"), strCol("COLUMN_NAME"),
@@ -305,20 +323,26 @@ func constraintColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any
 	var rows [][]any
 	for _, t := range schema.Tables {
 		cat := catalogOf(t)
-		for _, c := range t.PrimaryKey {
-			rows = append(rows, []any{cat, schemaName, t.Name, c, cat, schemaName, "PK_" + t.Name})
+		add := func(col, name string) {
+			rows = append(rows, []any{cat, schemaName, t.Name, col, cat, schemaName, name})
+		}
+		for _, ix := range exec.TableIndexes(t) {
+			if ix.Primary || ix.Unique {
+				for _, c := range ix.Columns {
+					add(c, ix.Name)
+				}
+			}
 		}
 		for _, fk := range t.ForeignKeys {
-			name := "FK_" + t.Name + "_" + fk.RefTable
-			for _, c := range fk.RefColumns {
-				rows = append(rows, []any{cat, schemaName, fk.RefTable, c, cat, schemaName, name})
+			for _, c := range fk.Columns {
+				add(c, "FK_"+t.Name+"_"+fk.RefTable)
 			}
 		}
 		for _, ck := range t.Checks {
 			expr := strings.ToLower(ck.Expression)
 			for _, c := range t.Columns {
 				if strings.Contains(expr, "["+strings.ToLower(c.Name)+"]") {
-					rows = append(rows, []any{cat, schemaName, t.Name, c.Name, cat, schemaName, ck.Name})
+					add(c.Name, ck.Name)
 				}
 			}
 		}
@@ -417,8 +441,7 @@ func routineColumnsRows() ([]catalog.Column, [][]any) {
 	return cols, nil
 }
 
-// constraintTableUsageRows is INFORMATION_SCHEMA.CONSTRAINT_TABLE_USAGE: one row per (table, constraint),
-// the PK on its own table and each FK on its referenced table.
+// constraintTableUsageRows is INFORMATION_SCHEMA.CONSTRAINT_TABLE_USAGE: one row per constraint, on the table it belongs to.
 func constraintTableUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"),
@@ -427,11 +450,19 @@ func constraintTableUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any)
 	var rows [][]any
 	for _, t := range schema.Tables {
 		cat := catalogOf(t)
-		if len(t.PrimaryKey) > 0 {
-			rows = append(rows, []any{cat, schemaName, t.Name, cat, schemaName, "PK_" + t.Name})
+		add := func(name string) {
+			rows = append(rows, []any{cat, schemaName, t.Name, cat, schemaName, name})
+		}
+		for _, ix := range exec.TableIndexes(t) {
+			if ix.Primary || ix.Unique {
+				add(ix.Name)
+			}
 		}
 		for _, fk := range t.ForeignKeys {
-			rows = append(rows, []any{cat, schemaName, fk.RefTable, cat, schemaName, "FK_" + t.Name + "_" + fk.RefTable})
+			add("FK_" + t.Name + "_" + fk.RefTable)
+		}
+		for _, ck := range t.Checks {
+			add(ck.Name)
 		}
 	}
 	return cols, rows
@@ -475,22 +506,126 @@ func yesNo(b bool) string {
 }
 
 func charLen(t types.Type) any {
-	if (t.Kind == types.String || t.Kind == types.Bytes) && t.MaxLen > 0 {
-		return int64(t.MaxLen)
+	switch systypes.Name(t) {
+	case "char", "varchar", "binary", "varbinary", "nchar", "nvarchar":
+		if t.MaxLen > 0 {
+			return int64(t.MaxLen)
+		}
+		return int64(-1)
+	case "sysname":
+		return int64(128)
+	case "text", "image":
+		return int64(2147483647)
+	case "ntext":
+		return int64(1073741823)
+	case "xml":
+		return int64(-1)
+	case "sql_variant":
+		return int64(0)
 	}
 	return nil
 }
 
-func numPrec(t types.Type) any {
-	if t.Kind == types.Decimal {
-		return int64(t.Precision)
+// columnDataType is DATA_TYPE of INFORMATION_SCHEMA.COLUMNS, where a sysname column is an nvarchar.
+func columnDataType(t types.Type) string {
+	if n := TypeName(t); n != "sysname" {
+		return n
 	}
-	return nil
+	return "nvarchar"
 }
 
-func numScale(t types.Type) any {
-	if t.Kind == types.Decimal {
-		return int64(t.Scale)
+type attrs struct {
+	octets, precision, radix, scale, datetime, charset any
+}
+
+// typeAttrs are the columns of INFORMATION_SCHEMA.COLUMNS that follow from a column's type alone.
+func typeAttrs(t types.Type) attrs {
+	var a attrs
+	name := systypes.Name(t)
+	prec, scale := systypes.PrecScale(t)
+	switch name {
+	case "char", "varchar", "binary", "varbinary":
+		a.octets = charLen(t)
+	case "nchar", "nvarchar":
+		a.octets = int64(-1)
+		if t.MaxLen > 0 {
+			a.octets = int64(t.MaxLen * 2)
+		}
+	case "sysname":
+		a.octets = int64(256)
+	case "text", "image":
+		a.octets = int64(2147483647)
+	case "ntext":
+		a.octets = int64(2147483646)
+	case "xml":
+		a.octets = int64(-1)
+	case "sql_variant":
+		a.octets = int64(0)
+	case "tinyint", "smallint", "int", "bigint", "decimal", "numeric", "money", "smallmoney":
+		a.precision, a.radix, a.scale = prec, int64(10), scale
+	case "real", "float":
+		a.precision, a.radix = prec, int64(2)
+	case "date", "smalldatetime":
+		a.datetime = int64(0)
+	case "datetime":
+		a.datetime = int64(3)
+	case "time", "datetime2", "datetimeoffset":
+		a.datetime = scale
 	}
-	return nil
+	switch name {
+	case "char", "varchar", "text":
+		a.charset = "iso_1"
+	case "nchar", "nvarchar", "ntext", "sysname":
+		a.charset = "UNICODE"
+	}
+	return a
+}
+
+// applySpec puts a view's columns in SQL Server's order and of its types; a column the builder holds no data for answers NULL.
+func applySpec(view string, cols []catalog.Column, rows [][]any) ([]catalog.Column, [][]any) {
+	spec, ok := viewSpecs[view]
+	if !ok {
+		return cols, rows
+	}
+	at := make(map[string]int, len(cols))
+	for i, c := range cols {
+		at[c.Name] = i
+	}
+	var out []catalog.Column
+	var from []int
+	for _, f := range strings.Split(spec, ",") {
+		p := strings.Split(f, ":")
+		t := types.Type{Nullable: p[2] == "1"}
+		switch p[1] {
+		case "s":
+			t.Kind = types.String
+		case "i8":
+			t.Kind = types.Int8
+		case "i16":
+			t.Kind = types.Int16
+		case "i32":
+			t.Kind = types.Int32
+		case "i64":
+			t.Kind = types.Int64
+		case "t":
+			t.Kind, t.Name = types.Time, "datetime"
+		}
+		out = append(out, catalog.Column{Name: p[0], Type: t})
+		if i, ok := at[p[0]]; ok {
+			from = append(from, i)
+		} else {
+			from = append(from, -1)
+		}
+	}
+	shaped := make([][]any, len(rows))
+	for r, row := range rows {
+		nr := make([]any, len(out))
+		for i, j := range from {
+			if j >= 0 {
+				nr[i] = row[j]
+			}
+		}
+		shaped[r] = nr
+	}
+	return out, shaped
 }
