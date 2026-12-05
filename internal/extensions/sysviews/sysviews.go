@@ -12,6 +12,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -288,10 +289,9 @@ func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, r := range rts {
 		for i, p := range r.Params {
-			st := sysTypeIDByName(p.Type)
 			rows = append(rows, []any{
 				oid(r.Name), p.Name, int64(i + 1),
-				st, st, int64(-1), int64(0), int64(0), int64(0),
+				paramTypeID(p.Type, systypes.SystemIDOfName), paramTypeID(p.Type, systypes.UserIDOfName), int64(-1), int64(0), int64(0), int64(0),
 			})
 		}
 	}
@@ -316,11 +316,11 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
-			st := sysTypeID(c.Type)
+			prec, scale := systypes.PrecScale(c.Type)
 			rows = append(rows, []any{
 				oid(t.Name), c.Name, int64(j + 1),
-				st, st, sysTypeLen(c.Type),
-				int64(c.Type.Precision), int64(c.Type.Scale), c.Type.Nullable, false,
+				systypes.SystemID(c.Type), systypes.UserID(c.Type), systypes.Len(c.Type),
+				prec, scale, c.Type.Nullable, false,
 				nil, true, false, false,
 				false, false, false, false,
 				false, false, false,
@@ -338,25 +338,11 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 
 func typesRows() ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
-		sname("name"), intc("system_type_id"), intc("user_type_id"), intc("schema_id"),
-		intc("max_length"), intc("precision"), intc("scale"), intc("is_nullable"), intc("is_user_defined"),
+		sname("name"), tinyc("system_type_id"), int32c("user_type_id"), int32c("schema_id"), nint32c("principal_id"),
+		smallc("max_length"), tinyc("precision"), tinyc("scale"), nsname("collation_name"), nbitc("is_nullable"),
+		bitc("is_user_defined"), bitc("is_assembly_type"), int32c("default_object_id"), int32c("rule_object_id"), bitc("is_table_type"),
 	}
-	builtins := []struct {
-		name string
-		id   int64
-		ml   int64
-	}{
-		{"bit", 104, 1}, {"tinyint", 48, 1}, {"smallint", 52, 2}, {"int", 56, 4}, {"bigint", 127, 8},
-		{"decimal", 106, 17}, {"numeric", 108, 17}, {"float", 62, 8}, {"real", 59, 4},
-		{"date", 40, 3}, {"time", 41, 5}, {"datetime", 61, 8}, {"datetime2", 42, 8},
-		{"char", 175, -1}, {"varchar", 167, -1}, {"nchar", 239, -1}, {"nvarchar", 231, -1},
-		{"binary", 173, -1}, {"varbinary", 165, -1}, {"uniqueidentifier", 36, 16},
-	}
-	var rows [][]any
-	for _, b := range builtins {
-		rows = append(rows, []any{b.name, b.id, b.id, int64(4), b.ml, int64(0), int64(0), int64(1), int64(0)})
-	}
-	return cols, rows
+	return cols, systypes.TypeRows()
 }
 
 func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
@@ -541,7 +527,7 @@ func identityColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 			if !c.Identity {
 				continue
 			}
-			rows = append(rows, []any{oid(t.Name), c.Name, int64(j + 1), sysTypeID(c.Type), int64(1), int64(1), int64(1), nil})
+			rows = append(rows, []any{oid(t.Name), c.Name, int64(j + 1), systypes.SystemID(c.Type), int64(1), int64(1), int64(1), nil})
 		}
 	}
 	return cols, rows
@@ -863,21 +849,20 @@ func syscolumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
-			rows = append(rows, []any{c.Name, oid(t.Name), int64(j + 1), sysTypeID(c.Type), sysTypeLen(c.Type), boolInt(c.Type.Nullable)})
+			rows = append(rows, []any{c.Name, oid(t.Name), int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable)})
 		}
 	}
 	return cols, rows
 }
 
-// systypesRows is the legacy sys.systypes compatibility view, reusing the modern sys.types data.
+// systypesRows is the legacy sys.systypes view, which SQL Server keeps beside sys.types.
 func systypesRows() ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("xtype"), intc("xusertype"), intc("length")}
-	_, src := typesRows()
-	var rows [][]any
-	for _, r := range src {
-		rows = append(rows, []any{r[0], r[1], r[2], r[4]}) // name, system_type_id, user_type_id, max_length
+	cols := []catalog.Column{
+		sname("name"), tinyc("xtype"), ntinyc("status"), nsmallc("xusertype"), smallc("length"), tinyc("xprec"), tinyc("xscale"),
+		int32c("tdefault"), int32c("domain"), nsmallc("uid"), nsmallc("reserved"), nint32c("collationid"), nsmallc("usertype"),
+		bitc("variable"), nbitc("allownulls"), tinyc("type"), nsname("printfmt"), nsmallc("prec"), ntinyc("scale"), nsname("collation"),
 	}
-	return cols, rows
+	return cols, systypes.SystypeRows()
 }
 
 // colID is a column's 1-based ordinal within its table (the column_id the catalog reports).
@@ -934,169 +919,25 @@ func smallc(n string) catalog.Column {
 func nintc(n string) catalog.Column {
 	return catalog.Column{Name: n, Type: types.Type{Kind: types.Int64, Nullable: true}}
 }
+func nbitc(n string) catalog.Column {
+	return catalog.Column{Name: n, Type: types.Type{Kind: types.Bool, Nullable: true}}
+}
+func nsmallc(n string) catalog.Column {
+	return catalog.Column{Name: n, Type: types.Type{Kind: types.Int16, Nullable: true}}
+}
+func ntinyc(n string) catalog.Column {
+	return catalog.Column{Name: n, Type: types.Type{Kind: types.Int8, Nullable: true}}
+}
 func nsname(n string) catalog.Column {
 	return catalog.Column{Name: n, Type: types.Type{Kind: types.String, Nullable: true}}
 }
 
-func sysTypeID(t types.Type) int64 {
-	if t.Name != "" {
-		return sysTypeIDByName(t.Name)
-	}
-	switch t.Kind {
-	case types.Bool:
-		return 104
-	case types.Int32:
-		return 56
-	case types.Int64:
-		return 127
-	case types.Float64:
-		return 62
-	case types.Decimal:
-		return 106
-	case types.String:
-		return 231
-	case types.Bytes:
-		return 165
-	case types.Time:
-		return 42
-	case types.UUID:
-		return 36
+// paramTypeID is a declared parameter type's id, nvarchar's when it names no system type.
+func paramTypeID(decl string, of func(string) (int64, bool)) int64 {
+	if id, ok := of(decl); ok {
+		return id
 	}
 	return 231
-}
-
-// sysTypeIDByName maps a declared parameter type ("int", "nvarchar(50)") to its system_type_id.
-func sysTypeIDByName(decl string) int64 {
-	name := strings.ToLower(strings.TrimSpace(decl))
-	if i := strings.IndexByte(name, '('); i >= 0 {
-		name = strings.TrimSpace(name[:i])
-	}
-	switch name {
-	case "bit":
-		return 104
-	case "tinyint":
-		return 48
-	case "smallint":
-		return 52
-	case "int", "integer":
-		return 56
-	case "bigint":
-		return 127
-	case "decimal", "dec":
-		return 106
-	case "numeric":
-		return 108
-	case "float":
-		return 62
-	case "real":
-		return 59
-	case "money":
-		return 60
-	case "smallmoney":
-		return 122
-	case "date":
-		return 40
-	case "time":
-		return 41
-	case "datetime":
-		return 61
-	case "datetime2":
-		return 42
-	case "smalldatetime":
-		return 58
-	case "datetimeoffset":
-		return 43
-	case "char":
-		return 175
-	case "varchar":
-		return 167
-	case "nchar":
-		return 239
-	case "nvarchar":
-		return 231
-	case "text":
-		return 35
-	case "ntext":
-		return 99
-	case "binary":
-		return 173
-	case "varbinary":
-		return 165
-	case "uniqueidentifier":
-		return 36
-	case "xml":
-		return 241
-	}
-	return 231
-}
-
-// sysTypeLen is sys.columns.max_length: the storage width in bytes, -1 for max/unbounded.
-func sysTypeLen(t types.Type) int64 {
-	if t.Name != "" {
-		name := strings.ToLower(strings.TrimSpace(t.Name))
-		if i := strings.IndexByte(name, '('); i >= 0 {
-			name = strings.TrimSpace(name[:i])
-		}
-		switch name {
-		case "bit", "tinyint":
-			return 1
-		case "smallint":
-			return 2
-		case "int":
-			return 4
-		case "bigint", "float", "money", "datetime", "datetime2":
-			return 8
-		case "real", "smallmoney", "smalldatetime":
-			return 4
-		case "decimal", "numeric":
-			return 17
-		case "date":
-			return 3
-		case "time":
-			return 5
-		case "datetimeoffset":
-			return 10
-		case "char", "varchar", "binary", "varbinary":
-			if t.MaxLen > 0 {
-				return int64(t.MaxLen)
-			}
-			return -1
-		case "nchar", "nvarchar":
-			if t.MaxLen > 0 {
-				return int64(t.MaxLen * 2)
-			}
-			return -1
-		case "text", "ntext", "image":
-			return 16
-		case "uniqueidentifier":
-			return 16
-		case "xml":
-			return -1
-		}
-	}
-	switch t.Kind {
-	case types.Bool:
-		return 1
-	case types.Int32:
-		return 4
-	case types.Int64, types.Float64, types.Time:
-		return 8
-	case types.UUID:
-		return 16
-	case types.String:
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen * 2)
-		}
-		return -1
-	case types.Bytes:
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen)
-		}
-		return -1
-	case types.Decimal:
-		return 17
-	}
-	return -1
 }
 
 func boolInt(b bool) int64 {

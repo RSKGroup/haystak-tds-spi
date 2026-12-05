@@ -14,6 +14,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
@@ -835,34 +836,7 @@ func routineKindCode(k tds.RoutineKind) string {
 }
 
 // colByteLen is COL_LENGTH's contract: the column's defined storage width in bytes, -1 for max.
-func colByteLen(t types.Type) int64 {
-	switch t.Kind {
-	case types.Bool:
-		return 1
-	case types.Int32:
-		return 4
-	case types.Int64, types.Float64, types.Time:
-		return 8
-	case types.UUID:
-		return 16
-	case types.Decimal:
-		return 17
-	case types.String:
-		if t.MaxLen > 0 {
-			if n := strings.ToLower(t.Name); n == "varchar" || n == "char" {
-				return int64(t.MaxLen)
-			}
-			return int64(t.MaxLen * 2)
-		}
-		return -1
-	case types.Bytes:
-		if t.MaxLen > 0 {
-			return int64(t.MaxLen)
-		}
-		return -1
-	}
-	return -1
-}
+func colByteLen(t types.Type) int64 { return systypes.Len(t) }
 
 func indexProperty(ix catalog.Index, id int64, prop string) any {
 	switch strings.ToLower(prop) {
