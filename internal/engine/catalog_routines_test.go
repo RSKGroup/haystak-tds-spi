@@ -217,7 +217,7 @@ func TestInfoSchemaConstraintColumnUsage(t *testing.T) {
 	if !got["PK_products:products.product_id"] {
 		t.Errorf("missing PK column usage in %v", got)
 	}
-	if !got["FK_product_tags_products:products.product_id"] { // FK reports the referenced table's column
+	if !got["FK_product_tags_products:product_tags.product_id"] { // FK reports the foreign key's own column, as SQL Server does
 		t.Errorf("missing FK column usage in %v", got)
 	}
 	if !got["CK_products_price:products.price"] {

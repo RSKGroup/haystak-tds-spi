@@ -179,7 +179,7 @@ func TestInfoSchemaConstraintTableUsageAndDomains(t *testing.T) {
 	for _, r := range qry(t, "SELECT TABLE_NAME, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.CONSTRAINT_TABLE_USAGE") {
 		got[cell(r[1])+":"+cell(r[0])] = true
 	}
-	if !got["PK_products:products"] || !got["FK_product_tags_products:products"] {
+	if !got["PK_products:products"] || !got["FK_product_tags_products:product_tags"] {
 		t.Errorf("CONSTRAINT_TABLE_USAGE = %v", got)
 	}
 	if rows := qry(t, "SELECT DOMAIN_NAME FROM INFORMATION_SCHEMA.DOMAINS"); len(rows) != 0 {
