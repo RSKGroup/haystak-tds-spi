@@ -526,8 +526,15 @@ func keysEqual(a, b []any, order []tds.OrderItem) bool {
 }
 
 func asLit(ve *tds.ValueExpr) any {
-	if ve != nil && ve.Kind == tds.ValLit {
+	switch {
+	case ve == nil:
+		return nil
+	case ve.Kind == tds.ValLit:
 		return ve.Lit
+	case ve.Kind == tds.ValCast && ve.Left != nil && ve.Left.Kind == tds.ValLit: // a variable is the cast of its value to its type
+		if v, err := evalValue(nil, nil, ve, &Env{}); err == nil {
+			return v
+		}
 	}
 	return nil
 }
