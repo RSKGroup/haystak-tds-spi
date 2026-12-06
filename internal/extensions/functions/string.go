@@ -39,13 +39,27 @@ func init() {
 	register("DATALENGTH", dataLength)
 	register("UPPER", func(a []any) any { return textFn(a, strings.ToUpper) })
 	register("LOWER", func(a []any) any { return textFn(a, strings.ToLower) })
-	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })
-	register("RTRIM", func(a []any) any { return textFn(a, sqlvalue.RTrim) })
-	register("TRIM", func(a []any) any {
-		if len(a) < 2 {
-			return textFn(a, sqlvalue.Trim)
+	register("LTRIM", func(a []any) any {
+		if len(a) == 2 {
+			return trimSet(a, 0, 1, "leading")
 		}
-		return trimSet(a)
+		return textFn(a, sqlvalue.LTrim)
+	})
+	register("RTRIM", func(a []any) any {
+		if len(a) == 2 {
+			return trimSet(a, 0, 1, "trailing")
+		}
+		return textFn(a, sqlvalue.RTrim)
+	})
+	register("TRIM", func(a []any) any {
+		switch len(a) {
+		case 2:
+			return trimSet(a, 1, 0, "both")
+		case 3:
+			mode, _ := a[0].(string)
+			return trimSet(a, 2, 1, mode)
+		}
+		return textFn(a, sqlvalue.Trim)
 	})
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
@@ -534,19 +548,15 @@ func substr(str string, start, length int) string {
 
 // replaceFold finds matches under the default collation and keeps the unmatched text as stored; ASCII folding preserves byte offsets.
 
-// trimSet is TRIM(chars FROM s) with the end to trim in front for the three-argument form: the characters of s that are in the set of chars, from the chosen ends, compared as the default collation does.
-func trimSet(a []any) any {
-	chars, ok0 := textOrNull(a, len(a)-2)
-	s, ok1 := textOrNull(a, len(a)-1)
+// trimSet is the string a[si] without the characters of the set a[ci] at the end or ends the mode names ("leading", "trailing" or else both), compared as the default collation does; NULL when either is NULL.
+func trimSet(a []any, si, ci int, mode string) any {
+	chars, ok0 := textOrNull(a, ci)
+	s, ok1 := textOrNull(a, si)
 	if !ok0 || !ok1 {
 		return nil
 	}
 	set := fold.Key(chars)
 	in := func(r rune) bool { return strings.Contains(set, fold.Key(string(r))) }
-	mode := "both"
-	if len(a) == 3 {
-		mode, _ = a[0].(string)
-	}
 	if mode != "trailing" {
 		s = strings.TrimLeftFunc(s, in)
 	}

@@ -71,13 +71,19 @@ func TestTrimWithCharactersOverColumns(t *testing.T) {
 	}
 }
 
-// TRIM of characters answers an nvarchar when either side is nvarchar, and the plain text type otherwise, as SQL Server does.
+// TRIM, LTRIM and RTRIM with the characters to remove answer an nvarchar when either side is nvarchar, and the plain text type otherwise, as SQL Server does.
 func TestTrimWithCharactersIsNationalWhenEitherSideIs(t *testing.T) {
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT TRIM(N'x' FROM 'xa')", "nvarchar"},
 		{"SELECT TRIM('x' FROM N'xa')", "nvarchar"},
 		{"SELECT TRIM(LEADING N'x' FROM 'xa')", "nvarchar"},
 		{"SELECT TRIM(BOTH 'x' FROM N'xa')", "nvarchar"},
+		{"SELECT LTRIM('xa', N'x')", "nvarchar"},
+		{"SELECT LTRIM(N'xa', 'x')", "nvarchar"},
+		{"SELECT RTRIM('ax', N'x')", "nvarchar"},
+		{"SELECT RTRIM(N'ax', 'x')", "nvarchar"},
+		{"SELECT LTRIM('xa', 'x')", ""},
+		{"SELECT RTRIM('ax', 'x')", ""},
 		{"SELECT TRIM('x' FROM 'xa')", ""},
 		{"SELECT TRIM(BOTH 'x' FROM 'xa')", ""},
 	} {
