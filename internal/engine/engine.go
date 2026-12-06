@@ -441,11 +441,11 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		if q.Database == "" {
 			q.Database = currentDB(ctx)
 		}
-		schema, _, err := introspectSchema(ctx, b, q)
+		schema, dbs, err := introspectSchema(ctx, b, q)
 		if err != nil {
 			return nil, err
 		}
-		rows, handled, err := infoschema.ResolveWith(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false))
+		rows, handled, err := infoschema.ResolveInCatalog(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false), sessionCatalog(dbs, q.Database))
 		if err != nil {
 			return nil, err
 		}
@@ -1830,6 +1830,16 @@ func introspectSchemaUncached(ctx context.Context, b tds.Backend, q *tds.Query) 
 		}
 	}
 	return agg, dbs, nil
+}
+
+// sessionCatalog is the name, as the backend spells it, of the database the session reads; "" when the backend lists no databases (one that keeps a single database).
+func sessionCatalog(dbs []string, db string) string {
+	for _, d := range dbs {
+		if strings.EqualFold(d, db) {
+			return d
+		}
+	}
+	return ""
 }
 
 func isRuntimeDMV(table string) bool {

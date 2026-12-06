@@ -24,21 +24,25 @@ const (
 type viewBuilder func() ([]catalog.Column, [][]any)
 
 // viewBuilders is the INFORMATION_SCHEMA.* dispatch table; its keys are the wired set SupportedViews reports.
-func viewBuilders(schema catalog.Schema, rts []*tds.Routine) map[string]viewBuilder {
+func viewBuilders(schema catalog.Schema, rts []*tds.Routine, db string) map[string]viewBuilder {
+	cat := db
+	if cat == "" {
+		cat = catalogName
+	}
 	return map[string]viewBuilder{
-		"TABLES":                  func() ([]catalog.Column, [][]any) { return tablesRows(schema, rts) },
+		"TABLES":                  func() ([]catalog.Column, [][]any) { return tablesRows(schema, rts, cat) },
 		"COLUMNS":                 func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
-		"VIEWS":                   func() ([]catalog.Column, [][]any) { return viewsRows(rts) },
-		"ROUTINES":                func() ([]catalog.Column, [][]any) { return routinesRows(rts) },
-		"PARAMETERS":              func() ([]catalog.Column, [][]any) { return parametersRows(rts) },
+		"VIEWS":                   func() ([]catalog.Column, [][]any) { return viewsRows(rts, cat) },
+		"ROUTINES":                func() ([]catalog.Column, [][]any) { return routinesRows(rts, cat) },
+		"PARAMETERS":              func() ([]catalog.Column, [][]any) { return parametersRows(rts, cat) },
 		"TABLE_CONSTRAINTS":       func() ([]catalog.Column, [][]any) { return tableConstraintsRows(schema) },
 		"KEY_COLUMN_USAGE":        func() ([]catalog.Column, [][]any) { return keyColumnUsageRows(schema) },
 		"REFERENTIAL_CONSTRAINTS": func() ([]catalog.Column, [][]any) { return referentialConstraintsRows(schema) },
-		"SCHEMATA":                schemataRows,
+		"SCHEMATA":                func() ([]catalog.Column, [][]any) { return schemataRows(cat) },
 		"CHECK_CONSTRAINTS":       func() ([]catalog.Column, [][]any) { return checkConstraintsRows(schema) },
 		"CONSTRAINT_COLUMN_USAGE": func() ([]catalog.Column, [][]any) { return constraintColumnUsageRows(schema) },
-		"VIEW_TABLE_USAGE":        func() ([]catalog.Column, [][]any) { return viewTableUsageRows(schema, rts) },
-		"VIEW_COLUMN_USAGE":       func() ([]catalog.Column, [][]any) { return viewColumnUsageRows(schema, rts) },
+		"VIEW_TABLE_USAGE":        func() ([]catalog.Column, [][]any) { return viewTableUsageRows(schema, rts, cat) },
+		"VIEW_COLUMN_USAGE":       func() ([]catalog.Column, [][]any) { return viewColumnUsageRows(schema, rts, cat) },
 		"ROUTINE_COLUMNS":         routineColumnsRows,
 		"CONSTRAINT_TABLE_USAGE":  func() ([]catalog.Column, [][]any) { return constraintTableUsageRows(schema) },
 		"DOMAINS":                 domainsRows,
@@ -47,7 +51,7 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine) map[string]viewBuil
 
 // SupportedViews returns every wired INFORMATION_SCHEMA.* view name, upper-cased and sorted.
 func SupportedViews() []string {
-	builders := viewBuilders(catalog.Schema{}, nil)
+	builders := viewBuilders(catalog.Schema{}, nil, "")
 	names := make([]string, 0, len(builders))
 	for name := range builders {
 		names = append(names, name)
@@ -64,10 +68,15 @@ func Resolve(schema catalog.Schema, rts []*tds.Routine, q *tds.Query) (rows tds.
 
 // ResolveWith is Resolve whose WHERE, select list and ORDER BY are read with env, so a sub-select in them runs.
 func ResolveWith(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env) (rows tds.Rows, handled bool, err error) {
+	return ResolveInCatalog(schema, rts, q, env, "")
+}
+
+// ResolveInCatalog is ResolveWith where a view, routine or schema reads db as its TABLE_CATALOG (the name of the session's database); "" reads haystak.
+func ResolveInCatalog(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env, db string) (rows tds.Rows, handled bool, err error) {
 	if !strings.EqualFold(q.Schema, "INFORMATION_SCHEMA") {
 		return nil, false, nil
 	}
-	build, ok := viewBuilders(schema, rts)[strings.ToUpper(q.Table)]
+	build, ok := viewBuilders(schema, rts, db)[strings.ToUpper(q.Table)]
 	if !ok {
 		return nil, true, fmt.Errorf("infoschema: INFORMATION_SCHEMA.%s not supported", q.Table)
 	}
@@ -80,7 +89,7 @@ func ResolveWith(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *e
 // TypeName maps the canonical type model to the T-SQL type name reported by the catalog.
 func TypeName(t types.Type) string { return systypes.Name(t) }
 
-func tablesRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func tablesRows(schema catalog.Schema, rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"), strCol("TABLE_TYPE"),
 	}
@@ -90,7 +99,7 @@ func tablesRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, []
 	}
 	for _, r := range rts {
 		if r.Kind == tds.RoutineView {
-			rows = append(rows, []any{catalogName, schemaName, r.Name, "VIEW"})
+			rows = append(rows, []any{cat, schemaName, r.Name, "VIEW"})
 		}
 	}
 	return cols, rows
@@ -123,7 +132,7 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 }
 
 // viewsRows is INFORMATION_SCHEMA.VIEWS: the portable view-definition read.
-func viewsRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func viewsRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"),
 		strCol("VIEW_DEFINITION"), strCol("CHECK_OPTION"), strCol("IS_UPDATABLE"),
@@ -131,14 +140,14 @@ func viewsRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, r := range rts {
 		if r.Kind == tds.RoutineView {
-			rows = append(rows, []any{catalogName, schemaName, r.Name, routines.ScriptDefinition(r), "NONE", "NO"})
+			rows = append(rows, []any{cat, schemaName, r.Name, routines.ScriptDefinition(r), "NONE", "NO"})
 		}
 	}
 	return cols, rows
 }
 
 // routinesRows is INFORMATION_SCHEMA.ROUTINES: procedures and functions (views live in VIEWS).
-func routinesRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func routinesRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("SPECIFIC_CATALOG"), strCol("SPECIFIC_SCHEMA"), strCol("SPECIFIC_NAME"),
 		strCol("ROUTINE_CATALOG"), strCol("ROUTINE_SCHEMA"), strCol("ROUTINE_NAME"),
@@ -156,7 +165,7 @@ func routinesRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 			continue
 		}
 		rows = append(rows, []any{
-			catalogName, schemaName, r.Name, catalogName, schemaName, r.Name,
+			cat, schemaName, r.Name, cat, schemaName, r.Name,
 			rtype, nil, routines.ScriptDefinition(r),
 		})
 	}
@@ -164,7 +173,7 @@ func routinesRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 }
 
 // parametersRows is INFORMATION_SCHEMA.PARAMETERS: procedure/function parameters in declared order.
-func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func parametersRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("SPECIFIC_CATALOG"), strCol("SPECIFIC_SCHEMA"), strCol("SPECIFIC_NAME"),
 		intCol("ORDINAL_POSITION"), strCol("PARAMETER_MODE"), strCol("PARAMETER_NAME"), strCol("DATA_TYPE"),
@@ -176,7 +185,7 @@ func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 		}
 		for i, p := range r.Params {
 			rows = append(rows, []any{
-				catalogName, schemaName, r.Name, int64(i + 1), "IN", p.Name, baseTypeName(p.Type),
+				cat, schemaName, r.Name, int64(i + 1), "IN", p.Name, baseTypeName(p.Type),
 			})
 		}
 	}
@@ -292,14 +301,14 @@ func referencedKeyName(ref catalog.Table, fk catalog.ForeignKey) string {
 }
 
 // schemataRows is INFORMATION_SCHEMA.SCHEMATA: the schemas in this catalog.
-func schemataRows() ([]catalog.Column, [][]any) {
+func schemataRows(cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("CATALOG_NAME"), strCol("SCHEMA_NAME"), strCol("SCHEMA_OWNER"),
 		nstrCol("DEFAULT_CHARACTER_SET_CATALOG"), nstrCol("DEFAULT_CHARACTER_SET_SCHEMA"), strCol("DEFAULT_CHARACTER_SET_NAME"),
 	}
 	var rows [][]any
 	for _, s := range []string{"dbo", "sys", "INFORMATION_SCHEMA"} {
-		rows = append(rows, []any{catalogName, s, "dbo", nil, nil, "iso_1"})
+		rows = append(rows, []any{cat, s, "dbo", nil, nil, "iso_1"})
 	}
 	return cols, rows
 }
@@ -355,14 +364,14 @@ func constraintColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any
 }
 
 // viewTableUsageRows is INFORMATION_SCHEMA.VIEW_TABLE_USAGE: the base tables each view references.
-func viewTableUsageRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func viewTableUsageRows(schema catalog.Schema, rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("VIEW_CATALOG"), strCol("VIEW_SCHEMA"), strCol("VIEW_NAME"),
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"),
 	}
-	tableSet := map[string]bool{}
+	tableSet := map[string]catalog.Table{}
 	for _, t := range schema.Tables {
-		tableSet[strings.ToLower(t.Name)] = true
+		tableSet[strings.ToLower(t.Name)] = t
 	}
 	var rows [][]any
 	for _, r := range rts {
@@ -370,8 +379,8 @@ func viewTableUsageRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Co
 			continue
 		}
 		for _, name := range routines.ReferencedNames(r.Body) {
-			if tableSet[strings.ToLower(name)] {
-				rows = append(rows, []any{catalogName, schemaName, r.Name, catalogName, schemaName, name})
+			if t, ok := tableSet[strings.ToLower(name)]; ok {
+				rows = append(rows, []any{cat, schemaName, r.Name, catalogOf(t), schemaName, name})
 			}
 		}
 	}
@@ -379,7 +388,7 @@ func viewTableUsageRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Co
 }
 
 // viewColumnUsageRows is INFORMATION_SCHEMA.VIEW_COLUMN_USAGE: base-table columns a view body references.
-func viewColumnUsageRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
+func viewColumnUsageRows(schema catalog.Schema, rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("VIEW_CATALOG"), strCol("VIEW_SCHEMA"), strCol("VIEW_NAME"),
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"), strCol("COLUMN_NAME"),
@@ -401,7 +410,7 @@ func viewColumnUsageRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.C
 			}
 			for _, c := range t.Columns {
 				if toks[strings.ToLower(c.Name)] {
-					rows = append(rows, []any{catalogName, schemaName, r.Name, catalogName, schemaName, t.Name, c.Name})
+					rows = append(rows, []any{cat, schemaName, r.Name, catalogOf(*t), schemaName, t.Name, c.Name})
 				}
 			}
 		}
