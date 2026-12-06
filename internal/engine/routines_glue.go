@@ -59,12 +59,19 @@ func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, erro
 			r.sess.fmtOnly = on
 			return nil, nil
 		}
+		if r.sess.setArith(sql) {
+			return nil, nil
+		}
 		ctx = WithDatabase(ctx, r.sess.db)
 		if r.sess.fmtOnly {
 			ctx = withDescribe(ctx)
 		}
 	}
-	res, _, err := NewSession(r.b, currentDB(ctx)).ExecBatch(ctx, sql)
+	ns := NewSession(r.b, currentDB(ctx))
+	if r.sess != nil {
+		ns.arithAbort, ns.ansiWarnOff = r.sess.arithAbort, r.sess.ansiWarnOff
+	}
+	res, _, err := ns.ExecBatch(ctx, sql)
 	if err != nil {
 		return nil, err
 	}
