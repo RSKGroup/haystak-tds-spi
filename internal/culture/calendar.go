@@ -16,7 +16,11 @@ const (
 	UmAlQura
 )
 
-const buddhistOffset = 543
+const (
+	buddhistOffset = 543
+	persianEpoch   = -492267
+	maxGregorian   = 9999
+)
 
 func calendarOf(name string) Calendar {
 	switch name {
@@ -36,20 +40,24 @@ func (k Calendar) Fields(t time.Time) (y, m, d int, ok bool) {
 	switch k {
 	case Buddhist:
 		return gy + buddhistOffset, int(gm), gd, true
+	case Persian:
+		return persianFields(unixDay(gy, int(gm), gd) - persianEpoch)
 	}
 	return gy, int(gm), gd, true
 }
 
 // Date is the Gregorian day of the day y, m, d of the calendar; ok is false where the calendar has no such day.
 func (k Calendar) Date(y, m, d int) (time.Time, bool) {
-	gy := y
-	if k == Buddhist {
-		gy = y - buddhistOffset
+	switch k {
+	case Persian:
+		return persianDate(y, m, d)
+	case Buddhist:
+		y -= buddhistOffset
 	}
-	if gy < 1 || gy > 9999 || m < 1 || m > 12 || d < 1 || d > gregorianDays(gy, m) {
+	if y < 1 || y > maxGregorian || m < 1 || m > 12 || d < 1 || d > gregorianDays(y, m) {
 		return time.Time{}, false
 	}
-	return time.Date(gy, time.Month(m), d, 0, 0, 0, 0, time.UTC), true
+	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC), true
 }
 
 // Pivot is the last year a two-digit year can mean: the two digits read as the year of that hundred or the one before it, as .NET's TwoDigitYearMax of the calendar says.
@@ -57,10 +65,16 @@ func (k Calendar) Pivot() int {
 	switch k {
 	case Buddhist:
 		return 2572
+	case Persian:
+		return 1409
 	}
 	return 2029
 }
 
 func gregorianDays(y, m int) int {
 	return time.Date(y, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+func unixDay(y, m, d int) int {
+	return int(time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
 }

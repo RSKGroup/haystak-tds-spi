@@ -4,6 +4,7 @@
 package culture
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -36,5 +37,65 @@ func TestBuddhistYearIsTheGregorianYearPlus543(t *testing.T) {
 	}
 	if Buddhist.Pivot() != 2572 || Gregorian.Pivot() != 2029 {
 		t.Errorf("pivots %d %d", Buddhist.Pivot(), Gregorian.Pivot())
+	}
+}
+
+func TestPersianCalendarFollowsTheSqlServerYears(t *testing.T) {
+	for _, c := range []struct {
+		g       time.Time
+		y, m, d int
+	}{
+		{time.Date(622, 3, 22, 0, 0, 0, 0, time.UTC), 1, 1, 1},
+		{time.Date(623, 3, 21, 0, 0, 0, 0, time.UTC), 1, 12, 29},
+		{time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC), 1403, 12, 30},
+		{time.Date(2025, 3, 21, 0, 0, 0, 0, time.UTC), 1404, 1, 1},
+		{time.Date(2026, 3, 6, 14, 5, 9, 0, time.UTC), 1404, 12, 15},
+		{time.Date(2026, 3, 21, 0, 0, 0, 0, time.UTC), 1405, 1, 1},
+		{time.Date(2026, 9, 23, 0, 0, 0, 0, time.UTC), 1405, 7, 1},
+		{time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC), 9378, 10, 13},
+	} {
+		y, m, d, ok := Persian.Fields(c.g)
+		if !ok || y != c.y || m != c.m || d != c.d {
+			t.Errorf("%s is %d/%d/%d (%v), want %d/%d/%d", c.g.Format("2006-01-02"), y, m, d, ok, c.y, c.m, c.d)
+		}
+		back, found := Persian.Date(c.y, c.m, c.d)
+		if !found || back.Format("2006-01-02") != c.g.Format("2006-01-02") {
+			t.Errorf("%d/%d/%d reads back as %s (%v)", c.y, c.m, c.d, back.Format("2006-01-02"), found)
+		}
+	}
+	if _, _, _, ok := Persian.Fields(time.Date(622, 3, 21, 0, 0, 0, 0, time.UTC)); ok {
+		t.Error("the day before 1 Farvardin 1 is outside the calendar")
+	}
+	for _, c := range [][3]int{{0, 1, 1}, {1404, 12, 30}, {1403, 13, 1}, {1403, 0, 1}, {1403, 1, 0}, {1403, 1, 32}, {1403, 7, 31}, {9378, 10, 14}, {9378, 11, 1}, {9379, 1, 1}} {
+		if day, ok := Persian.Date(c[0], c[1], c[2]); ok {
+			t.Errorf("%d/%d/%d is no Persian day, read as %s", c[2], c[1], c[0], day.Format("2006-01-02"))
+		}
+	}
+	var leaps []int
+	for y := 1; y <= 45; y++ {
+		if _, ok := Persian.Date(y, 12, 30); ok {
+			leaps = append(leaps, y)
+		}
+	}
+	if want := []int{5, 9, 13, 17, 21, 25, 29, 33, 38, 42}; !slices.Equal(leaps, want) {
+		t.Errorf("the leap years of 1 to 45 are %v, want %v", leaps, want)
+	}
+	if Persian.Pivot() != 1409 {
+		t.Errorf("pivot %d", Persian.Pivot())
+	}
+}
+
+func TestPersianTableHoldsEveryYear(t *testing.T) {
+	if len(persianLeapBits) != 2*((persianYears+7)/8) {
+		t.Fatalf("the table is %d hex digits", len(persianLeapBits))
+	}
+	n := 0
+	for y := 1; y <= persianYears; y++ {
+		if persianLeap(y) {
+			n++
+		}
+	}
+	if n != 2270 {
+		t.Errorf("%d leap years, SQL Server has 2270", n)
 	}
 }

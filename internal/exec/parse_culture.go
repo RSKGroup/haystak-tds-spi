@@ -465,11 +465,24 @@ func parseDateText(target, s string, c *culture.Culture) (string, bool) {
 }
 
 // numberBody reads the digits of a number text: the group separator where groups is set (anywhere after a digit), a fraction after dec, and where exponent is set the exponent that ends a float.
-func numberBody(t, dec, grp string, groups, exponent bool) (whole, frac, exp string, seenDec, ok bool) {
+func numberBody(t string, dec, grp, altDec, altGrp string, groups, exponent bool) (whole, frac, exp string, seenDec, ok bool) {
 	var w, f strings.Builder
 	digits := false
 	rest := t
+	take := func(a, b string) string {
+		switch {
+		case a != "" && strings.HasPrefix(rest, a):
+			return a
+		case b != "" && strings.HasPrefix(rest, b):
+			return b
+		}
+		return ""
+	}
 	for rest != "" {
+		d, g := take(dec, altDec), take(grp, altGrp)
+		if g == "" && rest[0] == ' ' && (grp == "\u00a0" || altGrp == "\u00a0") {
+			g = " "
+		}
 		switch {
 		case rest[0] >= '0' && rest[0] <= '9':
 			if seenDec {
@@ -479,13 +492,11 @@ func numberBody(t, dec, grp string, groups, exponent bool) (whole, frac, exp str
 			}
 			digits = true
 			rest = rest[1:]
-		case dec != "" && !seenDec && strings.HasPrefix(rest, dec):
+		case d != "" && !seenDec:
 			seenDec = true
-			rest = rest[len(dec):]
-		case groups && !seenDec && digits && grp != "" && strings.HasPrefix(rest, grp):
-			rest = rest[len(grp):]
-		case groups && !seenDec && digits && grp == " " && rest[0] == ' ':
-			rest = rest[1:]
+			rest = rest[len(d):]
+		case groups && !seenDec && digits && g != "":
+			rest = rest[len(g):]
 		case exponent && digits && (rest[0] == 'e' || rest[0] == 'E'):
 			exp, rest = rest, ""
 		default:
@@ -500,9 +511,10 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	t := strings.Trim(s, whiteSpace)
 	money := target == "MONEY" || target == "SMALLMONEY"
 	float := target == "FLOAT" || target == "REAL"
-	dec, grp := c.Num.Dec, c.Num.Grp
+	dec, grp, altDec, altGrp := c.Num.Dec, c.Num.Grp, "", ""
 	neg, symLead := false, false
 	if money {
+		dec, grp, altDec, altGrp = c.Cur.Dec, c.Cur.Grp, c.Num.Dec, c.Num.Grp
 		if sym := c.Cur.Sym; sym != "" && strings.Contains(t, sym) {
 			i := strings.Index(t, sym)
 			before, after := t[:i], t[i+len(sym):]
@@ -515,7 +527,9 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 				}
 			}
 			t = strings.TrimSpace(before) + strings.TrimSpace(after)
-			dec, grp = c.Cur.Dec, c.Cur.Grp
+			if symLead {
+				altDec, altGrp = "", ""
+			}
 		}
 		if strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") {
 			neg, t = true, strings.TrimSpace(t[1:len(t)-1])
@@ -544,7 +558,7 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	if lead == "-" || trail == "-" {
 		neg = true
 	}
-	whole, frac, exp, seenDec, ok := numberBody(t, dec, grp, !float, float)
+	whole, frac, exp, seenDec, ok := numberBody(t, dec, grp, altDec, altGrp, !float, float)
 	if !ok {
 		return "", false
 	}
