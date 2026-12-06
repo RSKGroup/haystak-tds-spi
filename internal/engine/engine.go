@@ -46,18 +46,17 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
 			t := stmt.CreateTable
-			var decls []string
-			if cols, d, ok := tempColumns(sql); ok {
-				t = &catalog.Table{Name: t.Name, Columns: cols}
-				decls = d
+			def, ok := tempColumns(sql)
+			if ok {
+				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
-			s.create(t, decls)
+			s.create(t, def)
 			return 0, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
 			s.drop(stmt.DropTable)
 			return 0, true, nil
 		case stmt.Insert != nil && isTempName(stmt.Insert.Table):
-			n, err := s.insertRows(stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)
+			n, err := s.insertRows(ctx, b, stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)
 			return n, true, err
 		}
 	}

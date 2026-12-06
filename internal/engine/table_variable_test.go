@@ -68,6 +68,17 @@ var tableVariableCases = []struct{ sql, want string }{
 	{"DECLARE @t TABLE (a int, PRIMARY KEY (a)); INSERT INTO @t VALUES (1); SELECT a FROM @t", "1"},
 	{"DECLARE @t TABLE (d date, PRIMARY KEY (d)); INSERT INTO @t VALUES ('2026-03-04'); SELECT DATEADD(day, 1, d) FROM @t", "2026-03-05"},
 	{"DECLARE @t TABLE (a int, PRIMARY KEY (a)); INSERT INTO @t VALUES ('x')", "245 Conversion failed when converting the varchar value 'x' to data type int."},
+	{"DECLARE @t TABLE (a int IDENTITY(1,1), b int); INSERT INTO @t (b) VALUES (7); INSERT INTO @t (b) VALUES (8); SELECT a, b FROM @t ORDER BY a", "1|7 ; 2|8"},
+	{"DECLARE @t TABLE (a int IDENTITY (3, 2), b int); INSERT INTO @t (b) VALUES (1), (2); SELECT a, b FROM @t ORDER BY a", "3|1 ; 5|2"},
+	{"DECLARE @t TABLE (a int IDENTITY(10, 5), b varchar(3)); INSERT INTO @t (b) VALUES ('x'), ('y'), ('z'); SELECT a, b FROM @t ORDER BY a", "10|x ; 15|y ; 20|z"},
+	{"DECLARE @t TABLE (a int IDENTITY, b int); INSERT INTO @t (b) SELECT n FROM D WHERE n IS NOT NULL; SELECT a, b FROM @t ORDER BY a", "1|10 ; 2|20 ; 3|20 ; 4|5"},
+	{"DECLARE @t TABLE (a int DEFAULT 5, b int); INSERT INTO @t (b) VALUES (1); SELECT a, b FROM @t", "5|1"},
+	{"DECLARE @t TABLE (a int NOT NULL DEFAULT (2 * 3), b varchar(5) DEFAULT 'q r'); INSERT INTO @t (a) VALUES (1); INSERT INTO @t (b) VALUES ('z'); INSERT INTO @t DEFAULT VALUES; SELECT a, b FROM @t ORDER BY a, b", "1|q r ; 6|q r ; 6|z"},
+	{"DECLARE @t TABLE (a int DEFAULT 5, b int DEFAULT 7); INSERT INTO @t VALUES (DEFAULT, 1), (2, DEFAULT); SELECT a, b FROM @t ORDER BY a", "2|7 ; 5|1"},
+	{"DECLARE @t TABLE (a int, b int); INSERT INTO @t VALUES (1, DEFAULT); SELECT a, b FROM @t", "1|NULL"},
+	{"DECLARE @t TABLE (a decimal(9,2) DEFAULT 1, d date DEFAULT '2026-02-03'); INSERT INTO @t DEFAULT VALUES; SELECT a, d, DATEADD(day, 1, d) FROM @t", "1.00|2026-02-03|2026-02-04"},
+	{"DECLARE @t TABLE (id int IDENTITY(1,1) PRIMARY KEY, n int DEFAULT 0); INSERT INTO @t (n) VALUES (4); INSERT INTO @t DEFAULT VALUES; SELECT id, n FROM @t ORDER BY id", "1|4 ; 2|0"},
+	{"CREATE TABLE #t (a int IDENTITY(1,1), b int DEFAULT 9); INSERT INTO #t (b) VALUES (1); INSERT INTO #t DEFAULT VALUES; SELECT a, b FROM #t ORDER BY a", "1|1 ; 2|9"},
 	{"DECLARE @t TABLE (a int, b AS (a + 1)); INSERT INTO @t (a) VALUES (1); SELECT a FROM @t", "1"},
 	{"DECLARE @t TABLE (a int, b AS (a + 1)); INSERT INTO @t (a) SELECT Id FROM D; SELECT COUNT(*) FROM @t", "5"},
 	{"DECLARE @t TABLE (a sql_variant); INSERT INTO @t VALUES (1); SELECT a FROM @t", "1"},
@@ -157,7 +168,7 @@ func TestATemporaryTableColumnIsDescribedAndHeldAsItsDeclaration(t *testing.T) {
 
 func TestATableVariableColumnTakesNullUnlessItSaysNot(t *testing.T) {
 	b := storedFixture(t, outerBareSetup...)
-	rs, err := engine.Query(context.Background(), b, "DECLARE @t TABLE (a int NOT NULL, b int, c int PRIMARY KEY, d int NULL); SELECT a, b, c, d FROM @t")
+	rs, err := engine.Query(context.Background(), b, "DECLARE @t TABLE (a int NOT NULL, b int, c int PRIMARY KEY, d int NULL, e int IDENTITY(1,1)); SELECT a, b, c, d, e FROM @t")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +177,16 @@ func TestATableVariableColumnTakesNullUnlessItSaysNot(t *testing.T) {
 	for _, c := range rs.Columns() {
 		got = append(got, c.Type.Nullable)
 	}
-	if want := []bool{false, true, false, true}; !reflect.DeepEqual(got, want) {
+	if want := []bool{false, true, false, true, false}; !reflect.DeepEqual(got, want) {
 		t.Errorf("nullable %v, want %v", got, want)
+	}
+}
+
+func TestADefaultKeywordForAnIdentityColumnIsRefused(t *testing.T) {
+	b := storedFixture(t, outerBareSetup...)
+	rs, err := engine.Query(context.Background(), b, "DECLARE @t TABLE (a int IDENTITY(1,1), b int); INSERT INTO @t VALUES (DEFAULT, 1); SELECT a, b FROM @t")
+	if err == nil {
+		_ = rs.Close()
+		t.Error("an insert that names the identity column by DEFAULT in table order was answered; SQL Server stops with Msg 8101")
 	}
 }

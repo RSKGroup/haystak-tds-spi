@@ -23,7 +23,17 @@ type tempStoreKey struct{}
 type tempTable struct {
 	cols  []catalog.Column
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
+	next  []int64  // the value the next row takes in each identity column
+	step  []int64  // the increment of each identity column
 	rows  [][]any
+}
+
+// tempDef is the columns of a CREATE TABLE as written.
+type tempDef struct {
+	cols  []catalog.Column
+	decls []string
+	seed  []int64
+	step  []int64
 }
 
 // tempStore holds #temp tables for the life of a batch; it rides in ctx so every statement shares it.
@@ -48,10 +58,14 @@ func isTempName(name string) bool { return strings.HasPrefix(strings.Trim(name, 
 
 func normTemp(name string) string { return strings.ToLower(strings.Trim(name, "[]\"")) }
 
-func (s *tempStore) create(t *catalog.Table, decls []string) {
+func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tables[normTemp(t.Name)] = &tempTable{cols: append([]catalog.Column(nil), t.Columns...), decls: decls}
+	nt := &tempTable{cols: append([]catalog.Column(nil), t.Columns...)}
+	if def != nil {
+		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+	}
+	s.tables[normTemp(t.Name)] = nt
 }
 
 func (s *tempStore) drop(name string) {
@@ -67,17 +81,79 @@ func (s *tempStore) get(name string) (*tempTable, bool) {
 	return t, ok
 }
 
-func (s *tempStore) insertRows(name string, cols []string, rows [][]any) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.tables[normTemp(name)]
+func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any) (int64, error) {
+	t, ok := s.get(name)
 	if !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
-	for _, row := range rows {
-		t.rows = append(t.rows, t.mapRow(cols, row))
+	built := make([][]any, len(rows))
+	for i, row := range rows {
+		built[i] = t.mapRow(cols, row)
+		for k, omitted := range t.omitted(cols, len(row)) {
+			if !omitted || t.cols[k].Default == "" || len(t.decls) != len(t.cols) {
+				continue
+			}
+			v, err := t.defaultValue(ctx, b, k)
+			if err != nil {
+				return 0, err
+			}
+			built[i][k] = v
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.tables[normTemp(name)]; !ok {
+		return 0, exec.InvalidObjectError(name)
+	}
+	for i, row := range rows {
+		for k, omitted := range t.omitted(cols, len(row)) {
+			if omitted && t.cols[k].Identity && len(t.next) == len(t.cols) {
+				built[i][k] = t.next[k]
+				t.next[k] += t.step[k]
+			}
+		}
+		t.rows = append(t.rows, built[i])
 	}
 	return int64(len(rows)), nil
+}
+
+// omitted marks the columns an insert gives no value: those it does not name, or the ones past the values of a row given in table order.
+func (t *tempTable) omitted(cols []string, given int) []bool {
+	out := make([]bool, len(t.cols))
+	if len(cols) == 0 {
+		for i := given; i < len(out); i++ {
+			out[i] = true
+		}
+		return out
+	}
+	for i := range out {
+		out[i] = true
+	}
+	for _, c := range cols {
+		for i, col := range t.cols {
+			if strings.EqualFold(col.Name, strings.Trim(c, "[]\"")) {
+				out[i] = false
+			}
+		}
+	}
+	return out
+}
+
+// defaultValue is the value of the DEFAULT of column k, read as the column declares it.
+func (t *tempTable) defaultValue(ctx context.Context, b tds.Backend, k int) (any, error) {
+	q := "SELECT (" + t.cols[k].Default + ")"
+	if len(t.decls) == len(t.cols) && t.decls[k] != "" {
+		q = "SELECT CAST((" + t.cols[k].Default + ") AS " + t.decls[k] + ")"
+	}
+	rs, _, err := queryOne(ctx, b, q)
+	if err != nil {
+		return nil, err
+	}
+	_, data, err := materialize(rs)
+	if err != nil || len(data) != 1 || len(data[0]) != 1 {
+		return nil, err
+	}
+	return data[0][0], nil
 }
 
 // mapRow places a source row into the temp table's column order; positional when no column list is given.
@@ -132,6 +208,10 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if hasWordPrefix(after, "VALUES") {
 		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]))
 	}
+	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") && len(cols) == 0 {
+		n, err := s.insertRows(ctx, b, name, nil, [][]any{{}})
+		return true, n, err
+	}
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
 		return false, 0, nil
 	}
@@ -146,7 +226,7 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(name, cols, data)
+	n, err := s.insertRows(ctx, b, name, cols, data)
 	return true, n, err
 }
 
@@ -261,7 +341,13 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 		cells := make([]string, len(row))
 		for j, v := range row {
 			if strings.EqualFold(v, "DEFAULT") {
-				return false, 0, nil
+				k := target[j]
+				if t.cols[k].Identity {
+					return false, 0, nil
+				}
+				if v = "NULL"; t.cols[k].Default != "" {
+					v = t.cols[k].Default
+				}
 			}
 			cells[j] = "(" + v + ")"
 			if d := t.decls[target[j]]; d != "" {
@@ -278,7 +364,7 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(name, cols, data)
+	n, err := s.insertRows(ctx, b, name, cols, data)
 	return true, n, err
 }
 
@@ -310,33 +396,32 @@ func (t *tempTable) targets(cols []string) []int {
 	return out
 }
 
-// tempColumns reads the columns of a CREATE TABLE as written: each one's name, its declared type and whether it takes NULL; false for a definition it cannot read whole (a computed column, a type it does not know).
-func tempColumns(sql string) ([]catalog.Column, []string, bool) {
+// tempColumns reads the columns of a CREATE TABLE as written: each one's name, its declared type, whether it takes NULL, its IDENTITY and its DEFAULT; false for a definition it cannot read whole (a computed column, a type it does not know).
+func tempColumns(sql string) (*tempDef, bool) {
 	at := strings.Index(strings.ToUpper(sql), "TABLE")
 	if at < 0 {
-		return nil, nil, false
+		return nil, false
 	}
 	_, after := firstToken(strings.TrimSpace(sql[at+len("TABLE"):]))
 	after = strings.TrimSpace(after)
 	if !strings.HasPrefix(after, "(") {
-		return nil, nil, false
+		return nil, false
 	}
 	end := batch.CloseParen(after, 0)
 	if end < 0 {
-		return nil, nil, false
+		return nil, false
 	}
-	var cols []catalog.Column
-	var decls []string
+	def := &tempDef{}
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
 		part = strings.TrimSpace(part)
 		if part == "" {
-			return nil, nil, false
+			return nil, false
 		}
 		var name, rest string
 		if part[0] == '[' {
 			e := strings.IndexByte(part, ']')
 			if e < 0 {
-				return nil, nil, false
+				return nil, false
 			}
 			name, rest = part[1:e], part[e+1:]
 		} else {
@@ -352,24 +437,96 @@ func tempColumns(sql string) ([]catalog.Column, []string, bool) {
 		if strings.HasPrefix(tail, "(") {
 			e := batch.CloseParen(tail, 0)
 			if e < 0 {
-				return nil, nil, false
+				return nil, false
 			}
 			decl += tail[:e+1]
 			tail = tail[e+1:]
 		}
 		typ := systypes.FromDeclared(decl)
 		if typ.Kind == types.Unknown || strings.EqualFold(decl, "AS") {
-			return nil, nil, false
+			return nil, false
 		}
 		if strings.Contains(decl, "(") && typ.Kind == types.Time {
 			typ.ScaleDeclared = true
 		}
-		up := strings.ToUpper(tail)
-		typ.Nullable = !strings.Contains(up, "NOT NULL") && !strings.Contains(up, "PRIMARY KEY")
-		cols = append(cols, catalog.Column{Name: name, Type: typ})
-		decls = append(decls, castable(decl))
+		o := columnOptions(tail)
+		typ.Nullable = o.nullable
+		def.cols = append(def.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
+		def.decls = append(def.decls, castable(decl))
+		def.seed = append(def.seed, o.seed)
+		def.step = append(def.step, o.step)
 	}
-	return cols, decls, len(cols) > 0
+	return def, len(def.cols) > 0
+}
+
+// columnOptions is what the text after a column's type says: NOT NULL, PRIMARY KEY, IDENTITY(seed, step) and DEFAULT.
+type columnOption struct {
+	nullable, identity bool
+	seed, step         int64
+	def                string
+}
+
+func columnOptions(tail string) columnOption {
+	o := columnOption{nullable: true, seed: 1, step: 1}
+	words := topWords(tail)
+	for i := 0; i < len(words); i++ {
+		w := strings.ToUpper(words[i])
+		switch {
+		case w == "NOT" && i+1 < len(words) && strings.EqualFold(words[i+1], "NULL"):
+			o.nullable = false
+			i++
+		case w == "PRIMARY":
+			o.nullable = false
+		case strings.HasPrefix(w, "IDENTITY"):
+			o.identity, o.nullable = true, false
+			args := words[i][len("IDENTITY"):]
+			if args == "" && i+1 < len(words) && strings.HasPrefix(words[i+1], "(") {
+				i++
+				args = words[i]
+			}
+			if strings.HasPrefix(args, "(") && strings.HasSuffix(args, ")") {
+				if parts := splitTopList(args[1 : len(args)-1]); len(parts) == 2 {
+					o.seed, _ = strconv.ParseInt(parts[0], 10, 64)
+					o.step, _ = strconv.ParseInt(parts[1], 10, 64)
+				}
+			}
+		case w == "DEFAULT" && i+1 < len(words):
+			i++
+			o.def = words[i]
+		}
+	}
+	return o
+}
+
+// topWords cuts s at the white space outside parentheses, strings and [names].
+func topWords(s string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if start < 0 && c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			start = i
+		}
+		switch {
+		case c == '\'':
+			for i++; i < len(s) && s[i] != '\''; i++ {
+			}
+		case c == '[':
+			for i++; i < len(s) && s[i] != ']'; i++ {
+			}
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case (c == ' ' || c == '\t' || c == '\r' || c == '\n') && depth == 0 && start >= 0:
+			out = append(out, s[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
 }
 
 // castable is a declared type as a CAST target, "" for one a value is not cast to: a char or binary type with no length is the length 1 it has in a declaration, not the 30 of a CAST.
