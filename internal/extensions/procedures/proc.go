@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
@@ -36,11 +37,30 @@ func createProc(ctx context.Context, store tds.RoutineStore, db, s string) error
 	if !ok {
 		return fmt.Errorf("CREATE PROCEDURE: missing AS")
 	}
-	name, params := parseProcHead(head)
+	name, params := parseProcHead(withoutOptions(batch.StripComments(head)))
 	if name == "" {
 		return fmt.Errorf("CREATE PROCEDURE: missing name")
 	}
 	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineProc, Body: body, Params: params})
+}
+
+// withoutOptions drops the `WITH RECOMPILE`, `WITH EXECUTE AS ...` options that follow a procedure's parameters.
+func withoutOptions(head string) string {
+	depth, quoted := 0, false
+	for i := 0; i < len(head); i++ {
+		switch c := head[i]; {
+		case c == '\'':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && (c == 'w' || c == 'W') && i > 0 && unicode.IsSpace(rune(head[i-1])) && len(head) >= i+5 && strings.EqualFold(head[i:i+4], "WITH") && unicode.IsSpace(rune(head[i+4])):
+			return strings.TrimSpace(head[:i])
+		}
+	}
+	return head
 }
 
 // ExecProc runs a stored procedure: it substitutes the arguments for the parameters in the body and

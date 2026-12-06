@@ -131,6 +131,9 @@ func TrimLeadingComments(s string) string {
 	return strings.TrimSpace(s[i:])
 }
 
+// StripComments blanks every comment outside a string or [name].
+func StripComments(s string) string { return stripComments(s) }
+
 // stripComments blanks every comment outside a string or [name], for reading DECLARE and SET.
 func stripComments(s string) string {
 	var b strings.Builder

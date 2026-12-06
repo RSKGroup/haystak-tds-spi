@@ -136,3 +136,20 @@ func TestProcedureOmittedArgumentTakesItsDefault(t *testing.T) {
 		}
 	}
 }
+
+// The SSMS template: comments in the header (one with the word as in it), the parameters on their own lines, WITH EXECUTE AS.
+func TestProcedureOfTheSSMSTemplate(t *testing.T) {
+	create := "-- ==========\n-- Description:\tas the template has it\n-- ==========\nCREATE PROCEDURE dbo.ProcedureName \n\t-- Add the parameters for the stored procedure here as needed\n\t@p1 int = 0, \n\t@p2 int = 0 /* as */\nWITH EXECUTE AS OWNER\nAS\nBEGIN\n\t-- SET NOCOUNT ON added to prevent extra result sets from\n\t-- interfering with SELECT statements.\n\tSET NOCOUNT ON;\n\n    -- Insert statements for procedure here\n\tSELECT @p1, @p2\nEND"
+	s := engine.NewSession(inmem.New(), "master")
+	if got := batchSets(t, s, create); len(got) != 0 {
+		t.Fatalf("CREATE sent %v", got)
+	}
+	for call, want := range map[string]string{
+		"EXEC dbo.ProcedureName": "[[[0 0]]]", "EXEC dbo.ProcedureName 3": "[[[3 0]]]",
+		"EXEC dbo.ProcedureName @p2 = 4": "[[[0 4]]]", "EXEC dbo.ProcedureName 1, 2": "[[[1 2]]]",
+	} {
+		if got := text(batchSets(t, s, call)); got != want {
+			t.Errorf("%s = %s, want %s", call, got, want)
+		}
+	}
+}
