@@ -702,6 +702,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 			env.ObjectName, env.DBName = exec.CatalogResolvers(schema, rts, dbs)
 			env.Table, env.ObjectProp = exec.CatalogObjects(schema), exec.CatalogObjectProps(schema, rts)
 			env.RoutineDef = exec.RoutineDefs(rts)
+			env.ObjectID = exec.CatalogObjectID(exec.ObjectScope{DB: currentDB(ctx), System: isSystemView, Temp: sessionTemp(ctx), Schema: schema, Routine: rts})
 		}
 	}
 	return env
@@ -773,7 +774,7 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 	}
 	if ve.Kind == tds.ValFunc {
 		switch ve.Func {
-		case "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
+		case "OBJECT_ID", "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
 			return true
 		case "DB_NAME":
 			if len(ve.Args) > 0 {

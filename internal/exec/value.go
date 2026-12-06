@@ -788,10 +788,33 @@ func evalFunc(name string, a []any, env *Env) any {
 	if name == "@@SPID" && env != nil && env.SPID != 0 {
 		return int64(env.SPID)
 	}
+	if name == "OBJECT_ID" && env != nil && env.ObjectID != nil {
+		return objectIDOf(a, env.ObjectID)
+	}
 	// Everything else (string / numeric / date / logical / catalog scalars) lives in its family file
 	// under catalog/funcs and resolves through the registry — see that package's *.go.
 	if v, ok := functions.Eval(name, a); ok {
 		return v
+	}
+	return nil
+}
+
+// objectIDOf is OBJECT_ID(name [, type]): NULL for a NULL argument, a name that names no object and a type the object is not.
+func objectIDOf(a []any, resolve ObjectIDFunc) any {
+	if len(a) == 0 || a[0] == nil {
+		return nil
+	}
+	name, _ := a[0].(string)
+	typ, hasType := "", false
+	if len(a) > 1 {
+		if a[1] == nil {
+			return nil
+		}
+		typ, _ = a[1].(string)
+		hasType = true
+	}
+	if id, ok := resolve(name, typ, hasType); ok {
+		return id
 	}
 	return nil
 }
@@ -1138,8 +1161,11 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 				return types.Type{Kind: types.Int64}
 			}
 			return types.Type{Kind: types.Int32}
-		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY":
+		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY",
+			"OBJECT_ID", "OBJECTPROPERTY", "TYPE_ID", "SCHEMA_ID", "HAS_PERMS_BY_NAME":
 			return types.Type{Kind: types.Int32}
+		case "DB_ID":
+			return types.Type{Kind: types.Int16}
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
 			if len(ve.Args) > 0 && isNationalType(exprTypeIn(m, ve.Args[0], cols, idx)) {
 				return nationalText255

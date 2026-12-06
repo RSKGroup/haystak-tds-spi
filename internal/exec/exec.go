@@ -470,6 +470,7 @@ type Env struct {
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)
 	ObjectProp func(int64, string) (int64, bool) // OBJECTPROPERTY by object id and property, false where SQL Server answers NULL
 	RoutineDef func(int64) (string, bool)        // CREATE text by object id (OBJECT_DEFINITION)
+	ObjectID   ObjectIDFunc                      // OBJECT_ID by name; nil answers a number for any name
 	CurrentDB  string
 	SPID       int            // @@SPID; 0 = no session
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
