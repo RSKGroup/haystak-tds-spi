@@ -445,7 +445,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		if err != nil {
 			return nil, err
 		}
-		rows, handled, err := infoschema.ResolveInCatalog(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false), sessionCatalog(dbs, q.Database))
+		rows, handled, err := infoschema.ResolveInCatalog(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false), sessionCatalog(dbs, q.Database), viewColumnReader(ctx, b, q.Database))
 		if err != nil {
 			return nil, err
 		}
@@ -474,8 +474,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 			}
 			rts = listRoutines(ctx, b, q.Database)
 		}
-		viewCols := func(name string) []catalog.Column { return viewColumnsIn(ctx, b, q.Database, name) }
-		rows, handled, err := sysviews.ResolveViews(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false), viewCols)
+		rows, handled, err := sysviews.ResolveViews(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false), viewColumnReader(ctx, b, q.Database))
 		if err != nil {
 			return nil, err
 		}

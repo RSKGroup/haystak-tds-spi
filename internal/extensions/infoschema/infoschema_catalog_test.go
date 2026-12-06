@@ -26,7 +26,7 @@ func catalogColumns(t *testing.T, view, db string) map[string][]string {
 	t.Helper()
 	schema, rts := catalogFixture()
 	q := &tds.Query{Schema: "INFORMATION_SCHEMA", Table: view}
-	rs, handled, err := ResolveInCatalog(schema, rts, q, nil, db)
+	rs, handled, err := ResolveInCatalog(schema, rts, q, nil, db, nil)
 	if err != nil || !handled {
 		t.Fatalf("%s: handled %v err %v", view, handled, err)
 	}
@@ -95,7 +95,7 @@ func TestTheTablesAViewUsesKeepTheirOwnCatalog(t *testing.T) {
 	schema.Tables = append(schema.Tables, catalog.Table{Name: "other", Catalog: "beta", Columns: []catalog.Column{{Name: "id", Type: types.Type{Kind: types.Int64}}}})
 	rts[0].Body = "SELECT u.id FROM users u JOIN other o ON o.id = u.id"
 	q := &tds.Query{Schema: "INFORMATION_SCHEMA", Table: "VIEW_TABLE_USAGE"}
-	rs, _, err := ResolveInCatalog(schema, rts, q, nil, "alpha")
+	rs, _, err := ResolveInCatalog(schema, rts, q, nil, "alpha", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestTheTablesAViewUsesKeepTheirOwnCatalog(t *testing.T) {
 	}
 	rts[0].Body = "SELECT o.id FROM other o"
 	q = &tds.Query{Schema: "INFORMATION_SCHEMA", Table: "VIEW_COLUMN_USAGE"}
-	cs, _, err := ResolveInCatalog(schema, rts, q, nil, "alpha")
+	cs, _, err := ResolveInCatalog(schema, rts, q, nil, "alpha", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

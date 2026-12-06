@@ -24,14 +24,14 @@ const (
 type viewBuilder func() ([]catalog.Column, [][]any)
 
 // viewBuilders is the INFORMATION_SCHEMA.* dispatch table; its keys are the wired set SupportedViews reports.
-func viewBuilders(schema catalog.Schema, rts []*tds.Routine, db string) map[string]viewBuilder {
+func viewBuilders(schema catalog.Schema, rts []*tds.Routine, db string, vc ViewColumns) map[string]viewBuilder {
 	cat := db
 	if cat == "" {
 		cat = catalogName
 	}
 	return map[string]viewBuilder{
 		"TABLES":                  func() ([]catalog.Column, [][]any) { return tablesRows(schema, rts, cat) },
-		"COLUMNS":                 func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
+		"COLUMNS":                 func() ([]catalog.Column, [][]any) { return columnsRows(schema, rts, cat, vc) },
 		"VIEWS":                   func() ([]catalog.Column, [][]any) { return viewsRows(rts, cat) },
 		"ROUTINES":                func() ([]catalog.Column, [][]any) { return routinesRows(rts, cat) },
 		"PARAMETERS":              func() ([]catalog.Column, [][]any) { return parametersRows(rts, cat) },
@@ -51,7 +51,7 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, db string) map[stri
 
 // SupportedViews returns every wired INFORMATION_SCHEMA.* view name, upper-cased and sorted.
 func SupportedViews() []string {
-	builders := viewBuilders(catalog.Schema{}, nil, "")
+	builders := viewBuilders(catalog.Schema{}, nil, "", nil)
 	names := make([]string, 0, len(builders))
 	for name := range builders {
 		names = append(names, name)
@@ -68,15 +68,18 @@ func Resolve(schema catalog.Schema, rts []*tds.Routine, q *tds.Query) (rows tds.
 
 // ResolveWith is Resolve whose WHERE, select list and ORDER BY are read with env, so a sub-select in them runs.
 func ResolveWith(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env) (rows tds.Rows, handled bool, err error) {
-	return ResolveInCatalog(schema, rts, q, env, "")
+	return ResolveInCatalog(schema, rts, q, env, "", nil)
 }
 
-// ResolveInCatalog is ResolveWith where a view, routine or schema reads db as its TABLE_CATALOG (the name of the session's database); "" reads haystak.
-func ResolveInCatalog(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env, db string) (rows tds.Rows, handled bool, err error) {
+// ViewColumns answers the columns a stored view selects, by its name; none for a view it cannot read.
+type ViewColumns func(name string) []catalog.Column
+
+// ResolveInCatalog is ResolveWith where a view, routine or schema reads db as its TABLE_CATALOG (the name of the session's database; "" reads haystak) and COLUMNS lists the columns vc answers for each stored view.
+func ResolveInCatalog(schema catalog.Schema, rts []*tds.Routine, q *tds.Query, env *exec.Env, db string, vc ViewColumns) (rows tds.Rows, handled bool, err error) {
 	if !strings.EqualFold(q.Schema, "INFORMATION_SCHEMA") {
 		return nil, false, nil
 	}
-	build, ok := viewBuilders(schema, rts, db)[strings.ToUpper(q.Table)]
+	build, ok := viewBuilders(schema, rts, db, vc)[strings.ToUpper(q.Table)]
 	if !ok {
 		return nil, true, fmt.Errorf("infoschema: INFORMATION_SCHEMA.%s not supported", q.Table)
 	}
@@ -105,7 +108,7 @@ func tablesRows(schema catalog.Schema, rts []*tds.Routine, cat string) ([]catalo
 	return cols, rows
 }
 
-func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
+func columnsRows(schema catalog.Schema, rts []*tds.Routine, cat string, vc ViewColumns) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		strCol("TABLE_CATALOG"), strCol("TABLE_SCHEMA"), strCol("TABLE_NAME"),
 		strCol("COLUMN_NAME"), intCol("ORDINAL_POSITION"), nstrCol("COLUMN_DEFAULT"), strCol("IS_NULLABLE"),
@@ -116,19 +119,34 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for i, c := range t.Columns {
-			a := typeAttrs(c.Type)
-			var def any
-			if c.Default != "" {
-				def = c.Default
-			}
-			rows = append(rows, []any{
-				catalogOf(t), schemaName, t.Name, c.Name, int64(i + 1), def,
-				yesNo(c.Type.Nullable), columnDataType(c.Type),
-				charLen(c.Type), a.octets, a.precision, a.radix, a.scale, a.datetime, a.charset, systypes.Collation(c.Type),
-			})
+			rows = append(rows, columnRow(catalogOf(t), t.Name, c, i, c.Default))
+		}
+	}
+	if vc == nil {
+		return cols, rows
+	}
+	for _, r := range rts {
+		if r.Kind != tds.RoutineView {
+			continue
+		}
+		for i, c := range vc(r.Name) {
+			rows = append(rows, columnRow(cat, r.Name, c, i, ""))
 		}
 	}
 	return cols, rows
+}
+
+func columnRow(cat, table string, c catalog.Column, i int, defaultText string) []any {
+	a := typeAttrs(c.Type)
+	var def any
+	if defaultText != "" {
+		def = defaultText
+	}
+	return []any{
+		cat, schemaName, table, c.Name, int64(i + 1), def,
+		yesNo(c.Type.Nullable), columnDataType(c.Type),
+		charLen(c.Type), a.octets, a.precision, a.radix, a.scale, a.datetime, a.charset, systypes.Collation(c.Type),
+	}
 }
 
 // viewsRows is INFORMATION_SCHEMA.VIEWS: the portable view-definition read.

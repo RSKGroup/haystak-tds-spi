@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
+	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
 // A view, a routine and a schema of INFORMATION_SCHEMA read the name of the database the session is in, as the tables do, so a client that builds [catalog].[schema].[name] from them finds the object.
@@ -50,5 +51,36 @@ func TestInformationSchemaViewsOfASingleDatabaseBackendKeepTheDefaultCatalog(t *
 	}
 	if got, want := rowText(rows), "haystak|tp ; haystak|vv"; got != want {
 		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+// INFORMATION_SCHEMA.COLUMNS lists the columns of a view as it lists those of a table, with the types of the columns the view selects.
+func TestInformationSchemaColumnsHoldsTheColumnsOfAView(t *testing.T) {
+	b := twoDatabases{newDiscoveryBackend(t)}
+	for _, ddl := range []string{"CREATE VIEW vu AS SELECT id, name FROM users", "CREATE VIEW vstar AS SELECT * FROM orders", "CREATE VIEW vnest AS SELECT name FROM vu"} {
+		if _, _, err := engine.Exec(context.Background(), b, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.PutRoutine(context.Background(), &tds.Routine{Name: "vbad", Kind: tds.RoutineView, Body: "SELECT nope FROM nowhere"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ db, sql, want string }{
+		{"beta", `SELECT TABLE_CATALOG, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vu' ORDER BY ORDINAL_POSITION`, "beta|vu|id|1 ; beta|vu|name|2"},
+		{"beta", `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vstar' ORDER BY ORDINAL_POSITION`, "id ; user_id ; amount"},
+		{"beta", `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vnest'`, "name"},
+		{"beta", `SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vbad'`, "0"},
+		{"beta", `SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS v JOIN INFORMATION_SCHEMA.COLUMNS t ON t.COLUMN_NAME = v.COLUMN_NAME WHERE v.TABLE_NAME = 'vstar' AND t.TABLE_NAME = 'orders' AND v.DATA_TYPE = t.DATA_TYPE AND v.IS_NULLABLE = t.IS_NULLABLE AND v.ORDINAL_POSITION = t.ORDINAL_POSITION`, "3"},
+		{"beta", `SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'orders'`, "3"},
+		{"alpha", `SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vu'`, "0"},
+		{"alpha", `SELECT COLUMN_NAME FROM beta.INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'vu' ORDER BY ORDINAL_POSITION`, "id ; name"},
+	} {
+		rows, err := queryRowsCtx(engine.WithDatabase(context.Background(), c.db), b, c.sql)
+		if err != nil {
+			t.Fatalf("in %s: %s: %v", c.db, c.sql, err)
+		}
+		if got := rowText(rows); got != c.want {
+			t.Errorf("in %s: %s\n got %q\nwant %q", c.db, c.sql, got, c.want)
+		}
 	}
 }

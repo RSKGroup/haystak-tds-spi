@@ -134,6 +134,11 @@ func viewColumns(ctx context.Context, b tds.Backend, name string) []catalog.Colu
 	return rs.Columns()
 }
 
+// viewColumnReader reads the columns of the stored views of database db, one view a call.
+func viewColumnReader(ctx context.Context, b tds.Backend, db string) func(string) []catalog.Column {
+	return func(name string) []catalog.Column { return viewColumnsIn(ctx, b, db, name) }
+}
+
 // viewColumnsIn is viewColumns for a view of the database db, which is the session's own when it is empty or the current one.
 func viewColumnsIn(ctx context.Context, b tds.Backend, db, name string) []catalog.Column {
 	if db == "" || strings.EqualFold(db, currentDB(ctx)) {
