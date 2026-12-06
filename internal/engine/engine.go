@@ -500,7 +500,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	}
 
 	if q.FromSub != nil && len(q.Joins) == 0 {
-		cols, data, err := runMaterialize(ctx, b, q.FromSub)
+		cols, data, err := sourceRows(ctx, b, q, q.FromSub)
 		if err != nil {
 			return nil, err
 		}
@@ -962,13 +962,13 @@ func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
 }
 
 // cteRows reads a WITH query where a join names it, the rows of its own recursion for a recursive one.
-func cteRows(ctx context.Context, b tds.Backend, name string, cte *tds.Query, scope map[string]*tds.Query) ([]catalog.Column, [][]any, error) {
+func cteRows(ctx context.Context, b tds.Backend, outer *tds.Query, name string, cte *tds.Query) ([]catalog.Column, [][]any, error) {
 	if isRecursiveCTE(cte, name) {
 		return runRecursiveCTE(ctx, b, name, cte)
 	}
 	sub := *cte
-	sub.CTEs = scope
-	return runMaterialize(ctx, b, &sub)
+	sub.CTEs = outer.CTEs
+	return sourceRows(ctx, b, outer, &sub)
 }
 
 // armRefsCTE reports whether an arm self-references the CTE, in its main FROM or in a JOIN.
@@ -1166,7 +1166,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	var err error
 	switch {
 	case q.FromSub != nil:
-		cols, rows, err = runMaterialize(ctx, b, q.FromSub)
+		cols, rows, err = sourceRows(ctx, b, q, q.FromSub)
 	case q.FromFunc != nil:
 		cols, rows, err = exec.EvalTableFunc(q.FromFunc.Name, q.FromFunc.Args)
 	default:
@@ -1204,9 +1204,9 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		switch cte := joinedCTE(q, j); {
 		case cte != nil:
 			noteCTERead(ctx, j.Table)
-			rcols, rrows, err = cteRows(ctx, b, j.Table, cte, q.CTEs)
+			rcols, rrows, err = cteRows(ctx, b, q, j.Table, cte)
 		case j.FromSub != nil:
-			rcols, rrows, err = runMaterialize(ctx, b, j.FromSub)
+			rcols, rrows, err = sourceRows(ctx, b, q, j.FromSub)
 		case j.FromFunc != nil:
 			rcols, rrows, err = exec.EvalTableFunc(j.FromFunc.Name, j.FromFunc.Args)
 		case j.FromValues != nil:
