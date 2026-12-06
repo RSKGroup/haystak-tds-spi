@@ -93,6 +93,22 @@ func catalogObjects(schema catalog.Schema, routines []*tds.Routine) (list []name
 	return list, referenced
 }
 
+// Constraint is a key, check or default constraint of a table: Kind is PK, UQ, F, C or D and Name the one OBJECT_ID is asked for it.
+type Constraint struct{ Name, Kind, Table string }
+
+// Constraints lists the constraints OBJECT_ID resolves, so a catalog view that lists them shows the names and ids it answers.
+func Constraints(schema catalog.Schema) []Constraint {
+	list, _ := catalogObjects(schema, nil)
+	var out []Constraint
+	for _, n := range list {
+		switch n.o.kind {
+		case "PK", "UQ", "F", "C", "D":
+			out = append(out, Constraint{Name: n.name, Kind: n.o.kind, Table: n.o.table.Name})
+		}
+	}
+	return out
+}
+
 // CatalogObjectProps builds the OBJECTPROPERTY resolver: the value SQL Server answers for a property of the table, view, procedure, function or constraint an object id names, keyed by the ids OBJECT_ID emits.
 func CatalogObjectProps(schema catalog.Schema, routines []*tds.Routine) func(int64, string) (int64, bool) {
 	list, referenced := catalogObjects(schema, routines)

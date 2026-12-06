@@ -134,6 +134,19 @@ func viewColumns(ctx context.Context, b tds.Backend, name string) []catalog.Colu
 	return rs.Columns()
 }
 
+// viewColumnsIn is viewColumns for a view of the database db, which is the session's own when it is empty or the current one.
+func viewColumnsIn(ctx context.Context, b tds.Backend, db, name string) []catalog.Column {
+	if db == "" || strings.EqualFold(db, currentDB(ctx)) {
+		return viewColumns(ctx, b, name)
+	}
+	rs, err := Query(ctx, b, "SELECT TOP 0 * FROM ["+strings.ReplaceAll(db, "]", "]]")+"].[dbo].["+strings.ReplaceAll(name, "]", "]]")+"]")
+	if err != nil {
+		return nil
+	}
+	defer rs.Close()
+	return rs.Columns()
+}
+
 // columnRow is the answer for one column: the ODBC data type and sizes of its SQL Server type, for the driver version and the proc's form.
 func columnRow(qualifier any, table string, c catalog.Column, ordinal int64, v3, v90, v100 bool) []any {
 	t := c.Type
