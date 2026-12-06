@@ -417,6 +417,9 @@ func negateClash(ve *tds.ValueExpr, env *Env) error {
 		return nil
 	}
 	t := env.typeOf(ve.Right)
+	if hasAggCall(ve.Right) {
+		t = aggExprType(ve.Right, env.srcCols, env.srcIdx)
+	}
 	var name string
 	switch t.Kind {
 	case types.Bool:

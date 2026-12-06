@@ -42,11 +42,13 @@ func sessionOf(ctx context.Context) []tds.SessionInfo {
 
 // Session carries per-connection state (current database, SET ROWCOUNT) across a batch sequence.
 type Session struct {
-	b        tds.Backend
-	db       string
-	rowCount int  // SET ROWCOUNT n; 0 = unlimited
-	stream   bool // the session answers the client: a statement that fails on a row answers the rows before it and then the error
-	fmtOnly  bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
+	b           tds.Backend
+	db          string
+	rowCount    int  // SET ROWCOUNT n; 0 = unlimited
+	stream      bool // the session answers the client: a statement that fails on a row answers the rows before it and then the error
+	fmtOnly     bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
+	arithAbort  bool // SET ARITHABORT ON; a session starts with it OFF
+	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -120,7 +122,11 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			s.fmtOnly = on
 			continue
 		}
+		if s.setArith(stmt) {
+			continue
+		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
+		sctx = context.WithValue(sctx, arithKey{}, s.arithNull())
 		if s.fmtOnly {
 			sctx = withDescribe(sctx)
 		}
@@ -151,6 +157,33 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 	}
 	return res, envDB, nil
+}
+
+type arithKey struct{}
+
+// arithNull is whether a divide by zero or an overflow is NULL in this session, as SQL Server answers it with ARITHABORT and ANSI_WARNINGS both OFF.
+func (s *Session) arithNull() bool { return !s.arithAbort && s.ansiWarnOff }
+
+// setArith applies a `SET ARITHABORT ON|OFF` or `SET ANSI_WARNINGS ON|OFF` statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
+func (s *Session) setArith(sql string) bool {
+	f := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	if len(f) < 3 || !strings.EqualFold(f[0], "SET") {
+		return false
+	}
+	on := strings.EqualFold(f[len(f)-1], "ON")
+	if !on && !strings.EqualFold(f[len(f)-1], "OFF") {
+		return false
+	}
+	found := false
+	for _, name := range strings.Split(strings.Join(f[1:len(f)-1], ""), ",") {
+		switch strings.ToUpper(name) {
+		case "ARITHABORT":
+			s.arithAbort, found = on, true
+		case "ANSI_WARNINGS":
+			s.ansiWarnOff, found = !on, true
+		}
+	}
+	return found
 }
 
 // parseRowcount returns n from a `SET ROWCOUNT n` statement.

@@ -109,3 +109,31 @@ func (emptyBackend) Capabilities() tds.Caps                           { return t
 func (emptyBackend) Scan(context.Context, *tds.Query) (tds.Rows, error) {
 	return nil, tds.ErrUnsupported
 }
+
+// A table is found without regard to case by every statement that names one, and a name already held cannot be created again in another case.
+func TestATableNamedInAnotherCaseIsTheSameTable(t *testing.T) {
+	ctx := context.Background()
+	b := inmem.New()
+	for _, sql := range []string{
+		"INSERT INTO USERS (id, name) VALUES (9, 'z')",
+		"UPDATE Users SET name = 'y' WHERE id = 9",
+		"DELETE FROM uSeRs WHERE id = 1",
+		"ALTER TABLE USERS ADD COLUMN_X INT",
+	} {
+		if _, _, err := engine.Exec(ctx, b, sql); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
+	}
+	if !rowMatch(t, ctx, b, "SELECT name FROM users WHERE id = 9", "y") || rowMatch(t, ctx, b, "SELECT name FROM users WHERE id = 1", "ada") {
+		t.Errorf("the statements of another case did not reach the table users")
+	}
+	if _, _, err := engine.Exec(ctx, b, "CREATE TABLE USERS (id INT)"); err == nil {
+		t.Errorf("CREATE TABLE USERS over the table users was accepted")
+	}
+	if _, _, err := engine.Exec(ctx, b, "DROP TABLE USERS"); err != nil {
+		t.Errorf("DROP TABLE USERS: %v", err)
+	}
+	if _, err := engine.Query(ctx, b, "SELECT id FROM users"); err == nil {
+		t.Errorf("the table users is still there after DROP TABLE USERS")
+	}
+}

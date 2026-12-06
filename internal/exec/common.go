@@ -94,6 +94,11 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 		}
 		return convertCall(idx, row, cast, e)
 	}
+	if bs, isBin := v.([]byte); isBin && e.plans != nil {
+		if typ := e.typeOf(ve); typ.Kind == types.String {
+			return binaryText(bs, isNationalType(typ)), nil
+		}
+	}
 	typ, national, ok := e.resultType(ve)
 	if !ok {
 		return v, nil

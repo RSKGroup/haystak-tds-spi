@@ -110,11 +110,11 @@ func TestCollateCaseSensitive(t *testing.T) {
 		{"like", "SELECT id FROM people WHERE name LIKE 'SM%' COLLATE Latin1_General_CS_AS", "2"},
 		{"join-on", "SELECT p.id FROM people p JOIN cities c ON p.city COLLATE Latin1_General_CS_AS = c.code", ""},
 		{"having", "SELECT city FROM people GROUP BY city HAVING city COLLATE Latin1_General_CS_AS = 'boston'", ""},
-		{"order-by", "SELECT id FROM people WHERE id < 5 ORDER BY name COLLATE Latin1_General_CS_AS", "4;2;1;3"},
-		{"order-by-expr", "SELECT id FROM people WHERE id < 5 ORDER BY LEFT(name, 5) COLLATE Latin1_General_CS_AS", "4;2;1;3"},
-		{"agg-order-by", "SELECT name FROM people WHERE id < 5 GROUP BY name COLLATE Latin1_General_CS_AS ORDER BY name COLLATE Latin1_General_CS_AS", "Jones;SMITH;Smith;jones"},
+		{"order-by", "SELECT id FROM people WHERE id < 5 ORDER BY name COLLATE Latin1_General_CS_AS", "3;4;1;2"},
+		{"order-by-expr", "SELECT id FROM people WHERE id < 5 ORDER BY LEFT(name, 5) COLLATE Latin1_General_CS_AS", "3;4;1;2"},
+		{"agg-order-by", "SELECT name FROM people WHERE id < 5 GROUP BY name COLLATE Latin1_General_CS_AS ORDER BY name COLLATE Latin1_General_CS_AS", "jones;Jones;Smith;SMITH"},
 		{"group-by", "SELECT city, COUNT(*) FROM people GROUP BY city COLLATE Latin1_General_CS_AS", "Boston|1;boston|1;NYC|1;nyc|1;Paris|1;paris|1"},
-		{"window-order-by", "SELECT id, RANK() OVER (ORDER BY name COLLATE Latin1_General_CS_AS) FROM people WHERE id < 5 ORDER BY id", "1|3;2|2;3|4;4|1"},
+		{"window-order-by", "SELECT id, RANK() OVER (ORDER BY name COLLATE Latin1_General_CS_AS) FROM people WHERE id < 5 ORDER BY id", "1|3;2|4;3|1;4|2"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

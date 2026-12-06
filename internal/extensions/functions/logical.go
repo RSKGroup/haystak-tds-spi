@@ -46,6 +46,7 @@ func eqVals(x, y any) bool {
 	if x == nil || y == nil {
 		return false
 	}
+	x, y = bitAsNumber(x, y)
 	switch xv := x.(type) {
 	case sqlvalue.Decimal:
 		if yv, ok := toFloatOk(y); ok {
@@ -73,4 +74,26 @@ func eqVals(x, y any) bool {
 		return ok && bytes.Equal(xv, yv)
 	}
 	return x == y
+}
+
+// bitAsNumber reads a bit beside a number as 0 or 1: the number's type is the higher, so the bit is converted to it.
+func bitAsNumber(x, y any) (any, any) {
+	xb, xBit := x.(bool)
+	yb, yBit := y.(bool)
+	if xBit == yBit {
+		return x, y
+	}
+	if xBit {
+		x = bitInt(xb)
+	} else {
+		y = bitInt(yb)
+	}
+	return x, y
+}
+
+func bitInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }

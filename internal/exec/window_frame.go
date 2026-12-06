@@ -226,15 +226,16 @@ func (a *extremeFrame) add(v any) error {
 
 func (a *extremeFrame) result() (any, error) { return a.best, nil }
 
-// runFrames evaluates a windowed aggregate over each member's frame. A frame that grows from the same first row (a running total) or moves on from the one before it over an exact accumulator (a sum, an average or a count) is not summed again from its start; any other frame is folded from its first row.
-func runFrames(first, last []int, vals []any, newAcc func() frameAcc, out []any, members []int) error {
+// runFrames evaluates a windowed aggregate over each member's frame. A frame that grows from the same first row (a running total) or moves on from the one before it over an exact accumulator (a sum, an average or a count) is not summed again from its start; any other frame is folded from its first row. With nullOnOverflow a frame whose sum overflows is NULL, and so is every later frame that grows from the same first row.
+func runFrames(first, last []int, vals []any, newAcc func() frameAcc, out []any, members []int, nullOnOverflow bool) error {
 	if n := len(members); n > 1 && first[0] != first[n-1] && last[0] == n-1 && last[n-1] == n-1 {
 		if _, slides := newAcc().(slidingAcc); !slides {
-			return runFramesBackward(first, last, vals, newAcc, out, members)
+			return runFramesBackward(first, last, vals, newAcc, out, members, nullOnOverflow)
 		}
 	}
 	var acc frameAcc
 	curS, curE := 0, -1
+	deadS := -1
 	for i, m := range members {
 		s, e := first[i], last[i]
 		if s > e {
@@ -245,42 +246,58 @@ func runFrames(first, last []int, vals []any, newAcc func() frameAcc, out []any,
 			out[m] = empty
 			continue
 		}
+		if nullOnOverflow && s == deadS {
+			out[m] = nil
+			continue
+		}
+		grows := acc != nil && s == curS && e >= curE
+		var err error
 		switch sl, slides := acc.(slidingAcc); {
-		case acc != nil && s == curS && e >= curE:
-			for _, v := range vals[curE+1 : e+1] {
-				if err := acc.add(v); err != nil {
-					return err
-				}
-			}
+		case grows:
+			err = addAll(acc, vals[curE+1:e+1])
 		case acc != nil && slides && s >= curS && s <= curE+1 && e >= curE && s-curS+e-curE < e-s+1:
 			for _, v := range vals[curS:s] {
 				sl.remove(v)
 			}
-			for _, v := range vals[curE+1 : e+1] {
-				if err := sl.add(v); err != nil {
-					return err
-				}
-			}
+			err = addAll(sl, vals[curE+1:e+1])
 		default:
 			acc = newAcc()
-			for _, v := range vals[s : e+1] {
-				if err := acc.add(v); err != nil {
-					return err
-				}
+			err = addAll(acc, vals[s:e+1])
+		}
+		if err != nil {
+			if !nullOnOverflow || !arithNullErrors[errNumber(err)] {
+				return err
 			}
+			out[m], acc = nil, nil
+			if grows {
+				deadS = s
+			}
+			continue
 		}
 		curS, curE = s, e
 		r, err := acc.result()
 		if err != nil {
-			return err
+			if !nullOnOverflow || !arithNullErrors[errNumber(err)] {
+				return err
+			}
+			r = nil
 		}
 		out[m] = r
 	}
 	return nil
 }
 
+func addAll(acc frameAcc, vals []any) error {
+	for _, v := range vals {
+		if err := acc.add(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // runFramesBackward is runFrames for frames that all end at the last row (a total from each row to the end): the rows are taken from the last one up, so each frame is the one before it with the rows in front of it added.
-func runFramesBackward(first, last []int, vals []any, newAcc func() frameAcc, out []any, members []int) error {
+func runFramesBackward(first, last []int, vals []any, newAcc func() frameAcc, out []any, members []int, nullOnOverflow bool) error {
 	var acc frameAcc
 	curS := 0
 	for i := len(members) - 1; i >= 0; i-- {
@@ -294,23 +311,22 @@ func runFramesBackward(first, last []int, vals []any, newAcc func() frameAcc, ou
 			continue
 		}
 		if acc != nil && s <= curS {
-			for _, v := range vals[s:curS] {
-				if err := acc.add(v); err != nil {
-					return err
-				}
+			if err := addAll(acc, vals[s:curS]); err != nil {
+				return err
 			}
 		} else {
 			acc = newAcc()
-			for _, v := range vals[s : e+1] {
-				if err := acc.add(v); err != nil {
-					return err
-				}
+			if err := addAll(acc, vals[s:e+1]); err != nil {
+				return err
 			}
 		}
 		curS = s
 		r, err := acc.result()
 		if err != nil {
-			return err
+			if !nullOnOverflow || !arithNullErrors[errNumber(err)] {
+				return err
+			}
+			r = nil
 		}
 		out[members[i]] = r
 	}

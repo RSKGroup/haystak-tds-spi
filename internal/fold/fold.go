@@ -84,6 +84,17 @@ func RowKey(vals []any, exact []bool) string {
 	return fmt.Sprintf("%v", parts)
 }
 
+// CaseSensitive is whether a collation compares letters of another case as different: a _CS_ collation, and a _BIN or _BIN2 one, which compares code points.
 func CaseSensitive(collation string) bool {
-	return strings.Contains(strings.ToUpper(collation), "_CS_")
+	return strings.Contains(strings.ToUpper(collation), "_CS_") || Binary(collation)
+}
+
+// Binary is whether a collation is a _BIN or _BIN2 one, which orders and compares by code point.
+func Binary(collation string) bool {
+	for _, part := range strings.Split(strings.ToUpper(collation), "_") {
+		if part == "BIN" || part == "BIN2" {
+			return true
+		}
+	}
+	return false
 }

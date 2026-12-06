@@ -95,7 +95,9 @@ func streamedBeforeError(cols []catalog.Column, data [][]any, q *tds.Query, env 
 	if len(q.OrderBy) > 0 {
 		order := resolveOrderAliases(q.OrderBy, q.Select)
 		rows = append([][]any(nil), rows...)
-		sort.SliceStable(rows, func(i, j int) bool { return less(idx, rows[i], rows[j], order, env) })
+		sorter := *env
+		sorter.collated, sorter.colType = q.Collated, colTypeOf(cols, idx)
+		sort.SliceStable(rows, func(i, j int) bool { return less(idx, rows[i], rows[j], order, &sorter) })
 	}
 	one.OrderBy, one.Offset = nil, 0
 	one.Limit, one.LimitTop = 0, false

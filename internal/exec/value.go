@@ -221,6 +221,14 @@ func isConst(ve *tds.ValueExpr) bool {
 }
 
 func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any, error) {
+	v, err := evalValueOf(idx, row, ve, env)
+	if err != nil {
+		return env.arithNull(v, err)
+	}
+	return v, err
+}
+
+func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any, error) {
 	switch ve.Kind {
 	case tds.ValLit:
 		return litOf(ve), nil
@@ -415,6 +423,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		rows, err := env.Sub(row, idx, env.srcCols, ve.Sub)
 		if err != nil {
 			return nil, err
+		}
+		if len(rows) > 1 {
+			return nil, errSubqueryMany
 		}
 		if len(rows) > 0 && len(rows[0]) > 0 {
 			return rows[0][0], nil
@@ -1258,7 +1269,7 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 				for _, a := range branches[1:] {
 					t = widerType(t, exprTypeIn(m, a, cols, idx))
 				}
-				if ve.Func != "ISNULL" && t.Kind == types.String {
+				if ve.Func != "ISNULL" && (t.Kind == types.String || binaryBesideText(branches, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) })) {
 					if tt, ok := textBranchType(branches, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 						return tt
 					}
@@ -1286,7 +1297,7 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 		}
 		if len(ve.Whens) > 0 {
 			t := exprTypeIn(m, ve.Whens[0].Result, cols, idx)
-			if t.Kind == types.String {
+			if t.Kind == types.String || binaryBesideText(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }) {
 				if tt, ok := textBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 					return tt
 				}

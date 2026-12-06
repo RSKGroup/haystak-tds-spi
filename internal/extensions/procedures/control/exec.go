@@ -130,6 +130,13 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		return execWaitfor(ctx, n)
 	case *Declare:
 		for _, v := range n.Vars {
+			if cols, ok := batch.TableColumns(v.typ); ok {
+				sc.vars[v.name] = batch.TableName(v.name)
+				if _, err := run.Exec(ctx, "CREATE TABLE "+sc.vars[v.name]+" "+cols); err != nil {
+					return err
+				}
+				continue
+			}
 			lit := nullLiteralForType(v.typ) // typed NULL so columns built from the (unset) var keep their SQL type
 			sc.types[v.name] = v.typ
 			if v.init != "" {

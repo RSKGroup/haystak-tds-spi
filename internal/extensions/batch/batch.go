@@ -31,9 +31,11 @@ func Resolve(sql string) (string, error) {
 		}
 		switch strings.ToUpper(firstWord(t)) {
 		case "DECLARE":
-			if err := bindDeclare(stripComments(t), vars, types); err != nil {
+			tables, err := bindDeclare(stripComments(t), vars, types)
+			if err != nil {
 				return "", err
 			}
+			out = append(out, tables...)
 		case "SET":
 			done, err := bindSet(stripComments(t), vars, types)
 			if err != nil {
@@ -239,12 +241,18 @@ func Substitute(s string, vars map[string]string) string {
 }
 
 // bindDeclare parses `DECLARE @a <type> [= <lit>] [, @b …]` and records each initialized variable.
-func bindDeclare(stmt string, vars, types map[string]string) error {
+func bindDeclare(stmt string, vars, types map[string]string) ([]string, error) {
+	var tables []string
 	for _, part := range splitTopCommas(strings.TrimSpace(stmt[len("DECLARE"):])) {
 		p := strings.TrimSpace(part)
 		name, rest, ok := varName(p)
 		if !ok {
-			return fmt.Errorf("batch: DECLARE expects @name, got %q", p)
+			return nil, fmt.Errorf("batch: DECLARE expects @name, got %q", p)
+		}
+		if cols, isTable := TableColumns(rest); isTable { // a table variable is a temporary table the batch names by its variable
+			vars[name] = TableName(name)
+			tables = append(tables, "CREATE TABLE "+vars[name]+" "+cols)
+			continue
 		}
 		typ := rest
 		if eq := topIndex(rest, '='); eq >= 0 { // `<type> = <value>` — bind to the value; no '=' ⇒ NULL, unbound
@@ -255,7 +263,7 @@ func bindDeclare(stmt string, vars, types map[string]string) error {
 		}
 		types[name] = strings.TrimSpace(typ)
 	}
-	return nil
+	return tables, nil
 }
 
 // bindSet handles `SET @v = <value>`; ok is false for a non-variable SET (e.g. SET NOCOUNT ON).

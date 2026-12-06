@@ -1077,6 +1077,21 @@ func (p *parser) selectItems() ([]tds.SelectItem, error) {
 	return out, nil
 }
 
+// starQualifier is the table that a star at the cursor is of, and the tokens it spans: t.* and the names of its schema and database before it (schema.t.*, db.schema.t.*) read as t.*; none gives 0.
+func (p *parser) starQualifier() (string, int) {
+	n := 0
+	for range 3 {
+		if p.peekN(n).kind != tIdent || p.peekN(n+1).kind != tDot {
+			return "", 0
+		}
+		if p.peekN(n+2).kind == tStar {
+			return p.peekN(n).text, n + 3
+		}
+		n += 2
+	}
+	return "", 0
+}
+
 func (p *parser) selectItem() (tds.SelectItem, error) {
 	leadAlias := ""
 	if p.identLike() && p.peekN(1).kind == tOp && p.peekN(1).text == "=" {
@@ -1089,11 +1104,11 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		p.next()
 		return tds.SelectItem{Column: "*"}, nil
 	}
-	if t.kind == tIdent && p.peekN(1).kind == tDot && p.peekN(2).kind == tStar {
-		p.next()
-		p.next()
-		p.next()
-		return tds.SelectItem{Column: t.text + ".*", Alias: leadAlias}, nil
+	if table, n := p.starQualifier(); n > 0 {
+		for ; n > 0; n-- {
+			p.next()
+		}
+		return tds.SelectItem{Column: table + ".*", Alias: leadAlias}, nil
 	}
 	if t.kind == tIdent && isAggName(t.text) && p.peekN(1).kind == tLParen && !p.aggIsOperand() {
 		fn := aggOf(t.text)

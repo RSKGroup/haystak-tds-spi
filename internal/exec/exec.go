@@ -45,6 +45,15 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	return rs, err
 }
 
+func colTypeOf(cols []catalog.Column, idx map[string]int) func(string) (types.Type, bool) {
+	return func(name string) (types.Type, bool) {
+		if i, ok := resolveCol(idx, name); ok {
+			return cols[i].Type, true
+		}
+		return types.Type{}, false
+	}
+}
+
 func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
@@ -52,14 +61,10 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	{
 		e := *env
-		e.colType = func(name string) (types.Type, bool) {
-			if i, ok := resolveCol(idx, name); ok {
-				return cols[i].Type, true
-			}
-			return types.Type{}, false
-		}
+		e.colType = func(name string) (types.Type, bool) { return colTypeOf(cols, idx)(name) }
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
+		e.collated = q.Collated
 		env = &e
 	}
 	typeSubSelects(cols, idx, q, env)
@@ -247,10 +252,11 @@ func resolveCol(idx map[string]int, name string) (int, bool) {
 			return i, true
 		}
 	}
+	short := tableColumn(name)
 	// The default collation reads a name without regard to case.
 	at, found := -1, 0
 	for k, i := range idx {
-		if strings.EqualFold(k, name) || strings.EqualFold(k, bareName(name)) {
+		if strings.EqualFold(k, name) || strings.EqualFold(k, bareName(name)) || strings.EqualFold(k, short) {
 			if found == 0 || i < at {
 				at = i
 			}
@@ -402,11 +408,21 @@ func resolveOrderAliases(order []tds.OrderItem, sel []tds.SelectItem) []tds.Orde
 			alias[strings.ToLower(it.Alias)] = it.Column
 		}
 	}
+	plain := map[string][]string{} // an unaliased column of a source, by the name the select list gives it
+	for _, it := range sel {
+		if it.Alias == "" && it.Agg == tds.AggNone && it.Expr == nil && it.Window == nil && it.Column != "" {
+			k := strings.ToLower(bareName(it.Column))
+			plain[k] = append(plain[k], it.Column)
+		}
+	}
 	out := make([]tds.OrderItem, len(order))
 	for i, o := range order {
 		out[i] = o
-		if col, ok := alias[strings.ToLower(o.Column)]; ok {
+		k := strings.ToLower(o.Column)
+		if col, ok := alias[k]; ok {
 			out[i].Column = col
+		} else if cols := plain[k]; len(cols) == 1 {
+			out[i].Column = cols[0]
 		}
 	}
 	return out
@@ -464,6 +480,7 @@ type SubTypeFn func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
 type Env struct {
 	Sub        SubFn
+	Exists     SubFn // the runner of an EXISTS sub-select, which SQL Server answers without computing its select list; nil runs it as Sub
 	SubType    SubTypeFn
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
@@ -483,12 +500,16 @@ type Env struct {
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
 
+	collated []*tds.ValueExpr // the operands of the statement a COLLATE follows, which say how a text is ordered
+
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
 	plans   *typePlans
 	memo    *typeMemo // the types read so far where the typing of one expression is under way
 
 	Stream bool // the statement the client sent: its rows are answered up to the row that fails, where a query nested in it answers the error alone
+
+	ArithNull bool // the session has ARITHABORT and ANSI_WARNINGS OFF: a divide by zero or an overflow is NULL, not an error
 }
 
 // errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.
@@ -501,6 +522,13 @@ func (e *Env) subFn() SubFn {
 	return e.Sub
 }
 
+func (e *Env) existsFn() SubFn {
+	if e != nil && e.Exists != nil {
+		return e.Exists
+	}
+	return e.subFn()
+}
+
 // evalExpr reports whether e is TRUE for row; FALSE and UNKNOWN both filter it out.
 func evalExpr(idx map[string]int, row []any, e *tds.Expr, env *Env) (bool, error) {
 	t, err := evalTruth(e, func(p *tds.Predicate) (truth, error) { return evalPred(idx, row, p, env) })
@@ -510,10 +538,11 @@ func evalExpr(idx map[string]int, row []any, e *tds.Expr, env *Env) (bool, error
 func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth, error) {
 	sub := env.subFn()
 	if p.Op == tds.OpExists && p.Sub != nil {
-		if sub == nil {
+		exists := env.existsFn()
+		if exists == nil {
 			return truthFalse, errNoSubRunner
 		}
-		rows, err := sub(row, idx, env.srcCols, p.Sub)
+		rows, err := exists(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}
@@ -644,6 +673,9 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	v, rhs = binaryNationalOperands(env, p, v, rhs)
 	v, rhs = binaryWholeOperands(env, p, v, rhs)
 	v, rhs = realOperands(env, p, v, rhs)
+	if t, ok := env.orderedTruth(p, op, v, rhs); ok {
+		return t, nil
+	}
 	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
 }
 
@@ -804,7 +836,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 		if !ok {
 			continue
 		}
-		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
+		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
 		if c == 0 {
 			continue
 		}
@@ -817,7 +849,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 }
 
 // orderCompare orders two sort keys as SQL Server does: NULL before every value, a uniqueidentifier by its bytes as they lie in memory, a pair it cannot compare as equal.
-func orderCompare(a, b any, exact, uuid bool) int {
+func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
 	switch {
 	case a == nil && b == nil:
 		return 0
@@ -827,6 +859,13 @@ func orderCompare(a, b any, exact, uuid bool) int {
 		return 1
 	case uuid:
 		return strings.Compare(guidOrderKey(toStr(a)), guidOrderKey(toStr(b)))
+	}
+	if kind != collNone {
+		as, aok := a.(string)
+		bs, bok := b.(string)
+		if aok && bok {
+			return textCompare(as, bs, kind)
+		}
 	}
 	c, ok := compareCS(a, b, exact)
 	if !ok {
@@ -845,7 +884,10 @@ func compareCS(a, b any, exact bool) (int, bool) {
 	if c, ok, handled := cmpBinary(a, b); handled {
 		return c, ok
 	}
-	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a number/string coerces both to bit
+	if x, y, ok := bitBesideNumber(a, b); ok {
+		return compareCS(x, y, exact)
+	}
+	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a string coerces both to bit
 		ab, aok := boolish(a)
 		bb, bok := boolish(b)
 		if aok && bok {
@@ -966,6 +1008,32 @@ func cmpTime(a, b time.Time) int {
 func parseCompareTime(s string) (time.Time, bool) { return sqlvalue.ParseDate(s, sqlvalue.NoStyle) }
 
 func isBoolType(v any) bool { _, ok := v.(bool); return ok }
+
+// bitBesideNumber reads the bit of a bit beside a number as 0 or 1: SQL Server converts the bit to the number's type, which has the higher precedence.
+func bitBesideNumber(a, b any) (any, any, bool) {
+	if x, ok := a.(bool); ok && isWholeOrFractional(b) {
+		return bitValue(x), b, true
+	}
+	if y, ok := b.(bool); ok && isWholeOrFractional(a) {
+		return a, bitValue(y), true
+	}
+	return a, b, false
+}
+
+func isWholeOrFractional(v any) bool {
+	switch v.(type) {
+	case int64, float64, sqlvalue.Decimal:
+		return true
+	}
+	return false
+}
+
+func bitValue(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 func boolish(v any) (bool, bool) {
 	switch x := v.(type) {

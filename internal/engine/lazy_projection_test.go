@@ -1,0 +1,118 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package engine_test
+
+import "testing"
+
+var lazyProjectionSetup = []string{
+	"CREATE TABLE W (Id INT, t VARCHAR(10))",
+	"INSERT INTO W VALUES (1, '10'), (2, '20'), (3, 'x'), (4, '40'), (5, '50'), (6, '60'), (7, '70'), (8, '80')",
+	"CREATE VIEW vFail AS SELECT Id, 10/(Id-3) AS q, CAST(t AS int) AS c FROM W",
+	"CREATE VIEW vOK AS SELECT Id, t FROM W",
+	"CREATE VIEW vOuter AS SELECT Id, q FROM vFail",
+}
+
+// A column of a view, derived table or WITH name raises only where the statement reads it (1502). Each answer is SQL Server 2022's over the rows of lazyProjectionSetup, where Id 3 divides by zero in q and holds the text x in c; where SQL Server sends rows and then the error, the gateway sends the error alone.
+var lazyProjectionCases = []struct{ sql, want string }{
+	{"SELECT Id FROM vFail", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT COUNT(*) FROM vFail", "8"},
+	{"SELECT Id FROM vFail WHERE Id < 3", "1 ; 2"},
+	{"SELECT TOP 2 Id FROM vFail ORDER BY Id", "1 ; 2"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"WITH c AS (SELECT Id, 10/(Id-3) AS q FROM W) SELECT Id FROM c WHERE Id < 3", "1 ; 2"},
+	{"SELECT Id, q FROM vFail WHERE Id < 3", "1|-5 ; 2|-10"},
+	{"SELECT Id, q FROM vFail", "8134 Divide by zero error encountered."},
+	{"SELECT Id, q FROM vFail WHERE q < 100", "8134 Divide by zero error encountered."},
+	{"SELECT Id FROM vFail WHERE q < 100", "8134 Divide by zero error encountered."},
+	{"SELECT Id FROM vFail ORDER BY q", "8134 Divide by zero error encountered."},
+	{"SELECT Id, c FROM vFail", "245 Conversion failed when converting the varchar value 'x' to data type int."},
+	{"SELECT Id, c FROM vFail WHERE Id < 3", "1|10 ; 2|20"},
+	{"SELECT Id, c FROM vFail WHERE Id < 3 OR Id > 3", "1|10 ; 2|20 ; 4|40 ; 5|50 ; 6|60 ; 7|70 ; 8|80"},
+	{"SELECT Id FROM vFail WHERE c > 0", "245 Conversion failed when converting the varchar value 'x' to data type int."},
+	{"SELECT * FROM vFail WHERE Id < 3", "1|-5|10 ; 2|-10|20"},
+	{"SELECT SUM(Id) FROM vFail", "36"},
+	{"SELECT MAX(Id), COUNT(*) FROM vFail", "8|8"},
+	{"SELECT Id, COUNT(*) FROM vFail GROUP BY Id", "1|1 ; 2|1 ; 3|1 ; 4|1 ; 5|1 ; 6|1 ; 7|1 ; 8|1"},
+	{"SELECT DISTINCT Id FROM vFail", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT Id FROM vFail UNION ALL SELECT Id FROM W", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8 ; 1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT v.Id FROM vFail v JOIN W ON W.Id = v.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT W.t FROM W JOIN vFail v ON v.Id = W.Id", "10 ; 20 ; x ; 40 ; 50 ; 60 ; 70 ; 80"},
+	{"SELECT Id FROM vFail WHERE EXISTS (SELECT 1 FROM W WHERE W.Id = vFail.Id)", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT (SELECT COUNT(*) FROM vFail)", "8"},
+	{"SELECT Id FROM W WHERE Id IN (SELECT Id FROM vFail)", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT Id FROM vOK", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W) x WHERE x.Id < 3", "1 ; 2"},
+	{"SELECT x.Id, x.c FROM (SELECT Id, CAST(t AS int) AS c FROM W) x WHERE x.Id < 3", "1|10 ; 2|20"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W) x ORDER BY x.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT COUNT(*) FROM (SELECT Id, CAST(t AS int) AS c FROM W) x", "8"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W) x JOIN W y ON y.Id = x.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT TOP 5 Id, CAST(t AS int) AS c FROM W ORDER BY Id) x", "1 ; 2 ; 3 ; 4 ; 5"},
+	{"SELECT x.Id FROM (SELECT DISTINCT Id, CAST(t AS int) AS c FROM W) x", "245 Conversion failed when converting the varchar value 'x' to data type int."},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W UNION ALL SELECT Id, 1 FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8 ; 1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.n FROM (SELECT SUM(CAST(t AS int)) AS s, COUNT(*) AS n FROM W) x", "8"},
+	{"SELECT x.Id FROM (SELECT Id, ROW_NUMBER() OVER (ORDER BY CAST(t AS int)) AS rn FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, CAST('abc' AS int) AS c FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, 1/0 AS c FROM W) x", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, nosuch + 1 AS c FROM W) x", "207 Invalid column name 'nosuch'."},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q, nosuch + 1 AS c FROM W) x", "207 Invalid column name 'nosuch'."},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W WHERE Id = 3) x", "3"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W WHERE Id = 99) x", ""},
+	{"SELECT x.Id FROM (SELECT Id, CAST('abc' AS int) AS c FROM W WHERE Id = 99) x", ""},
+	{"SELECT Id, q FROM vFail WHERE Id < 3 AND q < 0", "1|-5 ; 2|-10"},
+	{"SELECT Id, q FROM vFail WHERE Id < 3 AND Id <> 1", "2|-10"},
+	{"SELECT Id, q FROM vFail WHERE Id IN (1,2)", "1|-5 ; 2|-10"},
+	{"SELECT Id, q FROM vFail WHERE Id BETWEEN 1 AND 2", "1|-5 ; 2|-10"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id < 3", "1|-5 ; 2|-10"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W WHERE Id < 10) x WHERE x.Id < 3", "1|-5 ; 2|-10"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.q < 0", "8134 Divide by zero error encountered."},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x ORDER BY x.Id DESC", "8 ; 7 ; 6 ; 5 ; 4 ; 3 ; 2 ; 1"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x GROUP BY x.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT y.Id FROM W y JOIN (SELECT Id, 10/(Id-3) AS q FROM W) x ON y.Id = x.Id WHERE y.Id < 3", "1 ; 2"},
+	{"SELECT Id FROM vOuter", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT Id, q FROM vOuter WHERE Id < 3", "1|-5 ; 2|-10"},
+	{"SELECT x.a FROM (SELECT Id, 10/(Id-3) FROM W) x(a, b)", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"WITH c(a, b) AS (SELECT Id, 10/(Id-3) FROM W) SELECT a FROM c", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT TOP 5 Id, 10/(Id-3) AS q FROM W ORDER BY q) x", "8134 Divide by zero error encountered."},
+	{"SELECT x.Id FROM (SELECT TOP 5 Id, 10/(Id-3) AS q FROM W ORDER BY 2) x", "8134 Divide by zero error encountered."},
+	{"SELECT X.ID FROM (SELECT Id, 10/(Id-3) AS Q FROM W) x WHERE x.q < 100", "8134 Divide by zero error encountered."},
+	{"SELECT Id FROM vFail v WHERE EXISTS (SELECT 1 FROM W w2 WHERE w2.Id = v.Id AND v.q > 0)", "8134 Divide by zero error encountered."},
+	{"SELECT v.Id FROM vFail v JOIN W ON W.Id = v.Id AND v.q > 0", "8134 Divide by zero error encountered."},
+	{"SELECT q, COUNT(*) FROM vFail GROUP BY q", "8134 Divide by zero error encountered."},
+	{"SELECT Id FROM vFail WHERE Id = 1 UNION ALL SELECT Id FROM vFail WHERE Id = 2", "1 ; 2"},
+	{"SELECT TOP 3 Id FROM vFail ORDER BY Id DESC", "8 ; 7 ; 6"},
+	{"SELECT Id FROM vFail ORDER BY Id OFFSET 2 ROWS FETCH NEXT 2 ROWS ONLY", "3 ; 4"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id BETWEEN 2 AND 4", "2 ; 3 ; 4"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id LIKE '1%'", "1"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id IS NOT NULL", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE NOT x.Id = 3", "1 ; 2 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE NOT x.Id = 3", "1|-5 ; 2|-10 ; 4|10 ; 5|5 ; 6|3 ; 7|2 ; 8|2"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id <> 3 AND (x.Id < 2 OR x.Id > 6)", "1|-5 ; 7|2 ; 8|2"},
+	{"SELECT x.Id, x.q FROM (SELECT Id AS k, 10/(Id-3) AS q FROM W) x(Id, q) WHERE x.Id < 3", "1|-5 ; 2|-10"},
+	{"SELECT x.k, x.q FROM (SELECT Id AS k, 10/(Id-3) AS q FROM W) x WHERE x.k < 3", "1|-5 ; 2|-10"},
+	{"SELECT x.Id FROM (SELECT Id, Id AS Id2, 10/(Id-3) AS q FROM W) x WHERE x.Id2 < 3", "1 ; 2"},
+	{"SELECT COUNT(*) FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id < 3", "2"},
+	{"SELECT MAX(x.q) FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id < 3", "-5"},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id < 3 AND x.q < 0", "1 ; 2"},
+	{"SELECT COUNT(*) FROM (SELECT SUM(CAST(t AS int)) AS s FROM W) x", "1"},
+	{"SELECT x.Id FROM (SELECT Id, CAST(t AS int) AS c FROM W UNION SELECT Id, 1 FROM W) x", "245 Conversion failed when converting the varchar value 'x' to data type int."},
+	{"SELECT x.Id FROM (SELECT Id, 10/(Id-3) AS q FROM W UNION ALL SELECT Id, 1 FROM W) x WHERE x.Id < 3", "1 ; 2 ; 1 ; 2"},
+	{"SELECT x.a FROM (SELECT Id, 10/(Id-3), Id FROM W) x(a, b, c)", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"SELECT x.Id, x.q FROM (SELECT Id, 10/(Id-3) AS q FROM W) x WHERE x.Id < 2 OR x.q > 5", "8134 Divide by zero error encountered."},
+	{"SELECT x.Id, x.q FROM (SELECT Id AS a, 10/(Id-3) AS q FROM W) x(Id, q) WHERE x.Id < 3 AND x.q < 0", "1|-5 ; 2|-10"},
+	{"WITH c AS (SELECT Id, 10/(Id-3) AS q FROM W) SELECT W.Id FROM W JOIN c ON c.Id = W.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"WITH c AS (SELECT Id, 10/(Id-3) AS q FROM W) SELECT c.Id FROM c JOIN W ON c.Id = W.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+	{"WITH c AS (SELECT Id, 10/(Id-3) AS q FROM W) SELECT c.Id, c.q FROM c JOIN W ON c.Id = W.Id WHERE c.q < 100", "8134 Divide by zero error encountered."},
+	{"SELECT W.Id FROM W JOIN vFail v ON v.Id = W.Id AND W.Id < 3", "1 ; 2"},
+	{"SELECT W.Id FROM vFail v JOIN vOuter o ON o.Id = v.Id JOIN W ON W.Id = o.Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8"},
+}
+
+func TestAColumnThatRaisesStopsOnlyAStatementThatReadsIt(t *testing.T) {
+	b := storedFixture(t, lazyProjectionSetup...)
+	for _, c := range lazyProjectionCases {
+		if got := answerText(t, b, c.sql); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}
