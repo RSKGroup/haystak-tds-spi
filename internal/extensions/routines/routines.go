@@ -104,7 +104,7 @@ func SplitAS(s string) (head, body string, ok bool) {
 			i++
 		default:
 			j := i
-			for j < len(s) && !isWS(s[j]) && s[j] != '\'' && s[j] != '[' && !(s[j] == '-' && j+1 < len(s) && s[j+1] == '-') && !(s[j] == '/' && j+1 < len(s) && s[j+1] == '*') {
+			for j < len(s) && !isWS(s[j]) && s[j] != '\'' && s[j] != '[' && batch.SkipComment(s, j) == j {
 				j++
 			}
 			if j == i {
