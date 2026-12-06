@@ -112,6 +112,9 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 }
 
 func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
+	if describing(ctx) && writesUnderDescribe(sql) {
+		return nil, -1, nil
+	}
 	db := currentDB(ctx)
 	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
 		return rs, -1, err
@@ -133,6 +136,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, -1, err
 	}
 	prepareQuery(q, db)
+	if describing(ctx) {
+		ctx = context.WithValue(ctx, probeKey{}, true)
+	}
 	ctx = withRecursion(ctx, q.MaxRecursion)
 	if on, _ := ctx.Value(streamKey{}).(bool); on {
 		ctx = context.WithValue(ctx, topKey{}, q)
@@ -435,11 +441,11 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		if q.Database == "" {
 			q.Database = currentDB(ctx)
 		}
-		schema, _, err := introspectSchema(ctx, b, q)
+		schema, dbs, err := introspectSchema(ctx, b, q)
 		if err != nil {
 			return nil, err
 		}
-		rows, handled, err := infoschema.ResolveWith(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false))
+		rows, handled, err := infoschema.ResolveInCatalog(schema, listRoutines(ctx, b, q.Database), q, subEnv(ctx, b, q, false), sessionCatalog(dbs, q.Database), viewColumnReader(ctx, b, q.Database))
 		if err != nil {
 			return nil, err
 		}
@@ -468,7 +474,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 			}
 			rts = listRoutines(ctx, b, q.Database)
 		}
-		rows, handled, err := sysviews.ResolveWith(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false))
+		rows, handled, err := sysviews.ResolveViews(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false), viewColumnReader(ctx, b, q.Database))
 		if err != nil {
 			return nil, err
 		}
@@ -702,6 +708,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 			env.ObjectName, env.DBName = exec.CatalogResolvers(schema, rts, dbs)
 			env.Table, env.ObjectProp = exec.CatalogObjects(schema), exec.CatalogObjectProps(schema, rts)
 			env.RoutineDef = exec.RoutineDefs(rts)
+			env.ObjectID = exec.CatalogObjectID(exec.ObjectScope{DB: currentDB(ctx), System: isSystemView, Temp: sessionTemp(ctx), Schema: schema, Routine: rts})
 		}
 	}
 	return env
@@ -773,7 +780,7 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 	}
 	if ve.Kind == tds.ValFunc {
 		switch ve.Func {
-		case "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
+		case "OBJECT_ID", "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
 			return true
 		case "DB_NAME":
 			if len(ve.Args) > 0 {
@@ -1822,6 +1829,16 @@ func introspectSchemaUncached(ctx context.Context, b tds.Backend, q *tds.Query) 
 		}
 	}
 	return agg, dbs, nil
+}
+
+// sessionCatalog is the name, as the backend spells it, of the database the session reads; "" when the backend lists no databases (one that keeps a single database).
+func sessionCatalog(dbs []string, db string) string {
+	for _, d := range dbs {
+		if strings.EqualFold(d, db) {
+			return d
+		}
+	}
+	return ""
 }
 
 func isRuntimeDMV(table string) bool {

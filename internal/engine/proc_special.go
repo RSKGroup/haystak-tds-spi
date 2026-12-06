@@ -128,7 +128,7 @@ func rowIDRows(t catalog.Table, notNullOnly, current, v3 bool) [][]any {
 			continue
 		}
 		n := systypes.Name(cd.Type)
-		info := odbcColumn(cd.Type, n, v3, false)
+		info := odbcColumn(cd.Type, n, v3, false, false)
 		typeName := info.typeName
 		if cd.Identity {
 			typeName += " identity"

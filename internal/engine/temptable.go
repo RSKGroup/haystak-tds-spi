@@ -200,3 +200,15 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 	}
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
+
+// sessionTemp answers whether the temporary table a name gives is one of the session's.
+func sessionTemp(ctx context.Context) func(string) bool {
+	return func(name string) bool {
+		s := tempStoreFrom(ctx)
+		if s == nil {
+			return false
+		}
+		_, ok := s.get(name)
+		return ok
+	}
+}

@@ -105,13 +105,15 @@ func dateTrunc(a []any) any {
 	case "day", "dayofyear", "weekday":
 		return dayFloor(t)
 	case "hour":
-		return t.Truncate(time.Hour)
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, t.Location()) // the clock of the offset, not UTC
 	case "minute":
 		return t.Truncate(time.Minute)
 	case "second":
 		return t.Truncate(time.Second)
 	case "millisecond":
 		return t.Truncate(time.Millisecond)
+	case "microsecond":
+		return t.Truncate(time.Microsecond)
 	}
 	return nil
 }

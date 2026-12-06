@@ -183,7 +183,7 @@ func procedureGroup(text string) (int64, error) {
 func sprocColumn(q any, p procedureObject, param tds.RoutineParam, ordinal int64, v3 bool) []any {
 	t := systypes.FromDeclared(param.Type)
 	n := systypes.Name(t)
-	info := odbcColumn(t, n, v3, false)
+	info := odbcColumn(t, n, v3, false, false)
 	switch n {
 	case "date", "time", "datetime2", "datetimeoffset":
 		_, scale := systypes.PrecScale(t)

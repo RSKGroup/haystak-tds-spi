@@ -25,7 +25,7 @@ var dbCreateDate = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 type viewBuilder func() ([]catalog.Column, [][]any)
 
 // viewBuilders is the sys.* dispatch table; its keys are the wired set SupportedViews reports.
-func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo) map[string]viewBuilder {
+func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, vc ViewColumns) map[string]viewBuilder {
 	return map[string]viewBuilder{
 		"databases":                           func() ([]catalog.Column, [][]any) { return databasesRows(dbs) },
 		"configurations":                      configurationsRows,
@@ -40,8 +40,8 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 		"all_sql_modules":                     func() ([]catalog.Column, [][]any) { return sqlModulesRows(rts) },
 		"parameters":                          func() ([]catalog.Column, [][]any) { return parametersRows(rts) },
 		"all_parameters":                      func() ([]catalog.Column, [][]any) { return parametersRows(rts) },
-		"columns":                             func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
-		"all_columns":                         func() ([]catalog.Column, [][]any) { return columnsRows(schema) },
+		"columns":                             func() ([]catalog.Column, [][]any) { return columnsAndViewColumns(schema, rts, vc) },
+		"all_columns":                         func() ([]catalog.Column, [][]any) { return columnsAndViewColumns(schema, rts, vc) },
 		"types":                               typesRows,
 		"foreign_keys":                        func() ([]catalog.Column, [][]any) { return foreignKeysRows(schema) },
 		"indexes":                             func() ([]catalog.Column, [][]any) { return indexesRows(schema) },
@@ -58,7 +58,7 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 		"sequences":                           sequencesRows,
 		"synonyms":                            synonymsRows,
 		"sysobjects":                          func() ([]catalog.Column, [][]any) { return sysobjectsRows(schema, rts) },
-		"syscolumns":                          func() ([]catalog.Column, [][]any) { return syscolumnsRows(schema) },
+		"syscolumns":                          func() ([]catalog.Column, [][]any) { return syscolumnsRows(schema, rts, vc) },
 		"systypes":                            systypesRows,
 		"table_types":                         func() ([]catalog.Column, [][]any) { return tableTypesRows(schema) },
 		"database_principals":                 func() ([]catalog.Column, [][]any) { return databasePrincipalsRows(p) },
@@ -110,7 +110,7 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 
 // SupportedViews returns every wired sys.* view name, lower-cased and sorted.
 func SupportedViews() []string {
-	builders := viewBuilders(catalog.Schema{}, nil, nil, tds.Principal{}, nil)
+	builders := viewBuilders(catalog.Schema{}, nil, nil, tds.Principal{}, nil, nil)
 	names := make([]string, 0, len(builders))
 	for name := range builders {
 		names = append(names, name)
@@ -127,10 +127,18 @@ func Resolve(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Prin
 
 // ResolveWith is Resolve whose WHERE, select list and ORDER BY run the sub-selects of base.
 func ResolveWith(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query, base *exec.Env) (tds.Rows, bool, error) {
+	return ResolveViews(schema, rts, dbs, p, sess, spid, q, base, nil)
+}
+
+// ViewColumns answers the columns a stored view selects, by its name; none for a view it cannot read.
+type ViewColumns func(name string) []catalog.Column
+
+// ResolveViews is ResolveWith whose sys.columns and sys.all_columns list the columns vc answers for each stored view.
+func ResolveViews(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query, base *exec.Env, vc ViewColumns) (tds.Rows, bool, error) {
 	if !strings.EqualFold(q.Schema, "sys") {
 		return nil, false, nil
 	}
-	build, ok := viewBuilders(schema, rts, dbs, p, sess)[strings.ToLower(q.Table)]
+	build, ok := viewBuilders(schema, rts, dbs, p, sess, vc)[strings.ToLower(q.Table)]
 	if !ok {
 		return nil, true, fmt.Errorf("sysviews: sys.%s not supported", q.Table)
 	}
@@ -141,7 +149,7 @@ func ResolveWith(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
 	env := &exec.Env{ObjectName: obj, DBName: db, Table: exec.CatalogObjects(schema), ObjectProp: exec.CatalogObjectProps(schema, rts), RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
 	if base != nil {
-		env.Sub, env.SubType = base.Sub, base.SubType
+		env.Sub, env.SubType, env.ObjectID = base.Sub, base.SubType, base.ObjectID
 	}
 	r, err := exec.ApplyWith(cols, data, q, env)
 	return r, true, err
@@ -233,17 +241,45 @@ func tablesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// objectsRows is sys.objects: tables plus the stored views and procedures (sys.objects spans all object kinds).
+// objectsRows is sys.objects: tables, the constraints beneath them, and the stored routines (sys.objects spans all object kinds).
 func objectsRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
-		rows = append(rows, []any{t.Name, oid(t.Name), int64(1), "U ", "USER_TABLE", int64(0)})
+		rows = append(rows, []any{t.Name, oid(t.Name), int64(1), "U ", "USER_TABLE", int64(0), int64(0)})
+	}
+	for _, c := range exec.Constraints(schema) {
+		typ, desc := constraintTypeCodes(c.Kind)
+		rows = append(rows, []any{c.Name, oid(c.Name), int64(1), typ, desc, int64(0), oid(c.Table)})
 	}
 	for _, r := range rts {
 		typ, desc := routineTypeCodes(r.Kind)
-		rows = append(rows, []any{r.Name, oid(r.Name), int64(1), typ, desc, int64(0)})
+		rows = append(rows, []any{r.Name, oid(r.Name), int64(1), typ, desc, int64(0), routineParent(r)})
 	}
-	return objectCols(), rows
+	return append(objectCols(), int32c("parent_object_id")), rows
+}
+
+// routineParent is the object id of the table a trigger fires on, and 0 for any other routine.
+func routineParent(r *tds.Routine) int64 {
+	if r.Kind == tds.RoutineTrigger {
+		if p := triggerParent(r.Body); p != "" {
+			return oid(p)
+		}
+	}
+	return 0
+}
+
+func constraintTypeCodes(kind string) (string, string) {
+	switch kind {
+	case "PK":
+		return "PK", "PRIMARY_KEY_CONSTRAINT"
+	case "UQ":
+		return "UQ", "UNIQUE_CONSTRAINT"
+	case "F":
+		return "F ", "FOREIGN_KEY_CONSTRAINT"
+	case "C":
+		return "C ", "CHECK_CONSTRAINT"
+	}
+	return "D ", "DEFAULT_CONSTRAINT"
 }
 
 func viewsRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
@@ -306,6 +342,23 @@ func parametersRows(rts []*tds.Routine) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
+// columnsAndViewColumns is sys.columns: the columns of each table, then those of each stored view vc reads.
+func columnsAndViewColumns(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) ([]catalog.Column, [][]any) {
+	cols, rows := columnsRows(schema)
+	if vc == nil {
+		return cols, rows
+	}
+	for _, r := range rts {
+		if r.Kind != tds.RoutineView {
+			continue
+		}
+		for j, c := range vc(r.Name) {
+			rows = append(rows, columnRow(oid(r.Name), c, int64(j+1), 0))
+		}
+	}
+	return cols, rows
+}
+
 func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		int32c("object_id"), sname("name"), int32c("column_id"),
@@ -324,28 +377,32 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
-			prec, scale := systypes.PrecScale(c.Type)
 			def := int64(0)
 			if c.Default != "" {
 				def = oid("DF_" + t.Name + "_" + c.Name)
 			}
-			rows = append(rows, []any{
-				oid(t.Name), c.Name, int64(j + 1),
-				systypes.SystemID(c.Type), systypes.UserID(c.Type), systypes.Len(c.Type),
-				prec, scale, c.Type.Nullable, false,
-				systypes.Collation(c.Type), systypes.AnsiPadded(c.Type), false, c.Identity,
-				c.Computed != "", false, false, false,
-				false, false, false,
-				int64(0), def, int64(0), false,
-				int64(0), "NOT_APPLICABLE",
-				nil, nil, nil,
-				nil, nil,
-				false, false, nil, nil, false,
-				int64(0), nil, false,
-			})
+			rows = append(rows, columnRow(oid(t.Name), c, int64(j+1), def))
 		}
 	}
 	return cols, rows
+}
+
+func columnRow(objectID int64, c catalog.Column, id, def int64) []any {
+	prec, scale := systypes.PrecScale(c.Type)
+	return []any{
+		objectID, c.Name, id,
+		systypes.SystemID(c.Type), systypes.UserID(c.Type), systypes.Len(c.Type),
+		prec, scale, c.Type.Nullable, false,
+		systypes.Collation(c.Type), systypes.AnsiPadded(c.Type), false, c.Identity,
+		c.Computed != "", false, false, false,
+		false, false, false,
+		int64(0), def, int64(0), false,
+		int64(0), "NOT_APPLICABLE",
+		nil, nil, nil,
+		nil, nil,
+		false, false, nil, nil, false,
+		int64(0), nil, false,
+	}
 }
 
 func typesRows() ([]catalog.Column, [][]any) {
@@ -884,25 +941,36 @@ func synonymsRows() ([]catalog.Column, [][]any) {
 
 // sysobjectsRows is the legacy sys.sysobjects compatibility view (id/xtype/uid naming).
 func sysobjectsRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid")}
+	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj")}
 	var rows [][]any
 	for _, t := range schema.Tables {
-		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1)})
+		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0)})
+	}
+	for _, c := range exec.Constraints(schema) {
+		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table)})
 	}
 	for _, r := range rts {
 		x, _ := routineTypeCodes(r.Kind)
-		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1)})
+		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r)})
 	}
 	return cols, rows
 }
 
 // syscolumnsRows is the legacy sys.syscolumns compatibility view (id/colid/xtype naming).
-func syscolumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
+func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable")}
 	var rows [][]any
+	add := func(id int64, cs []catalog.Column) {
+		for j, c := range cs {
+			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable)})
+		}
+	}
 	for _, t := range schema.Tables {
-		for j, c := range t.Columns {
-			rows = append(rows, []any{c.Name, oid(t.Name), int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable)})
+		add(oid(t.Name), t.Columns)
+	}
+	for _, r := range rts {
+		if r.Kind == tds.RoutineView && vc != nil {
+			add(oid(r.Name), vc(r.Name))
 		}
 	}
 	return cols, rows

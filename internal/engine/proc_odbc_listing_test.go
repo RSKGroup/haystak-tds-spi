@@ -51,8 +51,8 @@ func TestSpStoredProceduresListsTheSystemProceduresOfThePatterns(t *testing.T) {
 	b := newOdbcBackend(t)
 	ctx := engine.WithDatabase(context.Background(), "testdb")
 	for _, c := range []struct{ sql, want string }{
-		{`EXEC sp_stored_procedures @sp_name = N'sp_col%'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
-		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'sys'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
+		{`EXEC sp_stored_procedures @sp_name = N'sp_col%'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
+		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'sys'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'dbo'`, ""},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_columns', @sp_owner = N's%'`, "testdb|sys|sp_columns;1|-1|-1|-1|NULL|2"},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'dbo', @fUsePattern = 0`, ""},

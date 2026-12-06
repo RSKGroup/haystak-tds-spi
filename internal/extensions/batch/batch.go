@@ -25,6 +25,10 @@ func Resolve(sql string) (string, error) {
 		if t == "" {
 			continue
 		}
+		if RoutineHead(t) { // a procedure's text is its own: no variable of the batch reaches it
+			out = append(out, t)
+			continue
+		}
 		switch strings.ToUpper(firstWord(t)) {
 		case "DECLARE":
 			if err := bindDeclare(stripComments(t), vars, types); err != nil {
@@ -46,12 +50,16 @@ func Resolve(sql string) (string, error) {
 	return strings.Join(out, "\n;\n"), nil
 }
 
-// Split cuts sql into statements: at each ';' outside strings, [names] and comments, and where T-SQL ends one without it.
+// Split cuts sql into statements: at each ';' outside strings, [names] and comments, and where T-SQL ends one without it. A CREATE or ALTER PROCEDURE runs to the end of the batch, as it does in SQL Server.
 func Split(sql string) []string {
 	var stmts []string
 	start := 0
 	add := func(s string) { stmts = append(stmts, cutStatements(s)...) }
 	for i := 0; i < len(sql); {
+		if i == start && RoutineHead(sql[start:]) {
+			add(sql[start:])
+			return stmts
+		}
 		if j := SkipComment(sql, i); j > i {
 			i = j
 			continue
@@ -122,6 +130,9 @@ func TrimLeadingComments(s string) string {
 	}
 	return strings.TrimSpace(s[i:])
 }
+
+// StripComments blanks every comment outside a string or [name].
+func StripComments(s string) string { return stripComments(s) }
 
 // stripComments blanks every comment outside a string or [name], for reading DECLARE and SET.
 func stripComments(s string) string {

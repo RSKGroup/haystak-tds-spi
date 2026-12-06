@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
@@ -36,21 +37,40 @@ func createProc(ctx context.Context, store tds.RoutineStore, db, s string) error
 	if !ok {
 		return fmt.Errorf("CREATE PROCEDURE: missing AS")
 	}
-	name, params := parseProcHead(head)
+	name, params := parseProcHead(withoutOptions(batch.StripComments(head)))
 	if name == "" {
 		return fmt.Errorf("CREATE PROCEDURE: missing name")
 	}
 	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineProc, Body: body, Params: params})
 }
 
+// withoutOptions drops the `WITH RECOMPILE`, `WITH EXECUTE AS ...` options that follow a procedure's parameters.
+func withoutOptions(head string) string {
+	depth, quoted := 0, false
+	for i := 0; i < len(head); i++ {
+		switch c := head[i]; {
+		case c == '\'':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && (c == 'w' || c == 'W') && i > 0 && unicode.IsSpace(rune(head[i-1])) && len(head) >= i+5 && strings.EqualFold(head[i:i+4], "WITH") && unicode.IsSpace(rune(head[i+4])):
+			return strings.TrimSpace(head[:i])
+		}
+	}
+	return head
+}
+
 // ExecProc runs a stored procedure: it substitutes the arguments for the parameters in the body and
-// executes it. found is false when name isn't a stored procedure.
-func ExecProc(ctx context.Context, store tds.RoutineStore, run routines.Runner, name string, args []routines.Arg) (tds.Rows, bool, error) {
+// executes it, returning every result set the body sends. found is false when name isn't a stored procedure.
+func ExecProc(ctx context.Context, store tds.RoutineStore, run routines.Runner, name string, args []routines.Arg) ([]tds.Rows, bool, error) {
 	r, found, err := store.GetRoutine(ctx, run.CurrentDB(ctx), name)
 	if err != nil || !found || r.Kind != tds.RoutineProc {
 		return nil, false, err
 	}
-	rows, e := run.Exec(ctx, substituteParams(r, args))
+	rows, e := run.ExecAll(ctx, substituteParams(r, args))
 	return rows, true, e
 }
 
@@ -92,7 +112,31 @@ func parseParam(part string) (tds.RoutineParam, bool) {
 	}
 	words := strings.Fields(part)
 	last := strings.ToUpper(words[len(words)-1])
-	return tds.RoutineParam{Name: name, Type: paramType(rest), Output: last == "OUT" || last == "OUTPUT"}, true
+	output := last == "OUT" || last == "OUTPUT"
+	return tds.RoutineParam{Name: name, Type: paramType(rest), Output: output, Default: paramDefault(rest, output)}, true
+}
+
+// paramDefault is the text after the `=` that follows a parameter's type, without a trailing OUTPUT, "" when there is none.
+func paramDefault(rest string, output bool) string {
+	depth, quoted := 0, false
+	for i := 0; i < len(rest); i++ {
+		switch c := rest[i]; {
+		case c == '\'':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == '=' && depth == 0:
+			def := strings.TrimSpace(rest[i+1:])
+			if f := strings.Fields(def); output && len(f) > 1 {
+				def = strings.TrimSpace(def[:len(def)-len(f[len(f)-1])])
+			}
+			return def
+		}
+	}
+	return ""
 }
 
 // paramType is the type word of the text after a parameter's name, with the parenthesised sizes that follow it.
@@ -128,6 +172,9 @@ func substituteParams(r *tds.Routine, args []routines.Arg) string {
 		v, ok := vals[strings.ToLower(p.Name)]
 		if !ok {
 			v = "NULL"
+			if p.Default != "" {
+				v = p.Default
+			}
 		}
 		body = replaceParam(body, p.Name, v)
 	}

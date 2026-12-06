@@ -1824,6 +1824,32 @@ func (p *parser) unclosedCall() error {
 	return p.syntaxNear()
 }
 
+// trimMode is LEADING, TRAILING or BOTH when the call TRIM( starts with it as a word of its own, which SQL Server reads as the end to trim and never as a column of that name; a name in brackets is a column.
+func (p *parser) trimMode() string {
+	t := p.peek()
+	if t.quoted || t.kind != tIdent && t.kind != tKeyword {
+		return ""
+	}
+	switch w := strings.ToUpper(t.text); w {
+	case "LEADING", "TRAILING", "BOTH":
+		return w
+	}
+	return ""
+}
+
+// trimFrom reads the string after the FROM of TRIM(chars FROM string); SQL Server stops at the first token that is not the closing parenthesis.
+func (p *parser) trimFrom() (*tds.ValueExpr, error) {
+	p.next() // FROM
+	s, err := p.valueExpr()
+	if err != nil {
+		return nil, err
+	}
+	if p.peek().kind != tRParen {
+		return nil, p.syntaxNear()
+	}
+	return s, nil
+}
+
 // starArg is the Msg 102 of a * given to an aggregate that is not a row count, or with another argument after it: SQL Server stops at the comma that follows the *, else at the *.
 func (p *parser) starArg(name string) error {
 	if p.peekN(1).kind == tComma {
@@ -1847,7 +1873,25 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 		p.next()
 	}
 	jsonObject := name == "JSON_OBJECT"
-	if p.peek().kind != tRParen {
+	fromForm := false
+	if plain && name == "TRIM" {
+		if mode := p.trimMode(); mode != "" {
+			p.next()
+			chars, err := p.valueExpr()
+			if err != nil {
+				return nil, err
+			}
+			if !p.isKeyword("FROM") {
+				return nil, p.syntaxNear()
+			}
+			str, err := p.trimFrom()
+			if err != nil {
+				return nil, err
+			}
+			args, fromForm = []*tds.ValueExpr{{Kind: tds.ValLit, Lit: strings.ToLower(mode)}, chars, str}, true
+		}
+	}
+	if !fromForm && p.peek().kind != tRParen {
 		for {
 			if p.peek().kind == tStar {
 				if isAggName(name) {
@@ -1866,6 +1910,14 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 					return nil, err
 				}
 				args = append(args, a)
+				if plain && name == "TRIM" && len(args) == 1 && p.isKeyword("FROM") {
+					str, err := p.trimFrom()
+					if err != nil {
+						return nil, err
+					}
+					args, fromForm = append(args, str), true
+					break
+				}
 				if jsonObject {
 					if p.peek().kind != tColon {
 						return nil, p.syntaxNear()
@@ -1906,7 +1958,7 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 		} else {
 			p.checkCall(typed, name, len(args))
 		}
-	case plain:
+	case plain && !fromForm:
 		p.checkCall(typed, name, len(args))
 	}
 	if p.peekIs("OVER") || p.withinFollows() {

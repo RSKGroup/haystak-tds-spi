@@ -63,6 +63,8 @@ func init() {
 	procDispatch["sp_columns"] = spColumns
 	procDispatch["sp_statistics"] = spStatistics
 	procDispatch["sp_columns_90"] = spColumns90
+	procDispatch["sp_columns_100"] = spColumns100
+	procDispatch["sp_describe_first_result_set"] = spDescribeFirstResultSet
 	procDispatch["sp_special_columns"] = spSpecialColumns
 	procDispatch["sp_databases"] = spDatabases
 	procDispatch["sp_stored_procedures"] = spStoredProcedures
@@ -208,8 +210,8 @@ func execProc(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool, e
 	if fn, ok := procDispatch[strings.ToLower(name)]; ok {
 		return fn(ctx, b, args)
 	}
-	if rs, found, err := execStoredProc(ctx, b, name, args); found || err != nil {
-		return rs, true, err
+	if sets, found, err := execStoredProc(ctx, b, name, args); found || err != nil {
+		return joinSets(sets), true, err
 	}
 	if strings.HasPrefix(strings.ToLower(name), "sp_") {
 		return nil, true, nil

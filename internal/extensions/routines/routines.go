@@ -12,12 +12,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
 // Runner is the engine seam: feature packages parse SQL themselves but execute it through these.
 type Runner interface {
-	Exec(ctx context.Context, sql string) (tds.Rows, error)       // run a SQL batch (procedure bodies)
+	Exec(ctx context.Context, sql string) (tds.Rows, error)       // run a SQL batch (procedure bodies); the last result set
+	ExecAll(ctx context.Context, sql string) ([]tds.Rows, error)  // run a SQL batch; every result set, in order
 	RunQuery(ctx context.Context, q *tds.Query) (tds.Rows, error) // run a parsed query (view expansion)
 	CurrentDB(ctx context.Context) string
 }
@@ -81,15 +83,39 @@ func isSystemSchema(s string) bool {
 	return strings.EqualFold(s, "INFORMATION_SCHEMA") || strings.EqualFold(s, "sys")
 }
 
-// SplitAS splits a definition at its top-level ` AS ` separator (the one after the header).
+// SplitAS splits a definition at its top-level ` AS ` separator (the one after the header), past comments, strings and `WITH EXECUTE AS`.
 func SplitAS(s string) (head, body string, ok bool) {
-	for i := 0; i+2 <= len(s); i++ {
-		if (s[i] == 'a' || s[i] == 'A') && (s[i+1] == 's' || s[i+1] == 'S') {
-			before := i == 0 || isWS(s[i-1])
-			after := i+2 == len(s) || isWS(s[i+2])
-			if before && after {
-				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+2:]), true
+	prev := ""
+	for i := 0; i < len(s); {
+		if j := batch.SkipComment(s, i); j > i {
+			i = j
+			continue
+		}
+		switch {
+		case s[i] == '\'':
+			for i++; i < len(s) && s[i] != '\''; i++ {
 			}
+			i++
+		case s[i] == '[':
+			for i++; i < len(s) && s[i] != ']'; i++ {
+			}
+			i++
+		case isWS(s[i]):
+			i++
+		default:
+			j := i
+			for j < len(s) && !isWS(s[j]) && s[j] != '\'' && s[j] != '[' && !(s[j] == '-' && j+1 < len(s) && s[j+1] == '-') && !(s[j] == '/' && j+1 < len(s) && s[j+1] == '*') {
+				j++
+			}
+			if j == i {
+				j++
+			}
+			word := strings.ToUpper(s[i:j])
+			if word == "AS" && prev != "EXECUTE" && prev != "EXEC" {
+				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[j:]), true
+			}
+			prev = word
+			i = j
 		}
 	}
 	return "", "", false

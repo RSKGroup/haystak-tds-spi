@@ -121,13 +121,11 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		if handled, err := trySelectAssign(ctx, n.SQL, sc, run); err != nil || handled {
 			return err
 		}
-		rows, err := run.Exec(ctx, subst(n.SQL, sc))
+		all, err := run.ExecAll(ctx, subst(n.SQL, sc))
 		if err != nil {
 			return err
 		}
-		if rows != nil {
-			st.results = append(st.results, rows)
-		}
+		st.results = append(st.results, all...)
 	case *Waitfor:
 		return execWaitfor(ctx, n)
 	case *Declare:

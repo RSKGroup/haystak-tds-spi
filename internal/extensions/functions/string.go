@@ -39,9 +39,28 @@ func init() {
 	register("DATALENGTH", dataLength)
 	register("UPPER", func(a []any) any { return textFn(a, strings.ToUpper) })
 	register("LOWER", func(a []any) any { return textFn(a, strings.ToLower) })
-	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })
-	register("RTRIM", func(a []any) any { return textFn(a, sqlvalue.RTrim) })
-	register("TRIM", func(a []any) any { return textFn(a, sqlvalue.Trim) })
+	register("LTRIM", func(a []any) any {
+		if len(a) == 2 {
+			return trimSet(a, 0, 1, "leading")
+		}
+		return textFn(a, sqlvalue.LTrim)
+	})
+	register("RTRIM", func(a []any) any {
+		if len(a) == 2 {
+			return trimSet(a, 0, 1, "trailing")
+		}
+		return textFn(a, sqlvalue.RTrim)
+	})
+	register("TRIM", func(a []any) any {
+		switch len(a) {
+		case 2:
+			return trimSet(a, 1, 0, "both")
+		case 3:
+			mode, _ := a[0].(string)
+			return trimSet(a, 2, 1, mode)
+		}
+		return textFn(a, sqlvalue.Trim)
+	})
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
 		for i := range a {
@@ -147,7 +166,11 @@ func init() {
 		if s == "" {
 			return nil
 		}
-		return int64([]rune(s)[0])
+		r := []rune(s)[0]
+		if r > 0xFFFF {
+			r = 0xD800 + (r-0x10000)>>10
+		}
+		return int64(r)
 	})
 	register("NCHAR", func(a []any) any {
 		n, ok := argInt(a, 0)
@@ -528,3 +551,21 @@ func substr(str string, start, length int) string {
 }
 
 // replaceFold finds matches under the default collation and keeps the unmatched text as stored; ASCII folding preserves byte offsets.
+
+// trimSet is the string a[si] without the characters of the set a[ci] at the end or ends the mode names ("leading", "trailing" or else both), compared as the default collation does; NULL when either is NULL.
+func trimSet(a []any, si, ci int, mode string) any {
+	chars, ok0 := textOrNull(a, ci)
+	s, ok1 := textOrNull(a, si)
+	if !ok0 || !ok1 {
+		return nil
+	}
+	set := fold.Key(chars)
+	in := func(r rune) bool { return strings.Contains(set, fold.Key(string(r))) }
+	if mode != "trailing" {
+		s = strings.TrimLeftFunc(s, in)
+	}
+	if mode != "leading" {
+		s = strings.TrimRightFunc(s, in)
+	}
+	return s
+}

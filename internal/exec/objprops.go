@@ -56,35 +56,65 @@ func CheckColumnID(t catalog.Table, expr string) int64 {
 	return found
 }
 
-// CatalogObjectProps builds the OBJECTPROPERTY resolver: the value SQL Server answers for a property of the table, view, procedure, function or constraint an object id names, keyed by the ids OBJECT_ID emits.
-func CatalogObjectProps(schema catalog.Schema, routines []*tds.Routine) func(int64, string) (int64, bool) {
-	objs := map[int64]objectInfo{}
-	referenced := map[string]bool{}
+type namedObject struct {
+	name string
+	o    objectInfo
+}
+
+// catalogObjects lists the objects a database holds, each by the name OBJECT_ID is asked for: its tables, their key, check and default constraints, and its routines.
+func catalogObjects(schema catalog.Schema, routines []*tds.Routine) (list []namedObject, referenced map[string]bool) {
+	referenced = map[string]bool{}
 	for _, t := range schema.Tables {
-		objs[functions.ObjectID(t.Name)] = objectInfo{kind: "U", table: t}
+		list = append(list, namedObject{t.Name, objectInfo{kind: "U", table: t}})
 		for _, ix := range TableIndexes(t) {
 			switch {
 			case ix.Primary:
-				objs[functions.ObjectID(ix.Name)] = objectInfo{kind: "PK", table: t, index: ix}
+				list = append(list, namedObject{ix.Name, objectInfo{kind: "PK", table: t, index: ix}})
 			case ix.Unique:
-				objs[functions.ObjectID(ix.Name)] = objectInfo{kind: "UQ", table: t, index: ix}
+				list = append(list, namedObject{ix.Name, objectInfo{kind: "UQ", table: t, index: ix}})
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			objs[functions.ObjectID("FK_"+t.Name+"_"+fk.RefTable)] = objectInfo{kind: "F", table: t, fkCols: len(fk.Columns)}
+			list = append(list, namedObject{"FK_" + t.Name + "_" + fk.RefTable, objectInfo{kind: "F", table: t, fkCols: len(fk.Columns)}})
 			referenced[strings.ToLower(fk.RefTable)] = true
 		}
 		for _, ck := range t.Checks {
-			objs[functions.ObjectID(ck.Name)] = objectInfo{kind: "C", table: t, fkCols: int(CheckColumnID(t, ck.Expression))}
+			list = append(list, namedObject{ck.Name, objectInfo{kind: "C", table: t, fkCols: int(CheckColumnID(t, ck.Expression))}})
 		}
 		for _, c := range t.Columns {
 			if c.Default != "" {
-				objs[functions.ObjectID("DF_"+t.Name+"_"+c.Name)] = objectInfo{kind: "D", table: t}
+				list = append(list, namedObject{"DF_" + t.Name + "_" + c.Name, objectInfo{kind: "D", table: t}})
 			}
 		}
 	}
 	for _, r := range routines {
-		objs[functions.ObjectID(r.Name)] = objectInfo{kind: routineKindCode(r.Kind)}
+		list = append(list, namedObject{r.Name, objectInfo{kind: routineKindCode(r.Kind)}})
+	}
+	return list, referenced
+}
+
+// Constraint is a key, check or default constraint of a table: Kind is PK, UQ, F, C or D and Name the one OBJECT_ID is asked for it.
+type Constraint struct{ Name, Kind, Table string }
+
+// Constraints lists the constraints OBJECT_ID resolves, so a catalog view that lists them shows the names and ids it answers.
+func Constraints(schema catalog.Schema) []Constraint {
+	list, _ := catalogObjects(schema, nil)
+	var out []Constraint
+	for _, n := range list {
+		switch n.o.kind {
+		case "PK", "UQ", "F", "C", "D":
+			out = append(out, Constraint{Name: n.name, Kind: n.o.kind, Table: n.o.table.Name})
+		}
+	}
+	return out
+}
+
+// CatalogObjectProps builds the OBJECTPROPERTY resolver: the value SQL Server answers for a property of the table, view, procedure, function or constraint an object id names, keyed by the ids OBJECT_ID emits.
+func CatalogObjectProps(schema catalog.Schema, routines []*tds.Routine) func(int64, string) (int64, bool) {
+	list, referenced := catalogObjects(schema, routines)
+	objs := map[int64]objectInfo{}
+	for _, n := range list {
+		objs[functions.ObjectID(n.name)] = n.o
 	}
 	return func(id int64, prop string) (int64, bool) {
 		o, ok := objs[id]

@@ -68,7 +68,7 @@ func parseValue(idx map[string]int, row []any, ve *tds.ValueExpr, v any, env *En
 		if out, _ := convertCall(idx, row, &cp, env); out != nil {
 			return out, nil
 		}
-		if d, ok := sqlvalue.ParseDate(text, sqlvalue.NoStyle); ok && ve.Cast == "SMALLDATETIME" && pastDateRange(d, "SMALLDATETIME") {
+		if ve.Cast == "SMALLDATETIME" && ParsePastSmallDate(text) {
 			return nil, errParseSmalldate
 		}
 	}
@@ -82,8 +82,24 @@ func parseValue(idx map[string]int, row []any, ve *tds.ValueExpr, v any, env *En
 	return nil, &sqlError{9819, "Error converting string value '" + s + "' into data type " + target + " using culture '" + name + "'."}
 }
 
-// errParseSmalldate is what SQL Server raises from PARSE and TRY_PARSE of a date outside a smalldatetime: its own cast of the .NET value, with the stack.
-var errParseSmalldate = &sqlError{6521, "A .NET Framework error occurred during statement execution: \r\nSystem.InvalidCastException: Specified cast is not valid.\r\nSystem.InvalidCastException: \r\n   at System.Data.SqlServer.Internal.CXVariantBase.SqlDateTimeToSmallDate(SqlDateTime sdt)\r\n   at System.Data.SqlServer.Internal.SqlParseIntrinsicImpl.<>c.<ParseSmalldate>b__10_0(CXVariantBase* pxvar, String strParse, CultureInfo ci)\r\n."}
+// ParseSmalldateMessage is what SQL Server raises (error 6521) from PARSE and TRY_PARSE of a date outside a smalldatetime: its own cast of the .NET value, with the stack.
+const ParseSmalldateMessage = "A .NET Framework error occurred during statement execution: \r\nSystem.InvalidCastException: Specified cast is not valid.\r\nSystem.InvalidCastException: \r\n   at System.Data.SqlServer.Internal.CXVariantBase.SqlDateTimeToSmallDate(SqlDateTime sdt)\r\n   at System.Data.SqlServer.Internal.SqlParseIntrinsicImpl.<>c.<ParseSmalldate>b__10_0(CXVariantBase* pxvar, String strParse, CultureInfo ci)\r\n."
+
+var errParseSmalldate = &sqlError{6521, ParseSmalldateMessage}
+
+// ParsePastSmallDate says the text a PARSE read for a smalldatetime is a date outside the type.
+func ParsePastSmallDate(text string) bool {
+	d, ok := sqlvalue.ParseDate(text, sqlvalue.NoStyle)
+	return ok && pastDateRange(d, "SMALLDATETIME")
+}
+
+// ParseTarget says PARSE reads a text as the type (its base name in any case).
+func ParseTarget(name string) bool { return parseTargets[strings.ToUpper(name)] }
+
+// ParseReading is the text CAST reads for what s spells as the type target (upper case, its base name) under the culture c; false says PARSE does not read it.
+func ParseReading(target, s string, c *culture.Culture) (string, bool) {
+	return parseText(&tds.ValueExpr{Cast: target}, s, c)
+}
 
 func parseCulture(name string) error {
 	return &sqlError{9818, "The culture parameter '" + name + "' provided in the function call is not supported."}

@@ -193,8 +193,11 @@ func TestSysTableTypes(t *testing.T) {
 	if len(rows) != 1 || cell(rows[0][1]) != "1" {
 		t.Fatalf("sys.table_types = %v, want OrderLineType is_table_type=1", rows)
 	}
-	if cell(rows[0][2]) != cell(objectID(t, "OrderLineType")) {
-		t.Errorf("type_table_object_id = %v, want OBJECT_ID(OrderLineType)", rows[0][2])
+	if rows[0][2] == nil {
+		t.Errorf("type_table_object_id = NULL, want the id of the type's table")
+	}
+	if got := objectID(t, "OrderLineType"); got != nil {
+		t.Errorf("OBJECT_ID(OrderLineType) = %v, want NULL: a table type is no object by that name", got)
 	}
 }
 

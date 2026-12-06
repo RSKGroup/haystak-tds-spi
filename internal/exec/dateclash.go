@@ -100,7 +100,11 @@ func plainOperandName(ve *tds.ValueExpr, env *Env) (string, bool) {
 		switch ve.Func {
 		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "SUBSTRING", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
 			if len(ve.Args) > 0 {
-				if name, ok := plainOperandName(ve.Args[0], env); ok && name != "bit" && name != "uniqueidentifier" && !strings.Contains(name, "binary") {
+				text := ve.Args[0]
+				if ve.Func == "TRIM" {
+					text = ve.Args[len(ve.Args)-1]
+				}
+				if name, ok := plainOperandName(text, env); ok && name != "bit" && name != "uniqueidentifier" && !strings.Contains(name, "binary") {
 					return name, true
 				}
 			}
