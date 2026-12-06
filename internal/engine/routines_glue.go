@@ -31,6 +31,10 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 			r.sess.rowCount = n
 			return nil, nil
 		}
+		if on, ok := parseFmtOnly(sql); ok {
+			r.sess.fmtOnly = on
+			return nil, nil
+		}
 		ctx = WithDatabase(ctx, r.sess.db) // run against the live session db, not the batch-entry snapshot
 	}
 	rows, _, err := Exec(ctx, r.b, sql)
@@ -47,7 +51,14 @@ func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, erro
 			r.sess.rowCount = n
 			return nil, nil
 		}
+		if on, ok := parseFmtOnly(sql); ok {
+			r.sess.fmtOnly = on
+			return nil, nil
+		}
 		ctx = WithDatabase(ctx, r.sess.db)
+		if r.sess.fmtOnly {
+			ctx = withDescribe(ctx)
+		}
 	}
 	res, _, err := NewSession(r.b, currentDB(ctx)).ExecBatch(ctx, sql)
 	if err != nil {

@@ -46,6 +46,7 @@ type Session struct {
 	db       string
 	rowCount int  // SET ROWCOUNT n; 0 = unlimited
 	stream   bool // the session answers the client: a statement that fails on a row answers the rows before it and then the error
+	fmtOnly  bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -86,6 +87,9 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 		res := make([]Result, len(rows))
 		for i, r := range rows {
+			if s.fmtOnly && r != nil {
+				r = &limitRows{Rows: r}
+			}
 			res[i] = Result{Rows: r, Affected: -1}
 		}
 		envDB := "" // a control-flow batch that ran USE [db] must still report the context change
@@ -112,7 +116,14 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			s.rowCount = n
 			continue
 		}
+		if on, ok := parseFmtOnly(stmt); ok {
+			s.fmtOnly = on
+			continue
+		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
+		if s.fmtOnly {
+			sctx = withDescribe(sctx)
+		}
 		rs, aff, err := queryOne(sctx, s.b, stmt)
 		if err != nil {
 			return nil, envDB, err
@@ -126,6 +137,9 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 				failed = failed || exec.Pending(set) != nil
 				if s.rowCount > 0 {
 					set = &limitRows{Rows: set, n: s.rowCount}
+				}
+				if s.fmtOnly {
+					set = &limitRows{Rows: set}
 				}
 				res = append(res, Result{Rows: set, Affected: -1})
 			}

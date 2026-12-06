@@ -112,6 +112,9 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 }
 
 func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
+	if describing(ctx) && writesUnderDescribe(sql) {
+		return nil, -1, nil
+	}
 	db := currentDB(ctx)
 	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
 		return rs, -1, err
@@ -133,6 +136,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, -1, err
 	}
 	prepareQuery(q, db)
+	if describing(ctx) {
+		ctx = context.WithValue(ctx, probeKey{}, true)
+	}
 	ctx = withRecursion(ctx, q.MaxRecursion)
 	if on, _ := ctx.Value(streamKey{}).(bool); on {
 		ctx = context.WithValue(ctx, topKey{}, q)

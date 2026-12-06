@@ -17,9 +17,11 @@ import (
 var (
 	sigColumns   = procSig{name: "sp_columns", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@column_name", "@ODBCVer"}, required: "@table_name"}
 	sigColumns90 = procSig{name: "sp_columns_90", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@column_name", "@ODBCVer", "@fUsePattern"}, required: "@table_name"}
+
+	sigColumns100 = procSig{name: "sp_columns_100", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@column_name", "@NameScope", "@ODBCVer", "@fUsePattern"}, required: "@table_name"}
 )
 
-func columnsColumns(v90 bool) []catalog.Column {
+func columnsColumns(v90, v100 bool) []catalog.Column {
 	s, i, n := types.String, types.Int32, types.Int16
 	cols := []catalog.Column{
 		shapeCol("TABLE_QUALIFIER", s, true), shapeCol("TABLE_OWNER", s, true), shapeCol("TABLE_NAME", s, true), shapeCol("COLUMN_NAME", s, true),
@@ -27,6 +29,11 @@ func columnsColumns(v90 bool) []catalog.Column {
 		shapeCol("SCALE", n, true), shapeCol("RADIX", n, true), shapeCol("NULLABLE", n, true), shapeCol("REMARKS", s, true),
 		shapeCol("COLUMN_DEF", s, true), shapeCol("SQL_DATA_TYPE", n, true), shapeCol("SQL_DATETIME_SUB", n, true), shapeCol("CHAR_OCTET_LENGTH", i, true),
 		shapeCol("ORDINAL_POSITION", i, true), shapeCol("IS_NULLABLE", s, true),
+	}
+	if v100 {
+		for _, c := range []string{"SS_IS_SPARSE", "SS_IS_COLUMN_SET", "SS_IS_COMPUTED", "SS_IS_IDENTITY"} {
+			cols = append(cols, shapeCol(c, n, true))
+		}
 	}
 	if v90 {
 		for _, c := range []string{"SS_UDT_CATALOG_NAME", "SS_UDT_SCHEMA_NAME", "SS_UDT_ASSEMBLY_TYPE_NAME", "SS_XML_SCHEMACOLLECTION_CATALOG_NAME", "SS_XML_SCHEMACOLLECTION_SCHEMA_NAME", "SS_XML_SCHEMACOLLECTION_NAME"} {
@@ -44,13 +51,18 @@ func spColumns90(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, 
 	return columnsProc(ctx, b, args, sigColumns90)
 }
 
+func spColumns100(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
+	return columnsProc(ctx, b, args, sigColumns100)
+}
+
 // columnsProc is the getColumns backing proc: the columns of the tables and views the call names, as ODBC describes them for the driver version it asks for.
 func columnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig) (tds.Rows, bool, error) {
 	a, err := bindProcArgs(sig, args)
 	if err != nil {
 		return nil, true, err
 	}
-	v90 := sig.name == sigColumns90.name
+	v100 := sig.name == sigColumns100.name
+	v90 := v100 || sig.name == sigColumns90.name
 	pattern, err := a.flag("@fUsePattern", true)
 	if err != nil {
 		return nil, true, err
@@ -70,10 +82,18 @@ func columnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig
 	case qualEmpty, qualWrong:
 		return nil, true, errWrongDatabase
 	}
-	cols := columnsColumns(v90)
+	nameScopeOK := true
+	if nv, given := a.val("@NameScope"); v100 && given {
+		scope, err := a.integer("@NameScope", 0)
+		if err != nil {
+			return nil, true, err
+		}
+		nameScopeOK = nv != nil && (scope == 0 || scope == 2)
+	}
+	cols := columnsColumns(v90, v100)
 	order := &tds.Query{OrderBy: []tds.OrderItem{{Column: "TABLE_OWNER"}, {Column: "TABLE_NAME"}, {Column: "ORDINAL_POSITION"}}}
 	db := procDatabase(ctx, qv)
-	if isSystemDB(db) || (!ownerNull && !nameMatches("dbo", owner, pattern)) {
+	if !nameScopeOK || isSystemDB(db) || (!ownerNull && !nameMatches("dbo", owner, pattern)) {
 		rs, err := exec.Apply(cols, nil, order)
 		return rs, true, err
 	}
@@ -87,7 +107,7 @@ func columnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig
 			if !colNull && !nameMatches(c.Name, colName, pattern) {
 				continue
 			}
-			data = append(data, columnRow(qualifier, table, c, int64(i+1), ver == 3, v90))
+			data = append(data, columnRow(qualifier, table, c, int64(i+1), ver == 3, v90, v100))
 		}
 	}
 	for _, t := range schema.Tables {
@@ -115,10 +135,10 @@ func viewColumns(ctx context.Context, b tds.Backend, name string) []catalog.Colu
 }
 
 // columnRow is the answer for one column: the ODBC data type and sizes of its SQL Server type, for the driver version and the proc's form.
-func columnRow(qualifier any, table string, c catalog.Column, ordinal int64, v3, v90 bool) []any {
+func columnRow(qualifier any, table string, c catalog.Column, ordinal int64, v3, v90, v100 bool) []any {
 	t := c.Type
 	n := systypes.Name(t)
-	info := odbcColumn(t, n, v3, v90)
+	info := odbcColumn(t, n, v3, v90, v100)
 	typeName := info.typeName
 	if c.Identity {
 		typeName += " identity"
@@ -137,6 +157,9 @@ func columnRow(qualifier any, table string, c catalog.Column, ordinal int64, v3,
 		info.scale, info.radix, boolInt64(nullable), nil,
 		def, info.sqlType, info.sub, info.octets,
 		ordinal, yesNo(nullable),
+	}
+	if v100 {
+		row = append(row, int64(0), int64(0), boolInt64(c.Computed != ""), boolInt64(c.Identity))
 	}
 	if v90 {
 		row = append(row, nil, nil, nil, nil, nil, nil)
@@ -164,7 +187,7 @@ type odbcInfo struct {
 }
 
 // odbcColumn is what SQL Server's sp_columns answers for a type: n is its sys.types name, v3 whether the driver is ODBC 3 (not 2), v90 whether the proc is sp_columns_90, which names the max types and xml as themselves.
-func odbcColumn(t types.Type, n string, v3, v90 bool) odbcInfo {
+func odbcColumn(t types.Type, n string, v3, v90, v100 bool) odbcInfo {
 	prec, scale := systypes.PrecScale(t)
 	size := systypes.Len(t)
 	text := func(dt int64, wide bool) odbcInfo {
@@ -223,6 +246,9 @@ func odbcColumn(t types.Type, n string, v3, v90 bool) odbcInfo {
 		}
 		return odbcInfo{dt, n, p, 16, sc, nil, 9, int64(3), nil}
 	case "date", "time", "datetime2", "datetimeoffset":
+		if v100 {
+			return dateTimeColumn(n, prec, scale, v3)
+		}
 		return odbcInfo{-9, n, prec, prec * 2, nil, nil, -9, nil, nil}
 	case "uniqueidentifier":
 		return odbcInfo{-11, n, 36, 16, nil, nil, -11, nil, nil}
@@ -255,6 +281,27 @@ func odbcColumn(t types.Type, n string, v3, v90 bool) odbcInfo {
 		return odbcInfo{-150, n, 0, 8000, nil, int64(10), -150, nil, int64(8000)}
 	}
 	return odbcInfo{-9, n, prec, size, nil, nil, -9, nil, nil}
+}
+
+// dateTimeColumn is what sp_columns_100 answers for the four date and time types: the ODBC date and time structs they bind to, in the driver's ODBC 2 or 3 codes.
+func dateTimeColumn(n string, prec, scale int64, v3 bool) odbcInfo {
+	switch n {
+	case "date":
+		dt := int64(9)
+		if v3 {
+			dt = 91
+		}
+		return odbcInfo{dt, n, prec, 6, int64(0), nil, 9, int64(1), nil}
+	case "time":
+		return odbcInfo{-154, n, prec, 12, scale, nil, -154, int64(0), nil}
+	case "datetime2":
+		dt := int64(11)
+		if v3 {
+			dt = 93
+		}
+		return odbcInfo{dt, n, prec, 16, scale, nil, 9, int64(3), nil}
+	}
+	return odbcInfo{-155, n, prec, 20, scale, nil, -155, int64(0), nil}
 }
 
 // maxType is a varchar, nvarchar or varbinary of no declared length: sp_columns answers it as the text, ntext or image it is read as, and sp_columns_90 as itself with no size.
