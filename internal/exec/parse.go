@@ -87,10 +87,10 @@ const ParseSmalldateMessage = "A .NET Framework error occurred during statement 
 
 var errParseSmalldate = &sqlError{6521, ParseSmalldateMessage}
 
-// ParsePastSmallDate says the text a PARSE read for a smalldatetime is a date outside the type.
+// ParsePastSmallDate says the text a PARSE read for a smalldatetime is a date outside the type but inside a datetime's range (before 1753 SQL Server's own cast fails and PARSE is error 9819, TRY_PARSE NULL).
 func ParsePastSmallDate(text string) bool {
 	d, ok := sqlvalue.ParseDate(text, sqlvalue.NoStyle)
-	return ok && pastDateRange(d, "SMALLDATETIME")
+	return ok && d.Year() >= 1753 && pastDateRange(d, "SMALLDATETIME")
 }
 
 // ParseTarget says PARSE reads a text as the type (its base name in any case).

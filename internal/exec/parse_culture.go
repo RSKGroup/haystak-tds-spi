@@ -73,7 +73,20 @@ func longestFirst(refs []nameRef) []nameRef {
 }
 
 func matchAt(rs []rune, i int, name []rune) bool {
-	return i+len(name) <= len(rs) && strings.EqualFold(string(rs[i:i+len(name)]), string(name))
+	if i+len(name) > len(rs) {
+		return false
+	}
+	for k, r := range name {
+		if o := rs[i+k]; o != r && (noCase(o) || noCase(r) || !strings.EqualFold(string(o), string(r))) {
+			return false
+		}
+	}
+	return true
+}
+
+// noCase is whether .NET's casing tables of SQL Server 2022 do not know the letter has a case: the small Cherokee letters and the Georgian capitals, which Unicode added after them.
+func noCase(r rune) bool {
+	return r >= 0x1C90 && r <= 0x1CBF || r >= 0xAB70 && r <= 0xABBF
 }
 
 func wholeWord(rs []rune, i, n int) bool {
@@ -158,20 +171,18 @@ func atoiSafe(s string) int {
 	return n
 }
 
-// twoDigitYear is the year of a number text: a two-digit year is 2000 to 2029 or 1930 to 1999.
-func twoDigitYear(s string) int {
+// twoDigitYear is the year of a number text: a text of one or two digits is the year of the hundred that ends at the calendar's pivot (2000 to 2029 or 1930 to 1999 in the Gregorian calendar).
+func twoDigitYear(s string, c *culture.Culture) int {
 	n := atoiSafe(s)
 	if len(s) > 2 {
 		return n
 	}
-	if n <= 29 {
-		return 2000 + n
+	p := c.Cal.Pivot()
+	if y := p/100*100 + n; y <= p {
+		return y
+	} else {
+		return y - 100
 	}
-	return 1900 + n
-}
-
-func daysInMonthOf(y, m int) int {
-	return time.Date(y, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
 func first(l []string, n int) []string {
@@ -199,7 +210,10 @@ func dotClock(text string) []int {
 	return nil
 }
 
-func nowYear() int { return functions.Clock().Year() }
+func nowYear(c *culture.Culture) int {
+	y, _, _, _ := c.Cal.Fields(functions.Clock())
+	return y
+}
 
 // takeClock reads the clock and its AM or PM out of the text and returns the text without them.
 func takeClock(text string, c *culture.Culture) (string, civil, bool) {
@@ -245,12 +259,29 @@ func takeClock(text string, c *culture.Culture) (string, civil, bool) {
 	return string(rs), out, true
 }
 
+// withoutEra puts a space for each era word of the culture, as it writes it (g in a custom format) or abbreviates it, wherever it stands as a whole word and whatever its case; .NET reads the date beside it and drops the word.
+func withoutEra(rs []rune, c *culture.Culture) []rune {
+	n := c.Names
+	var words []string
+	if n.Era != "" {
+		words = append(words, n.Era)
+		if strings.EqualFold(n.Era, "A.D.") {
+			words = append(words, "AD")
+		}
+	}
+	if n.EraAlt != "" {
+		words = append(words, n.EraAlt)
+	}
+	return replaceNames(rs, longestFirst(refsOf(0, 1, words)))
+}
+
 // parseCivil reads a date and a time as .NET reads them under a culture: the numbers in the order of the culture, the names of its months and days, the words its patterns put between them, the clock before or after the date with an AM or a PM, a Z or an offset.
 func parseCivil(text string, c *culture.Culture) (civil, bool) {
 	s := strings.Trim(text, whiteSpace)
 	if s == "" {
 		return civil{}, false
 	}
+	s = strings.TrimSpace(string(withoutEra([]rune(s), c)))
 	if out, ok := patternCivil(s, c); ok {
 		return out, true
 	}
@@ -330,15 +361,13 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 			return civil{}, false
 		}
 		if !given {
-			y = nowYear()
+			y = nowYear(c)
 		}
-		if y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > daysInMonthOf(y, mo) {
+		day, found := c.Cal.Date(y, mo, d)
+		if !found || weekday >= 0 && int(day.Weekday()) != weekday {
 			return civil{}, false
 		}
-		if weekday >= 0 && int(time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC).Weekday()) != weekday {
-			return civil{}, false
-		}
-		out.y, out.mo, out.d, out.hasDate = y, mo, d, true
+		out.y, out.mo, out.d, out.hasDate = day.Year(), int(day.Month()), day.Day(), true
 	} else if weekday >= 0 || !out.hasClock {
 		return civil{}, false
 	}
@@ -354,14 +383,14 @@ func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, giv
 		switch len(nums) {
 		case 1:
 			if long(nums[0]) {
-				return twoDigitYear(nums[0]), mo, 1, true, true
+				return twoDigitYear(nums[0], c), mo, 1, true, true
 			}
 			return 0, mo, atoiSafe(nums[0]), false, true
 		case 2:
 			if long(nums[0]) || strings.HasPrefix(dateOrder(c), "y") && !long(nums[1]) {
-				return twoDigitYear(nums[0]), mo, atoiSafe(nums[1]), true, true
+				return twoDigitYear(nums[0], c), mo, atoiSafe(nums[1]), true, true
 			}
-			return twoDigitYear(nums[1]), mo, atoiSafe(nums[0]), true, true
+			return twoDigitYear(nums[1], c), mo, atoiSafe(nums[0]), true, true
 		}
 	case len(nums) == 3:
 		order := dateOrder(c)
@@ -374,13 +403,13 @@ func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, giv
 		for i := 0; i < 3; i++ {
 			vals[order[i]] = nums[i]
 		}
-		return twoDigitYear(vals['y']), atoiSafe(vals['m']), atoiSafe(vals['d']), true, true
+		return twoDigitYear(vals['y'], c), atoiSafe(vals['m']), atoiSafe(vals['d']), true, true
 	case len(nums) == 2:
 		switch {
 		case long(nums[0]):
-			return twoDigitYear(nums[0]), atoiSafe(nums[1]), 1, true, true
+			return twoDigitYear(nums[0], c), atoiSafe(nums[1]), 1, true, true
 		case long(nums[1]):
-			return twoDigitYear(nums[1]), atoiSafe(nums[0]), 1, true, true
+			return twoDigitYear(nums[1], c), atoiSafe(nums[0]), 1, true, true
 		}
 		if strings.ReplaceAll(dateOrder(c), "y", "") == "dm" {
 			return 0, atoiSafe(nums[1]), atoiSafe(nums[0]), false, true

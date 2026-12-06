@@ -5,7 +5,6 @@ package exec
 
 import (
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/culture"
@@ -110,7 +109,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 	m := &patMatch{rs: []rune(strings.TrimSpace(text)), c: c}
 	n := c.Names
 	var out civil
-	month, day, weekday, year := -1, 0, -1, 0
+	month, day, weekday, year := -1, -1, -1, -1
 	hour, designator := -1, 0
 	fail := civil{}
 	for _, t := range patTokens(pat) {
@@ -125,6 +124,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 		case 'M':
 			if t.n <= 2 {
 				month, ok = m.number(1, 2)
+				ok = ok && month > 0
 				month--
 			} else if month, ok = m.name(n.Months, n.MonthsGen, n.MonthsAbbr, n.MonthsAbbrGen); ok {
 				month %= 12
@@ -132,7 +132,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 		case 'y':
 			start := m.pos
 			if year, ok = m.number(1, 4); ok && m.pos-start <= 2 {
-				year = twoDigitYear(string(m.rs[start:m.pos]))
+				year = twoDigitYear(string(m.rs[start:m.pos]), c)
 			}
 		case 'h', 'H':
 			hour, ok = m.number(1, 2)
@@ -185,23 +185,21 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 			return fail, false
 		}
 	}
-	if month >= 0 || day > 0 || year > 0 {
-		if year == 0 {
-			year = nowYear()
+	if month >= 0 || day >= 0 || year >= 0 {
+		if year < 0 {
+			year = nowYear(c)
 		}
 		if month < 0 {
 			month = 0
 		}
-		if day == 0 {
+		if day < 0 {
 			day = 1
 		}
-		if year < 1 || year > 9999 || month > 11 || day < 1 || day > daysInMonthOf(year, month+1) {
+		date, found := c.Cal.Date(year, month+1, day)
+		if !found || weekday >= 0 && int(date.Weekday()) != weekday {
 			return fail, false
 		}
-		if weekday >= 0 && int(time.Date(year, time.Month(month+1), day, 0, 0, 0, 0, time.UTC).Weekday()) != weekday {
-			return fail, false
-		}
-		out.y, out.mo, out.d, out.hasDate = year, month+1, day, true
+		out.y, out.mo, out.d, out.hasDate = date.Year(), int(date.Month()), date.Day(), true
 	}
 	return out, out.hasDate || out.hasClock
 }

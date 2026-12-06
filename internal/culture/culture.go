@@ -34,7 +34,7 @@ type Amount struct {
 	Negate string `json:"neg"`
 }
 
-// Names is what a culture calls the months and the days, its AM and PM, its separators and its era.
+// Names is what a culture calls the months and the days, its AM and PM, its separators and its era (EraAlt is a second spelling of it that a text may use); Cal names its calendar where it is not the Gregorian one (the months are the months of that calendar).
 type Names struct {
 	Months        []string `json:"months"`
 	MonthsAbbr    []string `json:"monthsAbbr"`
@@ -47,6 +47,8 @@ type Names struct {
 	DateSep       string   `json:"dateSep"`
 	TimeSep       string   `json:"timeSep"`
 	Era           string   `json:"era"`
+	EraAlt        string   `json:"eraAlt,omitempty"`
+	Cal           string   `json:"cal"`
 }
 
 // Patterns are the standard date and time patterns of a culture, in .NET's custom format language.
@@ -67,6 +69,7 @@ type Culture struct {
 	Pct   Amount
 	Names Names
 	Pat   Patterns
+	Cal   Calendar
 }
 
 type table struct {
@@ -100,7 +103,7 @@ func load() {
 }
 
 func build(name string, ix [5]int) *Culture {
-	return &Culture{Name: name, Num: tab.Num[ix[0]], Cur: tab.Cur[ix[1]], Pct: tab.Pct[ix[2]], Names: tab.Names[ix[3]], Pat: tab.Pat[ix[4]]}
+	return &Culture{Name: name, Num: tab.Num[ix[0]], Cur: tab.Cur[ix[1]], Pct: tab.Pct[ix[2]], Names: tab.Names[ix[3]], Pat: tab.Pat[ix[4]], Cal: calendarOf(tab.Names[ix[3]].Cal)}
 }
 
 // Invariant is the culture of a name the table has no data for, which SQL Server answers with its invariant data.
