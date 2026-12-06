@@ -191,7 +191,7 @@ func orderMembers(members []int, rows [][]any, idx map[string]int, order []tds.O
 	}
 	sort.SliceStable(pairs, func(a, b int) bool {
 		for j, o := range order {
-			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false)
+			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false, env.orderKind(o))
 			if c == 0 {
 				continue
 			}

@@ -389,7 +389,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		}
 		sort.SliceStable(perm, func(a, b int) bool {
 			for j, o := range q.OrderBy {
-				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
+				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
 				if c == 0 {
 					continue
 				}
@@ -417,7 +417,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	if q.WithTies && sortedKeys != nil {
 		limit = withTies(limit, len(out), func(i, j int) bool {
 			for t, o := range q.OrderBy {
-				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive, uuidOperandOf(env, nil, o.Column)) != 0 {
+				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), collNone) != 0 { // peers are exact either way
 					return false
 				}
 			}

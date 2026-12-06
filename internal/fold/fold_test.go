@@ -73,11 +73,34 @@ func TestCaseSensitive(t *testing.T) {
 		"SQL_Latin1_General_CP1_CS_AS": true,
 		"latin1_general_100_cs_as_sc":  true,
 		"SQL_Latin1_General_CP1_CI_AS": false,
-		"Latin1_General_BIN2":          false,
+		"Latin1_General_BIN2":          true,
+		"Latin1_General_BIN":           true,
+		"latin1_general_100_bin2_utf8": true,
+		"Latin1_General_100_CI_AS":     false,
+		"Latin1_General_BINARY":        false,
 		"":                             false,
 	} {
 		if got := CaseSensitive(name); got != want {
 			t.Errorf("CaseSensitive(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestBinary(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Latin1_General_BIN":           true,
+		"Latin1_General_BIN2":          true,
+		"Latin1_General_100_BIN2":      true,
+		"latin1_general_100_bin2_utf8": true,
+		"SQL_Latin1_General_CP437_BIN": true,
+		"Latin1_General_CS_AS":         false,
+		"Latin1_General_CI_AS":         false,
+		"Latin1_General_BINARY":        false,
+		"BIN":                          true,
+		"":                             false,
+	} {
+		if got := Binary(name); got != want {
+			t.Errorf("Binary(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

@@ -1,0 +1,132 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package exec
+
+import (
+	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
+	"github.com/RSKGroup/haystak-tds-spi/tds"
+)
+
+// collKind is how a COLLATE in the statement orders the texts it labels.
+type collKind int
+
+const (
+	collNone      collKind = iota // no COLLATE that orders: the texts keep the statement's order
+	collDict                      // a _CS_ collation: dictionary order, a lower case letter before its capital
+	collDictSQL                   // a SQL_ _CS_ collation, which orders a varchar as collDictUpper and any other text as collDict
+	collDictUpper                 // a capital before its lower case letter
+	collCode                      // a _BIN or _BIN2 collation: code point order
+)
+
+func collationOrder(name string) collKind {
+	switch {
+	case fold.Binary(name):
+		return collCode
+	case !fold.CaseSensitive(name):
+		return collNone
+	case strings.HasPrefix(strings.ToUpper(name), "SQL_"):
+		return collDictSQL
+	}
+	return collDict
+}
+
+// settled is k with a SQL_ collation read for a text that is national or not.
+func settled(k collKind, national bool) collKind {
+	switch {
+	case k != collDictSQL:
+		return k
+	case national:
+		return collDict
+	}
+	return collDictUpper
+}
+
+// textCompare orders two texts under a COLLATE: by code point for collCode, otherwise by the letters regardless of case and then by the case of the first letter that differs.
+func textCompare(a, b string, kind collKind) int {
+	if kind == collCode {
+		return strings.Compare(fold.Pad(a), fold.Pad(b))
+	}
+	if c := fold.Compare(a, b); c != 0 {
+		return c
+	}
+	c := strings.Compare(fold.Pad(a), fold.Pad(b))
+	if kind == collDict {
+		return -c
+	}
+	return c
+}
+
+// collatedOrder is the order the COLLATE operands of the statement name for the column called col ("" for an operand that is no column): that of the operands that are it where there are any, else that of all of them; collNone where none orders or the ones that count disagree.
+func (e *Env) collatedOrder(col string) collKind {
+	var by, all collKind
+	byBad, allBad := false, false
+	for _, ve := range e.collated {
+		k := collationOrder(ve.Collate)
+		if k == collNone {
+			continue
+		}
+		allBad = allBad || all != collNone && all != k
+		all = k
+		if ve.Col != col {
+			continue
+		}
+		byBad = byBad || by != collNone && by != k
+		by = k
+	}
+	switch {
+	case by != collNone && !byBad:
+		return by
+	case by != collNone || allBad:
+		return collNone
+	}
+	return all
+}
+
+// orderKind is the order an ORDER BY term over a _CS_ or _BIN collation asks of the column it sorts.
+func (e *Env) orderKind(o tds.OrderItem) collKind {
+	if !o.CaseSensitive {
+		return collNone
+	}
+	k := e.collatedOrder(o.Column)
+	if k != collDictSQL {
+		return k
+	}
+	t, known := e.colType(o.Column)
+	return settled(k, known && isNationalType(t))
+}
+
+// predicateKind is the order a comparison over a _CS_ or _BIN collation asks of its two texts; a text beside a national one is read as one.
+func (e *Env) predicateKind(p *tds.Predicate) collKind {
+	if !p.CaseSensitive {
+		return collNone
+	}
+	left, right := sideExpr(p.LeftExpr, p.Column), rightExpr(p)
+	k := collationOrder(left.Collate)
+	if k == collNone && right != nil {
+		k = collationOrder(right.Collate)
+	}
+	if k == collNone {
+		k = e.collatedOrder(p.Column)
+	}
+	if k != collDictSQL {
+		return k
+	}
+	return settled(k, isNationalType(e.typeOf(left)) || right != nil && isNationalType(e.typeOf(right)))
+}
+
+// orderedTruth is the truth of `v op rhs` for two texts a COLLATE orders; false in the second result where they are no two texts or no COLLATE orders them.
+func (e *Env) orderedTruth(p *tds.Predicate, op tds.Op, v, rhs any) (truth, bool) {
+	a, ok := v.(string)
+	b, ok2 := rhs.(string)
+	if !ok || !ok2 {
+		return truthTrue, false
+	}
+	kind := e.predicateKind(p)
+	if kind == collNone {
+		return truthTrue, false
+	}
+	return truthOf(satisfies(op, textCompare(a, b, kind))), true
+}

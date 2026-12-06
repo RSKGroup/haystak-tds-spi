@@ -45,6 +45,15 @@ func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	return rs, err
 }
 
+func colTypeOf(cols []catalog.Column, idx map[string]int) func(string) (types.Type, bool) {
+	return func(name string) (types.Type, bool) {
+		if i, ok := resolveCol(idx, name); ok {
+			return cols[i].Type, true
+		}
+		return types.Type{}, false
+	}
+}
+
 func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
 	idx := indexCols(cols)
 	if env == nil {
@@ -52,14 +61,10 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	{
 		e := *env
-		e.colType = func(name string) (types.Type, bool) {
-			if i, ok := resolveCol(idx, name); ok {
-				return cols[i].Type, true
-			}
-			return types.Type{}, false
-		}
+		e.colType = func(name string) (types.Type, bool) { return colTypeOf(cols, idx)(name) }
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
+		e.collated = q.Collated
 		env = &e
 	}
 	typeSubSelects(cols, idx, q, env)
@@ -494,6 +499,8 @@ type Env struct {
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
 
+	collated []*tds.ValueExpr // the operands of the statement a COLLATE follows, which say how a text is ordered
+
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
 	plans   *typePlans
@@ -665,6 +672,9 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	v, rhs = binaryNationalOperands(env, p, v, rhs)
 	v, rhs = binaryWholeOperands(env, p, v, rhs)
 	v, rhs = realOperands(env, p, v, rhs)
+	if t, ok := env.orderedTruth(p, op, v, rhs); ok {
+		return t, nil
+	}
 	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
 }
 
@@ -825,7 +835,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 		if !ok {
 			continue
 		}
-		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column))
+		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
 		if c == 0 {
 			continue
 		}
@@ -838,7 +848,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 }
 
 // orderCompare orders two sort keys as SQL Server does: NULL before every value, a uniqueidentifier by its bytes as they lie in memory, a pair it cannot compare as equal.
-func orderCompare(a, b any, exact, uuid bool) int {
+func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
 	switch {
 	case a == nil && b == nil:
 		return 0
@@ -848,6 +858,13 @@ func orderCompare(a, b any, exact, uuid bool) int {
 		return 1
 	case uuid:
 		return strings.Compare(guidOrderKey(toStr(a)), guidOrderKey(toStr(b)))
+	}
+	if kind != collNone {
+		as, aok := a.(string)
+		bs, bok := b.(string)
+		if aok && bok {
+			return textCompare(as, bs, kind)
+		}
 	}
 	c, ok := compareCS(a, b, exact)
 	if !ok {
