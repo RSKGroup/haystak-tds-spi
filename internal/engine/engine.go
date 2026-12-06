@@ -592,6 +592,21 @@ func resolveStatementSubqueries(ctx context.Context, b tds.Backend, q *tds.Query
 				return err
 			}
 		}
+		if it.Window != nil {
+			if err := resolveWindowSubqueries(ctx, b, it.Window, quals); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// resolveWindowSubqueries runs the uncorrelated sub-selects among the arguments of a window function once, where LAG and LEAD would run them for every row.
+func resolveWindowSubqueries(ctx context.Context, b tds.Backend, w *tds.WindowSpec, quals map[string]bool) error {
+	for _, a := range w.Args {
+		if err := resolveValueSubqueries(ctx, b, a, quals); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -950,6 +965,11 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 			ve.LitType = &t
 		}
 		return nil
+	}
+	if ve.Kind == tds.ValWindow && ve.Window != nil {
+		if err := resolveWindowSubqueries(ctx, b, ve.Window, quals); err != nil {
+			return err
+		}
 	}
 	for _, sub := range []*tds.ValueExpr{ve.Left, ve.Right, ve.Operand, ve.Else} {
 		if err := resolveValueSubqueries(ctx, b, sub, quals); err != nil {

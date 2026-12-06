@@ -108,6 +108,10 @@ func windowColType(w *tds.WindowSpec, cols []catalog.Column, idx map[string]int)
 // computeWindow returns one value per input row (indexed by original position): partition the rows,
 // order each partition, then apply the function over that ordered sequence.
 func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env) ([]any, error) {
+	args, err := readWindowArgs(w, idx, env)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]any, len(rows))
 	pIdx := make([]int, 0, len(w.PartitionBy))
 	for k, pc := range w.PartitionBy {
@@ -138,7 +142,7 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 		if err := orderMembers(members, rows, idx, w.OrderBy, env); err != nil {
 			return nil, err
 		}
-		if err := applyWindow(w, members, rows, idx, env, out); err != nil {
+		if err := applyWindow(w, args, members, rows, idx, env, out); err != nil {
 			return nil, err
 		}
 	}
@@ -225,7 +229,7 @@ func windowOrderKey(row []any, idx map[string]int, order []tds.OrderItem, env *E
 }
 
 // applyWindow assigns the function value to out[origRowIndex] for each member of an ordered partition.
-func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int, env *Env, out []any) error {
+func applyWindow(w *tds.WindowSpec, args *windowArgs, members []int, rows [][]any, idx map[string]int, env *Env, out []any) error {
 	switch w.Func {
 	case "ROW_NUMBER":
 		for i, m := range members {
@@ -281,12 +285,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 			i = j + 1
 		}
 	case "NTILE":
-		n := 1
-		if len(w.Args) >= 1 {
-			if v, ok := toInt(asLit(w.Args[0])); ok && v >= 1 {
-				n = int(v)
-			}
-		}
+		n := int(args.buckets)
 		total := len(members)
 		base, rem := total/n, total%n
 		bucketSize := func(b int) int {
@@ -329,31 +328,7 @@ func applyWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]
 			out[m] = cells[at]
 		}
 	case "LAG", "LEAD":
-		offset := 1
-		if len(w.Args) >= 2 {
-			if n, ok := toInt(asLit(w.Args[1])); ok {
-				offset = int(n)
-			}
-		}
-		var def any
-		if len(w.Args) >= 3 {
-			def = asLit(w.Args[2])
-		}
-		for i, m := range members {
-			j := i - offset
-			if w.Func == "LEAD" {
-				j = i + offset
-			}
-			if j < 0 || j >= len(members) {
-				out[m] = def
-				continue
-			}
-			v, err := evalValue(idx, rows[members[j]], w.Args[0], env)
-			if err != nil {
-				return err
-			}
-			out[m] = v
-		}
+		return lagLead(w, args, members, rows, idx, env, out)
 	case "PERCENTILE_CONT", "PERCENTILE_DISC":
 		return percentileWindow(w, members, rows, idx, env, out)
 	case "SUM", "AVG", "COUNT", "COUNT_BIG", "MIN", "MAX", "STDEV", "STDEVP", "VAR", "VARP":
@@ -548,18 +523,4 @@ func keysEqual(a, b []any, order []tds.OrderItem) bool {
 		}
 	}
 	return true
-}
-
-func asLit(ve *tds.ValueExpr) any {
-	switch {
-	case ve == nil:
-		return nil
-	case ve.Kind == tds.ValLit:
-		return ve.Lit
-	case ve.Kind == tds.ValCast && ve.Left != nil && ve.Left.Kind == tds.ValLit: // a variable is the cast of its value to its type
-		if v, err := evalValue(nil, nil, ve, &Env{}); err == nil {
-			return v
-		}
-	}
-	return nil
 }
