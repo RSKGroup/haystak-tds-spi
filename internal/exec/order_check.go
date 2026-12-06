@@ -409,6 +409,19 @@ func SplitErrors(err error) []error {
 	return []error{err}
 }
 
+// InvalidColumnNames is the names of the columns an error says are invalid (the text of Msg 207), and whether every error it stands for is that one.
+func InvalidColumnNames(err error) ([]string, bool) {
+	var names []string
+	for _, e := range SplitErrors(err) {
+		name, ok := strings.CutPrefix(e.Error(), "Invalid column name '")
+		if !ok {
+			return nil, false
+		}
+		names = append(names, strings.TrimSuffix(name, "'."))
+	}
+	return names, len(names) > 0
+}
+
 // IsNameError is whether err is one of the errors NameSource raises for the names of a source.
 func IsNameError(err error) bool { return NameErrorNumber(err) != 0 }
 

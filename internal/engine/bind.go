@@ -14,12 +14,14 @@ import (
 // binder puts an enclosing row's values into a subquery at any depth; a name the subquery defines shadows it.
 type binder struct {
 	resolve func(string) (any, bool)
-	typeOf  func(string) (types.Type, bool) // the type of a column resolve reads; nil leaves the bound value as a bare literal
-	note    func(*tds.ValueExpr, string)    // told which enclosing column each bound literal stands for; nil leaves it unsaid
+	typeOf  func(string) (types.Type, bool)          // the type of a column resolve reads; nil leaves the bound value as a bare literal
+	note    func(*tds.ValueExpr, string)             // told which enclosing column each bound literal stands for; nil leaves it unsaid
+	own     func(*tds.Query) (map[string]bool, bool) // the lower-cased names of the columns a query's own sources carry; nil leaves a bare name of a sub-select with a FROM to its own sources
+	levels  []*tds.Query                             // the queries with sources of their own between the root of this binding and the name read, whose sources shadow an enclosing column
 }
 
 func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
-	return binder{resolve, typeOf, nil}.query(sub, nil)
+	return binder{resolve: resolve, typeOf: typeOf}.query(sub, nil)
 }
 
 // isCorrelated reports whether sub reads any of the enclosing query's sources, anywhere inside it.
@@ -74,6 +76,11 @@ func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 // fromless marks, in the names a query keeps, that it reads no source of its own, so that a bare name in it can only be a column of the enclosing query.
 const fromless = "\x00"
 
+// hasSources is whether q reads a source of its own, whose columns a bare name in it may be.
+func hasSources(q *tds.Query) bool {
+	return q.Table != "" || q.FromSub != nil || q.FromFunc != nil || len(q.Joins) > 0 || q.Pivot != nil || q.Unpivot != nil
+}
+
 func withSources(local map[string]bool, q *tds.Query) map[string]bool {
 	out := sourceQuals(q, true)
 	for k := range local {
@@ -89,10 +96,59 @@ func withSources(local map[string]bool, q *tds.Query) map[string]bool {
 
 func (b binder) lookup(col string, local map[string]bool) (any, bool) {
 	q := qualifierOf(col)
-	if q == "" && !local[fromless] || q != "" && local[strings.ToLower(q)] {
+	if q != "" {
+		if local[strings.ToLower(q)] {
+			return nil, false
+		}
+		return b.resolve(col)
+	}
+	if b.shadowed(col) {
 		return nil, false
 	}
-	return b.resolve(col)
+	if local[fromless] || b.ownedByNone(col) {
+		return b.resolve(col)
+	}
+	return nil, false
+}
+
+// shadowed is whether a source of a query between the root and the name carries a column called col, which that name then is.
+func (b binder) shadowed(col string) bool {
+	if b.own == nil {
+		return false
+	}
+	for _, l := range b.levels {
+		if set, ok := b.own(l); ok && set[strings.ToLower(col)] {
+			return true
+		}
+	}
+	return false
+}
+
+// ownedByNone is whether every source on the way to the name is known and none carries col, so that the name is a column of the enclosing query.
+func (b binder) ownedByNone(col string) bool {
+	if b.own == nil || len(b.levels) == 0 {
+		return false
+	}
+	for _, l := range b.levels {
+		if set, ok := b.own(l); !ok || set[strings.ToLower(col)] {
+			return false
+		}
+	}
+	return true
+}
+
+// outputNames is the names a SELECT gives its columns, which an ORDER BY item of one bare name reads before any source.
+func outputNames(q *tds.Query) map[string]bool {
+	m := map[string]bool{}
+	for _, it := range q.Select {
+		switch {
+		case it.Alias != "":
+			m[strings.ToLower(it.Alias)] = true
+		case it.Column != "" && !strings.HasSuffix(it.Column, "*"):
+			m[strings.ToLower(it.Column[strings.LastIndex(it.Column, ".")+1:])] = true
+		}
+	}
+	return m
 }
 
 func litVal(v any) *tds.ValueExpr { return &tds.ValueExpr{Kind: tds.ValLit, Lit: v, Bound: true} }
@@ -117,6 +173,10 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 	}
 	c := *q
 	inner := withSources(local, q)
+	outer := b
+	if hasSources(q) {
+		b.levels = append(b.levels[:len(b.levels):len(b.levels)], q)
+	}
 	if q.Select != nil {
 		c.Select = make([]tds.SelectItem, len(q.Select))
 		for i, it := range q.Select {
@@ -144,7 +204,7 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 	if q.OrderBy != nil {
 		c.OrderBy = make([]tds.OrderItem, len(q.OrderBy))
 		for i, o := range q.OrderBy {
-			if o.Column != "" {
+			if o.Column != "" && !outputNames(q)[strings.ToLower(o.Column)] {
 				if v, ok := b.lookup(o.Column, inner); ok {
 					o.Expr, o.Column = b.lit(o.Column, v), ""
 				}
@@ -160,10 +220,10 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 		}
 	}
 	// A derived table cannot see its query's other sources, only what encloses the query.
-	c.FromSub = b.query(q.FromSub, local)
+	c.FromSub = outer.query(q.FromSub, local)
 	if q.FromFunc != nil {
 		f := *q.FromFunc
-		f.Args = b.vals(f.Args, local)
+		f.Args = outer.vals(f.Args, local)
 		c.FromFunc = &f
 	}
 	if q.Joins != nil {
@@ -187,7 +247,7 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 			c.Joins[i] = j
 		}
 	}
-	c.Union = b.query(q.Union, local)
+	c.Union = outer.query(q.Union, local)
 	if q.Collated != nil {
 		c.Collated = make([]*tds.ValueExpr, len(q.Collated))
 		for i, ve := range q.Collated {
@@ -329,7 +389,7 @@ func rowTyper(cols []catalog.Column, idx map[string]int, joined bool) func(strin
 // leftTyper is leftRowResolver's type.
 func leftTyper(cols []catalog.Column, idx map[string]int) func(string) (types.Type, bool) {
 	return func(col string) (types.Type, bool) {
-		i, ok := colIndex(idx, col)
+		i, ok := leftIndex(idx, col)
 		if !ok || i >= len(cols) {
 			return types.Type{}, false
 		}
@@ -337,14 +397,11 @@ func leftTyper(cols []catalog.Column, idx map[string]int) func(string) (types.Ty
 	}
 }
 
-// leftRowResolver resolves an APPLY right side's correlated reference to a left column (always alias-qualified).
+// leftRowResolver resolves an APPLY right side's correlated reference to a left column: alias.col, or a bare name the left side carries once.
 // A nil row is a schema probe (no left rows): correlated refs bind to "" so the right side yields its columns.
 func leftRowResolver(row []any, idx map[string]int) func(string) (any, bool) {
 	return func(col string) (any, bool) {
-		if !strings.Contains(col, ".") {
-			return nil, false
-		}
-		i, ok := colIndex(idx, col)
+		i, ok := leftIndex(idx, col)
 		if !ok {
 			return nil, false
 		}
@@ -353,6 +410,13 @@ func leftRowResolver(row []any, idx map[string]int) func(string) (any, bool) {
 		}
 		return row[i], true
 	}
+}
+
+func leftIndex(idx map[string]int, col string) (int, bool) {
+	if !strings.Contains(col, ".") {
+		return bareIndex(idx, col)
+	}
+	return colIndex(idx, col)
 }
 
 func colValue(row []any, idx map[string]int, col string) (any, bool) {

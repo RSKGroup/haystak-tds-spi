@@ -566,6 +566,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 func resolveStatementSubqueries(ctx context.Context, b tds.Backend, q *tds.Query) error {
 	// Every source of q, joined ones included, can be read by a correlated subquery.
 	quals := sourceQuals(q, false)
+	ctx = context.WithValue(ctx, enclosingKey{}, q)
 	if err := resolveSubqueries(ctx, b, q.Where, quals); err != nil {
 		return err
 	}
@@ -634,6 +635,9 @@ func resolveSubqueriesIn(ctx context.Context, b tds.Backend, e *tds.Expr, quals 
 			before := pendingOf(ctx)
 			_, data, err := runSubMaterialize(ctx, b, p.Sub)
 			if err != nil {
+				if readsEnclosing(ctx, b, err) {
+					break
+				}
 				return err
 			}
 			if err := settleSub(ctx, before, len(data) > 0); err != nil {
@@ -652,6 +656,9 @@ func resolveSubqueriesIn(ctx context.Context, b tds.Backend, e *tds.Expr, quals 
 			before := pendingOf(ctx)
 			cols, data, err := runSubMaterialize(ctx, b, p.Sub)
 			if err != nil {
+				if readsEnclosing(ctx, b, err) {
+					break
+				}
 				return err
 			}
 			if len(cols) != 1 {
@@ -808,9 +815,10 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 // makeSubFn runs a correlated subquery for one row of q; joined says q's rows name columns alias.col.
 func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubFn {
 	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
 	return func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error) {
 		runCtx, note := noteOuterColumns(ctx, q, cols, idx)
-		bound := binder{rowResolver(outerRow, idx, quals, joined), rowTyper(cols, idx, joined), note}.query(sub, nil)
+		bound := binder{resolve: rowResolver(outerRow, idx, quals, joined), typeOf: rowTyper(cols, idx, joined), note: note, own: own}.query(sub, nil)
 		before := pendingOf(ctx)
 		_, data, err := runMaterialize(runCtx(), b, bound)
 		if err == nil {
@@ -851,8 +859,9 @@ func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals 
 // makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.
 func makeSubTypeFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubTypeFn {
 	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
 	return func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (types.Type, bool) {
-		probe := bindOuter(sub, rowResolver(make([]any, len(cols)), idx, quals, joined), rowTyper(cols, idx, joined))
+		probe := binder{resolve: rowResolver(make([]any, len(cols)), idx, quals, joined), typeOf: rowTyper(cols, idx, joined), own: own}.query(sub, nil)
 		for arm := probe; arm != nil; arm = arm.Union {
 			arm.Limit, arm.LimitTop, arm.LimitPercent, arm.Offset = 0, true, false, 0
 		}
@@ -887,6 +896,9 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		before := pendingOf(ctx)
 		cols, data, err := runSubMaterialize(ctx, b, ve.Sub)
 		if err != nil {
+			if readsEnclosing(ctx, b, err) {
+				return nil
+			}
 			return err
 		}
 		if len(cols) != 1 {
@@ -1387,6 +1399,7 @@ func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.C
 // row's columns. CROSS APPLY drops a left row with no right rows; OUTER APPLY keeps it with right NULLs.
 func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog.Column, lrows [][]any, j tds.Join, jAlias string) ([]catalog.Column, [][]any, error) {
 	leftIdx := leftColIndex(lcols)
+	own := newOwnedColumns(ctx, b).of
 	var rcols []catalog.Column
 	var out [][]any
 	for _, lr := range lrows {
@@ -1395,7 +1408,7 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 		if err := cancelled(ctx, "apply "+j.Table); err != nil {
 			return nil, nil, err
 		}
-		brcols, brrows, err := applyRight(ctx, b, q, j, lr, lcols, leftIdx)
+		brcols, brrows, err := applyRight(ctx, b, q, j, lr, lcols, leftIdx, own)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1410,7 +1423,7 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 		}
 	}
 	if rcols == nil {
-		if brcols, _, err := applyRight(ctx, b, q, j, nil, lcols, leftIdx); err == nil {
+		if brcols, _, err := applyRight(ctx, b, q, j, nil, lcols, leftIdx, own); err == nil {
 			rcols = qualify(brcols, jAlias)
 		}
 	}
@@ -1420,17 +1433,17 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 	return append(append([]catalog.Column{}, lcols...), rcols...), out, nil
 }
 
-func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int) ([]catalog.Column, [][]any, error) {
+func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int, own func(*tds.Query) (map[string]bool, bool)) ([]catalog.Column, [][]any, error) {
 	resolve := leftRowResolver(lr, leftIdx)
 	switch {
 	case j.FromValues != nil:
 		return exec.EvalValues(lcols, lr, j.FromValues.Columns, j.FromValues.Rows)
 	case j.FromSub != nil:
 		runCtx, note := noteOuterColumns(ctx, q, lcols, leftIdx)
-		bound := binder{resolve, leftTyper(lcols, leftIdx), note}.query(j.FromSub, nil)
+		bound := binder{resolve: resolve, typeOf: leftTyper(lcols, leftIdx), note: note, own: own}.query(j.FromSub, nil)
 		return runMaterialize(runCtx(), b, bound)
 	case j.FromFunc != nil:
-		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve, nil, nil}.vals(j.FromFunc.Args, nil))
+		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve: resolve}.vals(j.FromFunc.Args, nil))
 	}
 	return nil, nil, fmt.Errorf("engine: APPLY requires a subquery or table-valued function")
 }
