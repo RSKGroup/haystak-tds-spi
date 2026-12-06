@@ -92,6 +92,11 @@ func statementEnd(s string) int {
 	return queryStatementEnd(s, ws, lead)
 }
 
+// dropIfExistsAt is whether ws[k] is the IF of DROP <object> IF EXISTS, which opens no statement.
+func dropIfExistsAt(ws []word, k int) bool {
+	return k == 2 && k+1 < len(ws) && strings.EqualFold(ws[k].text, "IF") && strings.EqualFold(ws[k+1].text, "EXISTS")
+}
+
 func queryStatementEnd(s string, ws []word, lead string) int {
 	values, ownSet := false, false
 	for k := 1; k < len(ws); k++ {
@@ -110,7 +115,7 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 			if u == "CURSOR" && lead == "DECLARE" {
 				return len(s)
 			}
-			if leadWords[u] {
+			if leadWords[u] && !(lead == "DROP" && dropIfExistsAt(ws, k)) {
 				return w.at
 			}
 		case "WITH":

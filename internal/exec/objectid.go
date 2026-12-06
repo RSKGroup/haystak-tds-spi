@@ -74,6 +74,9 @@ func objectTypeMatches(kind, typ string) bool {
 	return kind == typ
 }
 
+// SplitObjectName is splitObjectName for the statements that name an object.
+func SplitObjectName(s string) (db, schema, obj string, ok bool) { return splitObjectName(s) }
+
 // splitObjectName reads `[db.][schema.]name` with brackets or quotes, db..name and name; ok is false for more than three parts or a text left open.
 func splitObjectName(s string) (db, schema, obj string, ok bool) {
 	var parts []string

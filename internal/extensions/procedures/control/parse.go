@@ -102,6 +102,9 @@ func (p *parser) stmtList(terms map[string]bool) ([]Stmt, error) {
 }
 
 func (p *parser) stmt() (Stmt, error) {
+	if p.eof() {
+		return nil, fmt.Errorf("control: statement expected at the end of the batch")
+	}
 	t := p.peek()
 	if t.kind == tWord {
 		switch strings.ToUpper(t.text) {
@@ -296,6 +299,16 @@ func boundaryWord(t tok, depth int, caseDepth *int) bool {
 	return depth == 0 && *caseDepth == 0 && isStmtKeyword(t)
 }
 
+// boundary is boundaryWord for the token at the parser's position: the IF of DROP ... IF EXISTS bounds nothing.
+func (p *parser) boundary(t tok, depth int, caseDepth *int) bool {
+	return boundaryWord(t, depth, caseDepth) && !dropIf(p.toks, p.pos)
+}
+
+// dropIf is whether toks[i] is the IF of DROP <object> IF EXISTS, which is no control flow.
+func dropIf(toks []tok, i int) bool {
+	return i >= 2 && i+1 < len(toks) && eqKw(toks[i], "IF") && eqKw(toks[i+1], "EXISTS") && eqKw(toks[i-2], "DROP")
+}
+
 // readCond reads a condition: tokens until a statement keyword at paren depth 0.
 func (p *parser) readCond() string {
 	var ts []tok
@@ -313,7 +326,7 @@ func (p *parser) readCond() string {
 			p.advance()
 			return render(ts)
 		}
-		if boundaryWord(t, depth, &caseDepth) {
+		if p.boundary(t, depth, &caseDepth) {
 			break
 		}
 		ts = append(ts, t)
@@ -339,7 +352,7 @@ func (p *parser) readToStmtBound() string {
 		if t.kind == tParenR && depth > 0 {
 			depth--
 		}
-		if boundaryWord(t, depth, &caseDepth) {
+		if p.boundary(t, depth, &caseDepth) {
 			break
 		}
 		ts = append(ts, t)
@@ -367,7 +380,7 @@ func (p *parser) rawStmt() string {
 		if t.kind == tParenR && depth > 0 {
 			depth--
 		}
-		b := boundaryWord(t, depth, &caseDepth)
+		b := p.boundary(t, depth, &caseDepth)
 		if first && t.kind == tWord {
 			lead = strings.ToUpper(t.text)
 		}
@@ -391,11 +404,20 @@ func (p *parser) rawStmt() string {
 }
 
 func render(ts []tok) string {
-	parts := make([]string, len(ts))
+	var b strings.Builder
 	for i, t := range ts {
-		parts[i] = t.text
+		if i > 0 && !(!t.sp && dottedName(ts[i-1], t)) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(t.text)
 	}
-	return strings.Join(parts, " ")
+	return b.String()
+}
+
+// dottedName is whether two tokens written side by side are parts of one name, as [dbo].[p] and dbo.[p] are.
+func dottedName(prev, t tok) bool {
+	dots := func(x tok) bool { return x.kind == tOther && strings.Trim(x.text, ".") == "" }
+	return dots(t) || strings.HasSuffix(prev.text, ".")
 }
 
 func firstWord(s string) string {
