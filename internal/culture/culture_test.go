@@ -76,3 +76,21 @@ func TestLookupUnknownIsInvariantAndUnsupportedFails(t *testing.T) {
 		t.Error("a malformed name must fail")
 	}
 }
+
+func TestScottishGaelicIsGregorianWithGenitiveMonthNames(t *testing.T) {
+	for _, tag := range []string{"gd", "gd-GB", "gd-DJ", "gd-ER", "gd-QQ", "gd-Latn", "gd-Latn-GB", "gd-Latn-DJ", "gd-Latn-ER", "gd-Latn-QQ", "gd-XX"} {
+		c, ok := Lookup(tag)
+		if !ok {
+			t.Fatalf("%s must be found", tag)
+		}
+		if c.Names.MonthsGen[2] != "dhen Mhàrt" || c.Names.Months[2] != "Am Màrt" {
+			t.Errorf("%s names its March %q and %q", tag, c.Names.Months[2], c.Names.MonthsGen[2])
+		}
+	}
+	if c, _ := Lookup("gd-GB"); c.Cur.Sym != "£" {
+		t.Errorf("gd-GB writes %q", c.Cur.Sym)
+	}
+	if c, _ := Lookup("gd-DJ"); c.Cur.Sym != "Fdj" {
+		t.Errorf("gd-DJ writes %q", c.Cur.Sym)
+	}
+}
