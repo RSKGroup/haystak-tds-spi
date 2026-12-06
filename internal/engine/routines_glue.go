@@ -31,7 +31,11 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 			r.sess.rowCount = n
 			return nil, nil
 		}
+		if r.sess.setArith(sql) {
+			return nil, nil
+		}
 		ctx = WithDatabase(ctx, r.sess.db) // run against the live session db, not the batch-entry snapshot
+		ctx = context.WithValue(ctx, arithKey{}, r.sess.arithNull())
 	}
 	rows, _, err := Exec(ctx, r.b, sql)
 	return rows, err

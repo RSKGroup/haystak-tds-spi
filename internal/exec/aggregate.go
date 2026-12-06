@@ -136,6 +136,7 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 				}
 			}
 			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), env.aggClass(ve))
+			v, err = env.arithNull(v, err)
 			if err != nil {
 				return nil, err
 			}
@@ -793,6 +794,7 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 			}
 		}
 		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), classes[it.Arg])
+		v, err = env.arithNull(v, err)
 		if err != nil {
 			return nil, err
 		}

@@ -408,7 +408,7 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 	default:
 		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN"} }
 	}
-	return runFrames(first, last, vals, newAcc, out, members)
+	return runFrames(first, last, vals, newAcc, out, members, env != nil && env.ArithNull)
 }
 
 var varFuncs = map[string]tds.AggFunc{"STDEV": tds.AggStdev, "STDEVP": tds.AggStdevp, "VAR": tds.AggVar, "VARP": tds.AggVarp}

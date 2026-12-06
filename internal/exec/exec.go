@@ -500,6 +500,8 @@ type Env struct {
 	memo    *typeMemo // the types read so far where the typing of one expression is under way
 
 	Stream bool // the statement the client sent: its rows are answered up to the row that fails, where a query nested in it answers the error alone
+
+	ArithNull bool // the session has ARITHABORT and ANSI_WARNINGS OFF: a divide by zero or an overflow is NULL, not an error
 }
 
 // errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.

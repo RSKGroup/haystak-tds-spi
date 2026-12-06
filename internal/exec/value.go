@@ -221,6 +221,14 @@ func isConst(ve *tds.ValueExpr) bool {
 }
 
 func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any, error) {
+	v, err := evalValueOf(idx, row, ve, env)
+	if err != nil {
+		return env.arithNull(v, err)
+	}
+	return v, err
+}
+
+func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any, error) {
 	switch ve.Kind {
 	case tds.ValLit:
 		return litOf(ve), nil

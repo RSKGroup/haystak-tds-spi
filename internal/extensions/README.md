@@ -562,7 +562,7 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `DECLARE @t TABLE (...)` |  | - |
 | `sp_executesql` / dynamic SQL | `internal/engine/proc.go` | Y |
 | `--` and nested `/* */` comments, anywhere in a batch | `internal/extensions/batch/batch.go` | Y |
-| `SET` options (`ROWCOUNT` capped; `ANSI_NULLS` / `QUOTED_IDENTIFIER` accepted) | `internal/engine/session.go` | Y |
+| `SET` options (`ROWCOUNT` capped; `ARITHABORT` and `ANSI_WARNINGS` kept, both OFF makes a divide by zero and an overflow NULL; `ANSI_NULLS` / `QUOTED_IDENTIFIER` accepted) | `internal/engine/session.go` | Y |
 
 ### Transactions
 

@@ -30,7 +30,9 @@ func Query(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
 
 // Exec runs a batch and returns the last result set, or rows-affected (>=0) for a write/DDL.
 func Exec(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
-	rs, aff, _, err := NewSession(b, currentDB(ctx)).Exec(ctx, sql)
+	s := NewSession(b, currentDB(ctx))
+	s.ansiWarnOff, _ = ctx.Value(arithKey{}).(bool) // a statement run for another carries its session's setting
+	rs, aff, _, err := s.Exec(ctx, sql)
 	return rs, aff, err
 }
 
@@ -715,6 +717,7 @@ func currentSPID(ctx context.Context) int {
 
 func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn) *exec.Env {
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
+	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
