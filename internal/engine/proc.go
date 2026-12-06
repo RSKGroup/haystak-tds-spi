@@ -587,7 +587,7 @@ func spHelpconstraint(ctx context.Context, b tds.Backend, args []procArg) (tds.R
 		}
 		for _, fk := range t.ForeignKeys {
 			keys := strings.Join(fk.Columns, ", ") + " REFERENCES " + fk.RefTable + " (" + strings.Join(fk.RefColumns, ", ") + ")"
-			data = append(data, []any{"FOREIGN KEY", "FK_" + t.Name + "_" + fk.RefTable, keys})
+			data = append(data, []any{"FOREIGN KEY", exec.ForeignKeyName(t.Name, fk), keys})
 		}
 		for _, ck := range t.Checks {
 			data = append(data, []any{"CHECK", ck.Name, ck.Expression})

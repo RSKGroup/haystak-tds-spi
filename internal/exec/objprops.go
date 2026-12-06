@@ -75,7 +75,7 @@ func catalogObjects(schema catalog.Schema, routines []*tds.Routine) (list []name
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			list = append(list, namedObject{"FK_" + t.Name + "_" + fk.RefTable, objectInfo{kind: "F", table: t, fkCols: len(fk.Columns)}})
+			list = append(list, namedObject{ForeignKeyName(t.Name, fk), objectInfo{kind: "F", table: t, fkCols: len(fk.Columns)}})
 			referenced[strings.ToLower(fk.RefTable)] = true
 		}
 		for _, ck := range t.Checks {

@@ -418,6 +418,7 @@ func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("object_id"), intc("parent_object_id"), intc("referenced_object_id"),
 		intc("schema_id"), sname("type"), sname("type_desc"), intc("is_disabled"), int32c("key_index_id"),
+		intc("delete_referential_action"), sname("delete_referential_action_desc"), intc("update_referential_action"), sname("update_referential_action_desc"),
 	}
 	idxOf := map[string]int{}
 	for i, t := range schema.Tables {
@@ -431,10 +432,11 @@ func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 				refOID = oid(schema.Tables[ri].Name)
 				keyIndex = referencedIndexID(schema.Tables[ri], fk.RefColumns)
 			}
-			name := "FK_" + t.Name + "_" + fk.RefTable
+			name := exec.ForeignKeyName(t.Name, fk)
 			rows = append(rows, []any{
 				name, oid(name), oid(t.Name), refOID,
 				int64(1), "F ", "FOREIGN_KEY_CONSTRAINT", int64(0), keyIndex,
+				exec.ActionCode(fk.DeleteRule), exec.ActionDesc(fk.DeleteRule), exec.ActionCode(fk.UpdateRule), exec.ActionDesc(fk.UpdateRule),
 			})
 		}
 	}
@@ -544,7 +546,7 @@ func foreignKeyColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for _, fk := range t.ForeignKeys {
-			cname := "FK_" + t.Name + "_" + fk.RefTable
+			cname := exec.ForeignKeyName(t.Name, fk)
 			ref := byName[strings.ToLower(fk.RefTable)]
 			for k, c := range fk.Columns {
 				var refOID, refColID int64
