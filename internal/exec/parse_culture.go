@@ -472,14 +472,20 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	money := target == "MONEY" || target == "SMALLMONEY"
 	float := target == "FLOAT" || target == "REAL"
 	dec, grp := c.Num.Dec, c.Num.Grp
-	neg := false
+	neg, symLead := false, false
 	if money {
 		if sym := c.Cur.Sym; sym != "" && strings.Contains(t, sym) {
 			i := strings.Index(t, sym)
-			if strings.ContainsAny(t[:i], "0123456789") && strings.ContainsAny(t[i+len(sym):], "0123456789") {
+			before, after := t[:i], t[i+len(sym):]
+			if strings.ContainsAny(before, "0123456789") && strings.ContainsAny(after, "0123456789") {
 				return "", false
 			}
-			t = strings.TrimSpace(t[:i]) + strings.TrimSpace(t[i+len(sym):])
+			if symLead = !strings.ContainsAny(before, "0123456789"); symLead {
+				if k := strings.IndexAny(before, "+-"); k >= 0 && k < len(before)-1 {
+					return "", false
+				}
+			}
+			t = strings.TrimSpace(before) + strings.TrimSpace(after)
 			dec, grp = c.Cur.Dec, c.Cur.Grp
 		}
 		if strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") {
@@ -491,12 +497,15 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	for _, sg := range signs {
 		if sg != "" && strings.HasPrefix(t, sg) {
 			lead, t = sg, t[len(sg):]
+			if symLead {
+				t = strings.TrimLeft(t, whiteSpace)
+			}
 			break
 		}
 	}
 	for _, sg := range signs {
 		if !float && sg != "" && strings.HasSuffix(t, sg) {
-			trail, t = sg, t[:len(t)-len(sg)]
+			trail, t = sg, strings.TrimRight(t[:len(t)-len(sg)], whiteSpace)
 			break
 		}
 	}
