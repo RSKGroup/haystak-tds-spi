@@ -1166,11 +1166,11 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 			return types.Type{Kind: types.Int32}
 		case "DB_ID":
 			return types.Type{Kind: types.Int16}
-		case "UPPER", "LOWER", "LTRIM", "RTRIM", "TRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
+		case "UPPER", "LOWER", "LTRIM", "RTRIM", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
 			if len(ve.Args) > 0 && isNationalType(exprTypeIn(m, ve.Args[0], cols, idx)) {
 				return nationalText255
 			}
-		case "CONCAT", "CONCAT_WS":
+		case "CONCAT", "CONCAT_WS", "TRIM":
 			for _, a := range ve.Args {
 				if isNationalType(exprTypeIn(m, a, cols, idx)) {
 					return nationalText255

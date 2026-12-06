@@ -21,7 +21,7 @@ const (
 // argRefused are the arguments (from 1) of a function that SQL Server refuses at compile for a type with error 8116, read from SQL Server 2022: the groups of types refused are int (tinyint to bigint), dec (decimal, numeric), flt (float, real), mny (money, smallmoney), bit, dat (the dates but time), tim (time), txt (varchar, nvarchar, char, nchar), bin (varbinary, binary) and uid (uniqueidentifier).
 var argRefused = map[string]map[int]string{
 	"SUBSTRING":     {1: noTextArg, 2: beyondText, 3: beyondText},
-	"TRIM":          {1: noTextArg},
+	"TRIM":          {1: noTextArg, 2: noTextArg, 3: noTextArg},
 	"STUFF":         {2: beyondText, 3: beyondText},
 	"CHARINDEX":     {1: noTextArg, 3: beyondText},
 	"PATINDEX":      {2: noTextArg + " bin"},

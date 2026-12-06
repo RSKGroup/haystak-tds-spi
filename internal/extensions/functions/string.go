@@ -41,7 +41,12 @@ func init() {
 	register("LOWER", func(a []any) any { return textFn(a, strings.ToLower) })
 	register("LTRIM", func(a []any) any { return textFn(a, sqlvalue.LTrim) })
 	register("RTRIM", func(a []any) any { return textFn(a, sqlvalue.RTrim) })
-	register("TRIM", func(a []any) any { return textFn(a, sqlvalue.Trim) })
+	register("TRIM", func(a []any) any {
+		if len(a) < 2 {
+			return textFn(a, sqlvalue.Trim)
+		}
+		return trimSet(a)
+	})
 	register("CONCAT", func(a []any) any {
 		var b strings.Builder
 		for i := range a {
@@ -528,3 +533,25 @@ func substr(str string, start, length int) string {
 }
 
 // replaceFold finds matches under the default collation and keeps the unmatched text as stored; ASCII folding preserves byte offsets.
+
+// trimSet is TRIM(chars FROM s) with the end to trim in front for the three-argument form: the characters of s that are in the set of chars, from the chosen ends, compared as the default collation does.
+func trimSet(a []any) any {
+	chars, ok0 := textOrNull(a, len(a)-2)
+	s, ok1 := textOrNull(a, len(a)-1)
+	if !ok0 || !ok1 {
+		return nil
+	}
+	set := fold.Key(chars)
+	in := func(r rune) bool { return strings.Contains(set, fold.Key(string(r))) }
+	mode := "both"
+	if len(a) == 3 {
+		mode, _ = a[0].(string)
+	}
+	if mode != "trailing" {
+		s = strings.TrimLeftFunc(s, in)
+	}
+	if mode != "leading" {
+		s = strings.TrimRightFunc(s, in)
+	}
+	return s
+}
