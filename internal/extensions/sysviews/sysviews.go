@@ -941,28 +941,37 @@ func synonymsRows() ([]catalog.Column, [][]any) {
 
 // sysobjectsRows is the legacy sys.sysobjects compatibility view (id/xtype/uid naming).
 func sysobjectsRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj")}
+	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj"), sname("type"), dtc("crdate"), dtc("refdate")}
 	var rows [][]any
 	for _, t := range schema.Tables {
-		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0)})
+		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0), "U", dbCreateDate, dbCreateDate})
 	}
 	for _, c := range exec.Constraints(schema) {
-		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table)})
+		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table), legacyConstraintType(c.Kind), dbCreateDate, dbCreateDate})
 	}
 	for _, r := range rts {
 		x, _ := routineTypeCodes(r.Kind)
-		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r)})
+		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r), strings.TrimSpace(x), dbCreateDate, dbCreateDate})
 	}
 	return cols, rows
 }
 
+// legacyConstraintType is the type of a constraint in sysobjects, where a primary key and a unique constraint are both K.
+func legacyConstraintType(kind string) string {
+	if kind == "PK" || kind == "UQ" {
+		return "K"
+	}
+	return kind
+}
+
 // syscolumnsRows is the legacy sys.syscolumns compatibility view (id/colid/xtype naming).
 func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable")}
+	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable"), intc("xusertype"), intc("xprec"), intc("xscale"), intc("colorder")}
 	var rows [][]any
 	add := func(id int64, cs []catalog.Column) {
 		for j, c := range cs {
-			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable)})
+			prec, scale := systypes.PrecScale(c.Type)
+			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable), systypes.UserID(c.Type), prec, scale, int64(j + 1)})
 		}
 	}
 	for _, t := range schema.Tables {

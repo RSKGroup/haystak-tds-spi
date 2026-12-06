@@ -393,6 +393,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err := exec.StarSourceError(q); err != nil {
 		return nil, err
 	}
+	readLegacyViews(ctx, b, q)
 	if q.LimitExpr != nil {
 		from := q
 		var err error
