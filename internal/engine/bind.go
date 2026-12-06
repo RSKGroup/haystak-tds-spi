@@ -357,7 +357,7 @@ func rowResolver(row []any, idx map[string]int, quals map[string]bool, joined bo
 			return nil, false
 		}
 		if !joined {
-			if i, ok := idx[col[len(q)+1:]]; ok {
+			if i, ok := colIndex(idx, col[len(q)+1:]); ok {
 				return row[i], true
 			}
 			return nil, false
@@ -377,7 +377,7 @@ func rowTyper(cols []catalog.Column, idx map[string]int, joined bool) func(strin
 		} else if joined {
 			i, ok = colIndex(idx, col)
 		} else {
-			i, ok = idx[col[len(q)+1:]]
+			i, ok = colIndex(idx, col[len(q)+1:])
 		}
 		if !ok || i >= len(cols) {
 			return types.Type{}, false
@@ -440,7 +440,7 @@ func bareIndex(idx map[string]int, col string) (int, bool) {
 	return at, found > 0
 }
 
-// colIndex finds a qualified column of a joined row, matching the name case-insensitively as T-SQL does.
+// colIndex finds a column of an outer row by its name, matching it case-insensitively as T-SQL does.
 func colIndex(idx map[string]int, col string) (int, bool) {
 	if i, ok := idx[col]; ok {
 		return i, true

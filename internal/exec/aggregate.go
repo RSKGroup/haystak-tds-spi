@@ -539,6 +539,18 @@ func evalAggExpr(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 }
 
 func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any, p *tds.Predicate, env *Env) (truth, error) {
+	if p.Op == tds.OpExists && p.Sub != nil {
+		sub := env.subFn()
+		if sub == nil {
+			return truthFalse, errNoSubRunner
+		}
+		scope, row := aggScope(origIdx, group, outIdx, outRow)
+		rows, err := sub(row, scope, nil, p.Sub)
+		if err != nil {
+			return truthFalse, err
+		}
+		return truthOf(len(rows) > 0), nil
+	}
 	var v any
 	if p.LeftExpr != nil {
 		lv, err := evalAggValue(origIdx, group, outIdx, outRow, p.LeftExpr, env)
