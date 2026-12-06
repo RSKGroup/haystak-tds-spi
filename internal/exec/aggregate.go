@@ -338,8 +338,9 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	// grouped-column references resolve against the aggregated output row.
 	if q.Having != nil {
 		var kept []aggregated
+		having := groupKeysFirst(q.Having)
 		for _, ar := range rowsOut {
-			ok, err := evalAggExpr(idx, ar.group, outIdx, ar.row, q.Having, env)
+			ok, err := evalAggExpr(idx, ar.group, outIdx, ar.row, having, env)
 			if err != nil {
 				return nil, err
 			}
@@ -505,15 +506,36 @@ func aggSep(args []*tds.ValueExpr) string {
 // evalAggValue evaluates a value expression in the GROUP context: aggregate calls (COUNT/SUM/…) compute
 // over the group's rows via origIdx; everything else evaluates against the aggregated output row.
 func evalAggValue(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any, ve *tds.ValueExpr, env *Env) (any, error) {
+	v, _, err := evalAggBound(origIdx, group, outIdx, outRow, ve, env)
+	return v, err
+}
+
+// evalAggBound is evalAggValue with the expression the group's aggregates were bound into, whose type is that of the aggregate where the call of ve has none.
+func evalAggBound(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any, ve *tds.ValueExpr, env *Env) (any, *tds.ValueExpr, error) {
 	bound, err := bindAggregates(ve, origIdx, group, env)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if bound.Kind == tds.ValLit {
-		return litOf(bound), nil
+		return litOf(bound), bound, nil
 	}
 	idx, row := aggScope(origIdx, group, outIdx, outRow)
-	return evalValue(idx, row, bound, env)
+	v, err := evalValue(idx, row, bound, env)
+	return v, bound, err
+}
+
+// aggOperand is bound with the type of the aggregate where bound is the bare decimal it gave, which a literal types as a text or a float.
+func aggOperand(orig, bound *tds.ValueExpr, env *Env) *tds.ValueExpr {
+	if env == nil {
+		return bound
+	}
+	st := aggExprType(orig, env.srcCols, env.srcIdx)
+	if bound.Kind == tds.ValLit && st.Kind == types.Decimal {
+		c := *bound
+		c.LitType = &st
+		return &c
+	}
+	return bound
 }
 
 // aggScope is the row an ORDER BY or HAVING expression reads: the output columns, and behind them the group's first row for a grouped column the select list leaves out.
@@ -529,6 +551,22 @@ func aggScope(origIdx map[string]int, group [][]any, outIdx map[string]int, outR
 		idx[name] = i
 	}
 	return idx, append(append(make([]any, 0, len(outRow)+len(group[0])), outRow...), group[0]...)
+}
+
+// groupKeysFirst puts the conjuncts of a HAVING that call no aggregate before those that do: SQL Server filters on the grouped columns before it groups, so a group they remove never reaches an aggregate's comparison.
+func groupKeysFirst(e *tds.Expr) *tds.Expr {
+	if e == nil || len(e.And) < 2 {
+		return e
+	}
+	var keys, aggs []*tds.Expr
+	for _, c := range e.And {
+		if exprHasAggCall(c) {
+			aggs = append(aggs, c)
+		} else {
+			keys = append(keys, c)
+		}
+	}
+	return &tds.Expr{And: append(keys, aggs...)}
 }
 
 func evalAggExpr(origIdx map[string]int, group [][]any, outIdx map[string]int, outRow []any, e *tds.Expr, env *Env) (bool, error) {
@@ -552,12 +590,17 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		return truthOf(len(rows) > 0), nil
 	}
 	var v any
+	typed := p
 	if p.LeftExpr != nil {
-		lv, err := evalAggValue(origIdx, group, outIdx, outRow, p.LeftExpr, env)
+		lv, bound, err := evalAggBound(origIdx, group, outIdx, outRow, p.LeftExpr, env)
 		if err != nil {
 			return truthFalse, err
 		}
 		v = lv
+		if hasAggCall(p.LeftExpr) {
+			c := *typed
+			c.LeftExpr, typed = aggOperand(p.LeftExpr, bound, env), &c
+		}
 	} else {
 		scope, row := aggScope(origIdx, group, outIdx, outRow)
 		i, ok := resolveCol(scope, p.Column)
@@ -576,9 +619,9 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			return truthFalse, err
 		}
 		if p.Op == tds.OpIn {
-			return inTruth(v, set, p.CaseSensitive), nil
+			return inListTruth(env, typed, v, set)
 		}
-		return quantifiedTruth(env, p, v, set)
+		return quantifiedTruth(env, typed, v, set)
 	case tds.OpLike:
 		pat := p.Value
 		if ve, ok := pat.(*tds.ValueExpr); ok {
@@ -593,11 +636,15 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		rhs := p.Value
 		switch r := rhs.(type) {
 		case *tds.ValueExpr:
-			rv, err := evalAggValue(origIdx, group, outIdx, outRow, r, env)
+			rv, bound, err := evalAggBound(origIdx, group, outIdx, outRow, r, env)
 			if err != nil {
 				return truthFalse, err
 			}
 			rhs = rv
+			if hasAggCall(r) {
+				c := *typed
+				c.Value, typed = aggOperand(r, bound, env), &c
+			}
 		case tds.ColRef:
 			scope, row := aggScope(origIdx, group, outIdx, outRow)
 			j, ok := resolveCol(scope, r.Name)
@@ -606,7 +653,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			rhs = row[j]
 		}
-		return compareOperands(env, p, p.Op, v, rhs)
+		return compareOperands(env, typed, p.Op, v, rhs)
 	}
 }
 
