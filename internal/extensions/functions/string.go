@@ -166,7 +166,11 @@ func init() {
 		if s == "" {
 			return nil
 		}
-		return int64([]rune(s)[0])
+		r := []rune(s)[0]
+		if r > 0xFFFF {
+			r = 0xD800 + (r-0x10000)>>10
+		}
+		return int64(r)
 	})
 	register("NCHAR", func(a []any) any {
 		n, ok := argInt(a, 0)
