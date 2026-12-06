@@ -1243,7 +1243,7 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 				for _, a := range branches[1:] {
 					t = widerType(t, exprTypeIn(m, a, cols, idx))
 				}
-				if ve.Func != "ISNULL" && t.Kind == types.String {
+				if ve.Func != "ISNULL" && (t.Kind == types.String || binaryBesideText(branches, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) })) {
 					if tt, ok := textBranchType(branches, func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 						return tt
 					}
@@ -1271,7 +1271,7 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 		}
 		if len(ve.Whens) > 0 {
 			t := exprTypeIn(m, ve.Whens[0].Result, cols, idx)
-			if t.Kind == types.String {
+			if t.Kind == types.String || binaryBesideText(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }) {
 				if tt, ok := textBranchType(branchesOf(ve), func(x *tds.ValueExpr) types.Type { return exprTypeIn(m, x, cols, idx) }); ok {
 					return tt
 				}

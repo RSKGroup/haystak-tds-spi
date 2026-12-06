@@ -25,6 +25,24 @@ func wantBinary(name string, maxLen int) checkFn {
 	}
 }
 
+// wantText asserts the first column is a varchar or an nvarchar (national) of this length (-1 for max, -2 for any: a text literal has no length of its own).
+func wantText(national bool, maxLen int) checkFn {
+	return func(tb testing.TB, cols []catalog.Column, _ [][]any) {
+		tb.Helper()
+		if len(cols) == 0 {
+			tb.Fatalf("no columns")
+		}
+		got := cols[0].Type
+		name := "varchar"
+		if national {
+			name = "nvarchar"
+		}
+		if got.Kind != types.String || !strings.EqualFold(got.Name, name) && (national || got.Name != "") || maxLen != -2 && got.MaxLen != maxLen {
+			tb.Errorf("column type = kind %v name %q length %d, want %s(%d)", got.Kind, got.Name, got.MaxLen, name, maxLen)
+		}
+	}
+}
+
 // hexCol asserts the first column, row by row, is these binaries written as 0x and upper case hex, or NULL.
 func hexCol(want ...string) checkFn {
 	return func(tb testing.TB, _ []catalog.Column, data [][]any) {
@@ -77,4 +95,20 @@ var binaryCases = []Case{
 	{Element: "func:NULLIF", Name: "NULLIF/binaries-are-equal-with-zero-bytes-after-the-shorter", SQL: "SELECT NULLIF(0x10, 0x1000)", Check: checks(wantBinary("varbinary", 1), hexCol("NULL"))},
 	{Element: "func:ISNULL", Name: "ISNULL/a-binary-takes-the-type-of-the-first-argument", SQL: "SELECT ISNULL(CAST(NULL AS varbinary(1)), 0x2000)", Check: checks(wantBinary("varbinary", 1), hexCol("0x20"))},
 	{Element: "func:ABS", Name: "ABS/a-binary-is-206", SQL: "SELECT ABS(0x10)", WantError: "Operand type clash: varbinary is incompatible with float"},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-beside-a-text-is-the-text", SQL: "SELECT COALESCE(0x41, 'abcdef')", Check: checks(wantText(false, -2), firstCol("A"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-NULL-binary-beside-a-text-is-the-text", SQL: "SELECT COALESCE(CAST(NULL AS varbinary(4)), 'abcdef')", Check: checks(wantText(false, -2), firstCol("abcdef"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-longer-than-the-text-gives-its-length", SQL: "SELECT COALESCE(0x4142434445, 'ab')", Check: checks(wantText(false, -2), firstCol("ABCDE"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-beside-an-nvarchar-is-an-nvarchar", SQL: "SELECT COALESCE(0x41, N'abcdef')", Check: checks(wantText(true, -2), firstCol("A"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-read-as-an-nvarchar-is-two-bytes-a-character", SQL: "SELECT COALESCE(0x41424344, N'a')", Check: checks(wantText(true, -2), firstCol("\u4241\u4443"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-varbinary-max-beside-a-text-is-a-varchar-max", SQL: "SELECT COALESCE(CAST(NULL AS varbinary(max)), 'ab')", Check: checks(wantText(false, -1), firstCol("ab"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-past-127-is-its-character-in-the-code-page", SQL: "SELECT COALESCE(0x80, 'abcdef')", Check: firstCol("\u20ac")},
+	{Element: "func:COALESCE", Name: "COALESCE/the-empty-binary-beside-a-text-is-the-empty-text", SQL: "SELECT COALESCE(0x, 'abcdef')", Check: checks(wantText(false, -2), firstCol(""))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-text-first-is-still-the-text", SQL: "SELECT COALESCE('abcdef', 0x41)", Check: checks(wantText(false, -2), firstCol("abcdef"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-beside-a-binary-is-still-a-binary", SQL: "SELECT COALESCE(0x41, 0x4243)", Check: checks(wantBinary("varbinary", 2), hexCol("0x41"))},
+	{Element: "func:COALESCE", Name: "COALESCE/a-binary-beside-an-int-is-an-int", SQL: "SELECT COALESCE(0x41, 5)", Check: checks(wantType(types.Int32, ""), firstCol("65"))},
+	{Element: "func:CHOOSE", Name: "CHOOSE/a-binary-beside-a-text-is-the-text", SQL: "SELECT CHOOSE(1, 0x41, 'abcdef')", Check: checks(wantText(false, -2), firstCol("A"))},
+	{Element: "func:CHOOSE", Name: "CHOOSE/the-text-chosen-after-a-binary", SQL: "SELECT CHOOSE(2, 0x41, 'abcdef')", Check: checks(wantText(false, -2), firstCol("abcdef"))},
+	{Name: "IIF/a-binary-beside-a-text-is-the-text", SQL: "SELECT IIF(1 = 1, 0x41, 'abcdef')", Check: checks(wantText(false, -2), firstCol("A"))},
+	{Name: "case/a-binary-beside-a-text-is-the-text", SQL: "SELECT CASE WHEN 1 = 1 THEN 0x4142434445 ELSE 'ab' END", Check: checks(wantText(false, -2), firstCol("ABCDE"))},
+	{Name: "case/a-text-chosen-beside-a-binary", SQL: "SELECT CASE WHEN 1 = 0 THEN 0x41 ELSE 'abcdef' END", Check: checks(wantText(false, -2), firstCol("abcdef"))},
 }

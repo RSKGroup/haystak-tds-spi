@@ -10,7 +10,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-// textBranchType is the type of a CASE, COALESCE or CHOOSE whose branches are all texts: the longest of their lengths (a max outranks a number, an unknown length stays unknown) and national when any branch is; false where a branch is no text.
+// textBranchType is the type of a CASE, COALESCE or CHOOSE whose branches are all texts or binaries, with a text among them: the longest of their lengths (a max outranks a number, an unknown length stays unknown; a binary counts as a text of as many characters as it has bytes, 8000 where its source gave no length) and national when any branch is; false where a branch is no text or binary, or none is a text.
 func textBranchType(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) (types.Type, bool) {
 	var out types.Type
 	have, national, max, unknown := false, false, 0, false
@@ -19,20 +19,24 @@ func textBranchType(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type
 		if bt.Kind == types.Unknown {
 			continue
 		}
-		if bt.Kind != types.String {
+		if bt.Kind != types.String && !isBytes(bt) {
 			return types.Type{}, false
 		}
-		if !have {
+		if !have && bt.Kind == types.String {
 			out, have = bt, true
 		}
 		national = national || isNationalType(bt)
+		n := bt.MaxLen
+		if isBytes(bt) {
+			n = binaryWidth(bt)
+		}
 		switch {
-		case bt.MaxLen < 0:
+		case n < 0:
 			max = -1
-		case bt.MaxLen == 0:
+		case n == 0:
 			unknown = true
-		case max >= 0 && bt.MaxLen > max:
-			max = bt.MaxLen
+		case max >= 0 && n > max:
+			max = n
 		}
 	}
 	if !have {
@@ -50,6 +54,17 @@ func textBranchType(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type
 		out.Name = "nvarchar"
 	}
 	return out, true
+}
+
+// binaryBesideText is whether a binary and a text stand among the branches, which SQL Server answers as the text.
+func binaryBesideText(branches []*tds.ValueExpr, t func(*tds.ValueExpr) types.Type) bool {
+	bin, text := false, false
+	for _, b := range branches {
+		bt := t(b)
+		bin = bin || isBytes(bt)
+		text = text || bt.Kind == types.String
+	}
+	return bin && text
 }
 
 // isnullCut is the length an ISNULL cuts its replacement to: the length the first argument is declared with, which a CAST or a column states; 0 where it is not declared (an expression of unknown length is not cut).

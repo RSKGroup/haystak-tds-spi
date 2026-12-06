@@ -85,6 +85,11 @@ func (e *Env) chosen(idx map[string]int, row []any, ve *tds.ValueExpr, v any, br
 	if branch != nil && e.plans != nil && e.typeOf(ve).Kind == types.UUID && e.typeOf(branch).Kind != types.UUID {
 		return guidChoice(v)
 	}
+	if bs, isBin := v.([]byte); isBin && e.plans != nil {
+		if typ := e.typeOf(ve); typ.Kind == types.String {
+			return binaryText(bs, isNationalType(typ)), nil
+		}
+	}
 	if out, handled, err := e.chosenTime(ve, v, branch); handled {
 		return out, err
 	}
