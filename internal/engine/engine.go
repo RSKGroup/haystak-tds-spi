@@ -484,6 +484,10 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 	}
 
+	if err := unknownSchemas(ctx, b, q); err != nil {
+		return nil, err
+	}
+
 	if q.Pivot != nil || q.Unpivot != nil {
 		return runPivot(ctx, b, q)
 	}
