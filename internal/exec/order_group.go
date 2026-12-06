@@ -68,6 +68,17 @@ func namedIn(names []string, col string) bool {
 	return false
 }
 
+// namedTwice is whether two select items give the name col.
+func namedTwice(names []string, col string) bool {
+	n := 0
+	for _, name := range names {
+		if strings.EqualFold(name, col) {
+			n++
+		}
+	}
+	return n > 1
+}
+
 func groupedColumn(q *tds.Query, col string) bool {
 	for _, g := range q.GroupBy {
 		if sameColumn(g, col) {

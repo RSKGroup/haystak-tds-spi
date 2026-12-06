@@ -215,6 +215,9 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				if n := firstUnknownCol(o.Expr, func(col string) bool { return anySourceColumn(env, col) }); n != "" {
 					c.addErr(nameError(n))
 					outside = true
+				} else if n := firstUnknownCol(o.Expr, func(col string) bool { return !ambiguousColumn(env, col) }); n != "" {
+					c.add(209, "Ambiguous column name '"+bareName(n)+"'.")
+					outside = true
 				} else if q.Distinct && !selectsExpr(q.Select, o.Expr) {
 					outside = true
 				}
@@ -242,12 +245,18 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				}
 			default:
 				switch {
+				case namedTwice(names, o.Column):
+					c.add(209, "Ambiguous column name '"+bareName(o.Column)+"'.")
+					outside = true
 				case namedIn(names, o.Column):
 				case unboundQualifier(q, env, o.Column):
 					c.add(4104, "The multi-part identifier \""+o.Column+"\" could not be bound.")
 					outside = true
 				case !anySourceColumn(env, o.Column):
 					c.addErr(nameError(o.Column))
+					outside = true
+				case ambiguousColumn(env, o.Column):
+					c.add(209, "Ambiguous column name '"+bareName(o.Column)+"'.")
 					outside = true
 				case q.Distinct && !star && !selected(q.Select, o.Column):
 					outside = true

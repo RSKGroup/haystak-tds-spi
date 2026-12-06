@@ -20,6 +20,9 @@ func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalo
 	cols = append(cols, lcols...)
 	cols = append(cols, rcols...)
 	idx := indexCols(cols)
+	if name := ambiguousInCond(cols, on); name != "" {
+		return nil, nil, &sqlError{209, "Ambiguous column name '" + bareName(name) + "'."}
+	}
 	env = joinEnv(env, cols, idx)
 	rightMatched := make([]bool, len(rrows))
 	var out [][]any
@@ -57,6 +60,20 @@ func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalo
 		}
 	}
 	return cols, out, nil
+}
+
+// ambiguousInCond is the first bare column name of e that two of the sources whose columns are cols both carry, or "".
+func ambiguousInCond(cols []catalog.Column, e *tds.Expr) string {
+	env := &Env{srcCols: cols}
+	var name string
+	walkCondCols(e, func(c string) bool {
+		if ambiguousColumn(env, c) {
+			name = c
+			return true
+		}
+		return false
+	})
+	return name
 }
 
 // joinEnv is env knowing the types of the joined columns, which an ON reads its comparisons by.

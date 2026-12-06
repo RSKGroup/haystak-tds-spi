@@ -403,11 +403,21 @@ func resolveOrderAliases(order []tds.OrderItem, sel []tds.SelectItem) []tds.Orde
 			alias[strings.ToLower(it.Alias)] = it.Column
 		}
 	}
+	plain := map[string][]string{} // an unaliased column of a source, by the name the select list gives it
+	for _, it := range sel {
+		if it.Alias == "" && it.Agg == tds.AggNone && it.Expr == nil && it.Window == nil && it.Column != "" {
+			k := strings.ToLower(bareName(it.Column))
+			plain[k] = append(plain[k], it.Column)
+		}
+	}
 	out := make([]tds.OrderItem, len(order))
 	for i, o := range order {
 		out[i] = o
-		if col, ok := alias[strings.ToLower(o.Column)]; ok {
+		k := strings.ToLower(o.Column)
+		if col, ok := alias[k]; ok {
 			out[i].Column = col
+		} else if cols := plain[k]; len(cols) == 1 {
+			out[i].Column = cols[0]
 		}
 	}
 	return out

@@ -169,8 +169,12 @@ func (g *groupCheck) groupBy() {
 	}
 	w := g.walk(0, true)
 	for _, name := range g.q.GroupBy {
-		if !synthetic[name] && !anySourceColumn(g.env, name) {
+		switch {
+		case synthetic[name]:
+		case !anySourceColumn(g.env, name):
 			g.c.add(207, "Invalid column name '"+bareName(name)+"'.")
+		case ambiguousColumn(g.env, name):
+			g.c.add(209, "Ambiguous column name '"+bareName(name)+"'.")
 		}
 	}
 	for _, ge := range g.q.GroupExprs {

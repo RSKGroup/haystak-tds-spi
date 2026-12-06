@@ -1521,7 +1521,7 @@ func qualifyBareWhere(ctx context.Context, b tds.Backend, q *tds.Query) {
 		return
 	}
 	schema, _, err := introspectSchema(ctx, b, q)
-	if err != nil {
+	if err != nil || !allStoredTables(schema, q) {
 		return
 	}
 	owner := columnOwners(schema, q)
@@ -1533,6 +1533,27 @@ func qualifyBareWhere(ctx context.Context, b tds.Backend, q *tds.Query) {
 			pr.Column = a + "." + pr.Column
 		}
 	})
+}
+
+// allStoredTables is whether every source of the FROM is a table the schema holds (a derived table, a function and a VALUES list have no table name): a WITH name or a view carries columns the schema does not list, so no name can be said to have one owner.
+func allStoredTables(schema catalog.Schema, q *tds.Query) bool {
+	held := func(name string) bool {
+		for _, t := range schema.Tables {
+			if strings.EqualFold(t.Name, name) {
+				return true
+			}
+		}
+		return false
+	}
+	if !held(q.Table) {
+		return false
+	}
+	for _, j := range q.Joins {
+		if !held(j.Table) {
+			return false
+		}
+	}
+	return true
 }
 
 // columnOwners maps a bare column name to the single alias that owns it, or "" when two tables in
