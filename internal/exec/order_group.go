@@ -17,6 +17,18 @@ func bareName(s string) string {
 	return s
 }
 
+// tableColumn is a column name cut to the table or alias that exposes it and the column: schema.table.col and db.schema.table.col are table.col.
+func tableColumn(s string) string {
+	last := strings.LastIndex(s, ".")
+	if last < 0 {
+		return s
+	}
+	if prev := strings.LastIndex(s[:last], "."); prev >= 0 {
+		return s[prev+1:]
+	}
+	return s
+}
+
 func qualifierOf(s string) string {
 	if i := strings.LastIndex(s, "."); i >= 0 {
 		return s[:i]
@@ -29,7 +41,7 @@ func sameColumn(a, b string) bool {
 	if !strings.EqualFold(bareName(a), bareName(b)) {
 		return false
 	}
-	qa, qb := qualifierOf(a), qualifierOf(b)
+	qa, qb := bareName(qualifierOf(a)), bareName(qualifierOf(b))
 	return qa == "" || qb == "" || strings.EqualFold(qa, qb)
 }
 

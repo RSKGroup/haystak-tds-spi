@@ -450,5 +450,8 @@ func colIndex(idx map[string]int, col string) (int, bool) {
 			return i, true
 		}
 	}
+	if q := qualifierOf(col); strings.Contains(q, ".") {
+		return colIndex(idx, q[strings.LastIndex(q, ".")+1:]+col[len(q):])
+	}
 	return 0, false
 }

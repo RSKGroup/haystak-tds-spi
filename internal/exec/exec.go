@@ -247,10 +247,11 @@ func resolveCol(idx map[string]int, name string) (int, bool) {
 			return i, true
 		}
 	}
+	short := tableColumn(name)
 	// The default collation reads a name without regard to case.
 	at, found := -1, 0
 	for k, i := range idx {
-		if strings.EqualFold(k, name) || strings.EqualFold(k, bareName(name)) {
+		if strings.EqualFold(k, name) || strings.EqualFold(k, bareName(name)) || strings.EqualFold(k, short) {
 			if found == 0 || i < at {
 				at = i
 			}
