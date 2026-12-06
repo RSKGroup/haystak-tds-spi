@@ -864,7 +864,10 @@ func compareCS(a, b any, exact bool) (int, bool) {
 	if c, ok, handled := cmpBinary(a, b); handled {
 		return c, ok
 	}
-	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a number/string coerces both to bit
+	if x, y, ok := bitBesideNumber(a, b); ok {
+		return compareCS(x, y, exact)
+	}
+	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a string coerces both to bit
 		ab, aok := boolish(a)
 		bb, bok := boolish(b)
 		if aok && bok {
@@ -985,6 +988,32 @@ func cmpTime(a, b time.Time) int {
 func parseCompareTime(s string) (time.Time, bool) { return sqlvalue.ParseDate(s, sqlvalue.NoStyle) }
 
 func isBoolType(v any) bool { _, ok := v.(bool); return ok }
+
+// bitBesideNumber reads the bit of a bit beside a number as 0 or 1: SQL Server converts the bit to the number's type, which has the higher precedence.
+func bitBesideNumber(a, b any) (any, any, bool) {
+	if x, ok := a.(bool); ok && isWholeOrFractional(b) {
+		return bitValue(x), b, true
+	}
+	if y, ok := b.(bool); ok && isWholeOrFractional(a) {
+		return a, bitValue(y), true
+	}
+	return a, b, false
+}
+
+func isWholeOrFractional(v any) bool {
+	switch v.(type) {
+	case int64, float64, sqlvalue.Decimal:
+		return true
+	}
+	return false
+}
+
+func bitValue(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 func boolish(v any) (bool, bool) {
 	switch x := v.(type) {
