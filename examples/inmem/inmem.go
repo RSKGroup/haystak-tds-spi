@@ -216,6 +216,19 @@ func (b *Backend) addRoutine(r *tds.Routine) {
 	b.routineOrder = append(b.routineOrder, key)
 }
 
+// find is the table named without regard to case, as SQL Server reads a name, and the name it is stored under.
+func (b *Backend) find(name string) (*table, string, bool) {
+	if t, ok := b.tables[name]; ok {
+		return t, name, true
+	}
+	for _, n := range b.order {
+		if strings.EqualFold(n, name) {
+			return b.tables[n], n, true
+		}
+	}
+	return nil, "", false
+}
+
 func (b *Backend) add(def catalog.Table, rows [][]any) {
 	b.tables[def.Name] = &table{def: def, rows: rows}
 	b.order = append(b.order, def.Name)
@@ -300,7 +313,7 @@ func routineKey(name string) string {
 func (b *Backend) Scan(ctx context.Context, q *tds.Query) (tds.Rows, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.tables[q.Table]
+	t, _, ok := b.find(q.Table)
 	if !ok {
 		return nil, fmt.Errorf("inmem: unknown table %q: %w", q.Table, tds.ErrNoTable)
 	}
@@ -312,7 +325,7 @@ func (b *Backend) Scan(ctx context.Context, q *tds.Query) (tds.Rows, error) {
 func (b *Backend) Insert(ctx context.Context, in *tds.Insert) (tds.Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.tables[in.Table]
+	t, _, ok := b.find(in.Table)
 	if !ok {
 		return tds.Result{}, fmt.Errorf("inmem: unknown table %q", in.Table)
 	}
@@ -335,7 +348,7 @@ func (b *Backend) Insert(ctx context.Context, in *tds.Insert) (tds.Result, error
 func (b *Backend) Update(ctx context.Context, up *tds.Update) (tds.Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.tables[up.Table]
+	t, _, ok := b.find(up.Table)
 	if !ok {
 		return tds.Result{}, fmt.Errorf("inmem: unknown table %q", up.Table)
 	}
@@ -357,7 +370,7 @@ func (b *Backend) Update(ctx context.Context, up *tds.Update) (tds.Result, error
 func (b *Backend) Delete(ctx context.Context, del *tds.Delete) (tds.Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.tables[del.Table]
+	t, _, ok := b.find(del.Table)
 	if !ok {
 		return tds.Result{}, fmt.Errorf("inmem: unknown table %q", del.Table)
 	}
@@ -377,7 +390,7 @@ func (b *Backend) Delete(ctx context.Context, del *tds.Delete) (tds.Result, erro
 func (b *Backend) CreateTable(ctx context.Context, t *catalog.Table) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.tables[t.Name]; ok {
+	if _, _, ok := b.find(t.Name); ok {
 		return fmt.Errorf("inmem: table %q already exists", t.Name)
 	}
 	b.add(*t, nil)
@@ -387,7 +400,7 @@ func (b *Backend) CreateTable(ctx context.Context, t *catalog.Table) error {
 func (b *Backend) AlterTable(ctx context.Context, a *tds.AlterTable) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.tables[a.Table]
+	t, _, ok := b.find(a.Table)
 	if !ok {
 		return fmt.Errorf("inmem: unknown table %q", a.Table)
 	}
@@ -421,12 +434,13 @@ func (b *Backend) AlterTable(ctx context.Context, a *tds.AlterTable) error {
 func (b *Backend) DropTable(ctx context.Context, table string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, ok := b.tables[table]; !ok {
+	_, stored, ok := b.find(table)
+	if !ok {
 		return fmt.Errorf("inmem: unknown table %q", table)
 	}
-	delete(b.tables, table)
+	delete(b.tables, stored)
 	for i, n := range b.order {
-		if n == table {
+		if n == stored {
 			b.order = append(b.order[:i], b.order[i+1:]...)
 			break
 		}
