@@ -45,7 +45,13 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 	if s := tempStoreFrom(ctx); s != nil {
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
-			s.create(stmt.CreateTable)
+			t := stmt.CreateTable
+			var decls []string
+			if cols, d, ok := tempColumns(sql); ok {
+				t = &catalog.Table{Name: t.Name, Columns: cols}
+				decls = d
+			}
+			s.create(t, decls)
 			return 0, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
 			s.drop(stmt.DropTable)

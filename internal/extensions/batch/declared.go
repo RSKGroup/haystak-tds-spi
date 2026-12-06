@@ -9,6 +9,25 @@ import (
 	"unicode/utf8"
 )
 
+// TableColumns is the column list, parentheses included, of a declared table variable's type (TABLE (a int), the AS before it optional), and whether the type is a table.
+func TableColumns(typ string) (string, bool) {
+	t := strings.TrimSpace(typ)
+	if len(t) > 2 && strings.EqualFold(t[:2], "AS") && (t[2] == ' ' || t[2] == '\t' || t[2] == '\n' || t[2] == '\r') {
+		t = strings.TrimSpace(t[2:])
+	}
+	if len(t) < 5 || !strings.EqualFold(t[:5], "TABLE") {
+		return "", false
+	}
+	cols := strings.TrimSpace(t[5:])
+	if !strings.HasPrefix(cols, "(") {
+		return "", false
+	}
+	return cols, true
+}
+
+// TableName is the temporary table that holds the rows of the table variable of a lowercased name for the life of the batch.
+func TableName(name string) string { return "[#@" + name + "]" }
+
 // DeclaredTextType makes a declared char/varchar/nchar/nvarchar length explicit: none means 1 for a variable, not CAST's 30.
 func DeclaredTextType(typ string) (string, bool) {
 	t := strings.TrimSpace(typ)
@@ -177,4 +196,78 @@ func atomic(v string) bool {
 		i++
 	}
 	return depth == 0
+}
+
+// SplitTopCommas cuts s at the commas outside parentheses, strings and [names].
+func SplitTopCommas(s string) []string { return splitTopCommas(s) }
+
+// CloseParen is the index of the parenthesis that closes the one at s[open], or -1; strings, [names] and comments do not count.
+func CloseParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); {
+		if j := SkipComment(s, i); j > i {
+			i = j
+			continue
+		}
+		switch s[i] {
+		case '\'':
+			i = skipString(s, i)
+		case '[':
+			i = skipBracket(s, i)
+		case '(':
+			depth++
+			i++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// SplitValues cuts the list of a VALUES clause, (a, b), (c, d), into the text of each value of each row; ok is false for text that is not such a list.
+func SplitValues(list string) ([][]string, bool) {
+	var rows [][]string
+	i := 0
+	for {
+		i = skipSpace(list, i)
+		if i >= len(list) || list[i] != '(' {
+			return nil, false
+		}
+		end := CloseParen(list, i)
+		if end < 0 {
+			return nil, false
+		}
+		var row []string
+		for _, v := range splitTopCommas(list[i+1 : end]) {
+			row = append(row, strings.TrimSpace(v))
+		}
+		rows = append(rows, row)
+		i = skipSpace(list, end+1)
+		if i >= len(list) || list[i] == ';' {
+			return rows, true
+		}
+		if list[i] != ',' {
+			return nil, false
+		}
+		i++
+	}
+}
+
+func skipSpace(s string, i int) int {
+	for i < len(s) {
+		if j := SkipComment(s, i); j > i {
+			i = j
+		} else if isSpace(s[i]) {
+			i++
+		} else {
+			break
+		}
+	}
+	return i
 }
