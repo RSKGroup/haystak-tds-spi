@@ -75,6 +75,9 @@ func OneColumnError() error {
 	return &sqlError{116, "Only one expression can be specified in the select list when the subquery is not introduced with EXISTS."}
 }
 
+// errSubqueryMany is Msg 512, for a sub-select used as a value that answers more than one row.
+var errSubqueryMany error = &sqlError{512, "Subquery returned more than 1 value. This is not permitted when the subquery follows =, !=, <, <= , >, >= or when the subquery is used as an expression."}
+
 // RecursionLimitError is Msg 530, for a recursive WITH query that runs past the levels OPTION (MAXRECURSION n) allows, which are 100 where the statement names none.
 func RecursionLimitError(limit int) error {
 	return &sqlError{530, "The statement terminated. The maximum recursion " + strconv.Itoa(limit) + " has been exhausted before statement completion."}

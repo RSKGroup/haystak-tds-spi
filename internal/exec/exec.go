@@ -475,6 +475,7 @@ type SubTypeFn func(cols []catalog.Column, idx map[string]int, sub *tds.Query) (
 // the catalog id→name resolvers behind OBJECT_NAME/DB_NAME. A nil *Env disables all three.
 type Env struct {
 	Sub        SubFn
+	Exists     SubFn // the runner of an EXISTS sub-select, which SQL Server answers without computing its select list; nil runs it as Sub
 	SubType    SubTypeFn
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
@@ -511,6 +512,13 @@ func (e *Env) subFn() SubFn {
 	return e.Sub
 }
 
+func (e *Env) existsFn() SubFn {
+	if e != nil && e.Exists != nil {
+		return e.Exists
+	}
+	return e.subFn()
+}
+
 // evalExpr reports whether e is TRUE for row; FALSE and UNKNOWN both filter it out.
 func evalExpr(idx map[string]int, row []any, e *tds.Expr, env *Env) (bool, error) {
 	t, err := evalTruth(e, func(p *tds.Predicate) (truth, error) { return evalPred(idx, row, p, env) })
@@ -520,10 +528,11 @@ func evalExpr(idx map[string]int, row []any, e *tds.Expr, env *Env) (bool, error
 func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth, error) {
 	sub := env.subFn()
 	if p.Op == tds.OpExists && p.Sub != nil {
-		if sub == nil {
+		exists := env.existsFn()
+		if exists == nil {
 			return truthFalse, errNoSubRunner
 		}
-		rows, err := sub(row, idx, env.srcCols, p.Sub)
+		rows, err := exists(row, idx, env.srcCols, p.Sub)
 		if err != nil {
 			return truthFalse, err
 		}

@@ -4,8 +4,11 @@
 package engine
 
 import (
+	"context"
+	"strings"
 	"testing"
 
+	"github.com/RSKGroup/haystak-tds-spi/examples/inmem"
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/tsql"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
@@ -196,3 +199,57 @@ type numbered int
 
 func (n numbered) Error() string  { return "numbered" }
 func (n numbered) SQLNumber() int { return int(n) }
+
+func TestAnExistsSubSelectLosesItsSelectListAndItsOrder(t *testing.T) {
+	for _, c := range []struct {
+		sql       string
+		lean      bool
+		aggregate bool
+	}{
+		{"SELECT 10/(Id-3) FROM W", true, false},
+		{"SELECT 10/(Id-3), 5 FROM W WHERE Id > 1", true, false},
+		{"SELECT DISTINCT 10/(Id-3) FROM W", true, false},
+		{"SELECT 10/(Id-3) FROM W ORDER BY Id", true, false},
+		{"SELECT TOP 1 10/(Id-3) FROM W ORDER BY Id", true, false},
+		{"SELECT TOP 1 WITH TIES 10/(Id-3) FROM W ORDER BY Id", true, false},
+		{"SELECT 10/(Id-3) FROM W ORDER BY Id OFFSET 1 ROWS", true, false},
+		{"SELECT 10/(Id-3) FROM W ORDER BY Id OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY", true, false},
+		{"SELECT COUNT(*), 10/COUNT(*) FROM W", true, true},
+		{"SELECT Id, 10/COUNT(*) FROM W GROUP BY Id", true, true},
+		{"SELECT 10/(Id-3) FROM W GROUP BY Id HAVING COUNT(*) > 0", true, true},
+		{"SELECT 10/(Id-3) FROM W UNION ALL SELECT 1 FROM W", false, false},
+		{"SELECT 10/(Id-3) FROM (SELECT Id, t FROM W) w PIVOT (MAX(t) FOR Id IN ([1])) p", false, false},
+		{"SELECT 10/(v-3) FROM (SELECT Id, t FROM W) w UNPIVOT (v FOR n IN (Id)) u", false, false},
+		{"SELECT * FROM W", false, false},
+	} {
+		sub := parsedQuery(t, c.sql)
+		got := existsQuery(sub)
+		if (got != nil) != c.lean {
+			t.Errorf("%s: lean %v, want %v", c.sql, got != nil, c.lean)
+			continue
+		}
+		if got == nil {
+			continue
+		}
+		if len(got.Select) != 1 || got.Distinct || got.WithTies || len(got.OrderBy) > 0 || (got.Select[0].Agg == tds.AggCount) != c.aggregate || (got.Select[0].Expr != nil) == c.aggregate {
+			t.Errorf("%s: select %+v distinct %v ties %v order %v", c.sql, got.Select, got.Distinct, got.WithTies, got.OrderBy)
+		}
+		if strings.Contains(c.sql, "ORDER BY") != (len(sub.OrderBy) > 0) || strings.Contains(c.sql, "DISTINCT") != sub.Distinct || sub.Select[0].Expr != nil && sub.Select[0].Expr == got.Select[0].Expr {
+			t.Errorf("%s: the statement was changed", c.sql)
+		}
+	}
+}
+
+func TestAnExistsSubSelectThatCannotBeReadWithoutItsSelectListKeepsItsError(t *testing.T) {
+	ctx := context.Background()
+	b := inmem.New()
+	for _, sql := range []string{"CREATE TABLE W (Id INT)", "INSERT INTO W VALUES (3)"} {
+		if _, _, err := Exec(ctx, b, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub := parsedQuery(t, "SELECT 10/(Id-3) FROM W UNION ALL SELECT 1 FROM W WHERE 1 = 0")
+	if _, err := existsRows(ctx, b, sub); !isRowError(err) {
+		t.Errorf("err = %v", err)
+	}
+}

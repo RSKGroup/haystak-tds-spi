@@ -416,6 +416,9 @@ func evalValue(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (any,
 		if err != nil {
 			return nil, err
 		}
+		if len(rows) > 1 {
+			return nil, errSubqueryMany
+		}
 		if len(rows) > 0 && len(rows[0]) > 0 {
 			return rows[0][0], nil
 		}

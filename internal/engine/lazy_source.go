@@ -378,3 +378,39 @@ func columnFree(ve *tds.ValueExpr) bool {
 	}
 	return true
 }
+
+// existsSubRows is runSubMaterialize of an EXISTS sub-select, read again without its select list where a row error stopped it: SQL Server computes none of it.
+func existsSubRows(ctx context.Context, b tds.Backend, sub *tds.Query) ([][]any, error) {
+	if c := collectorFrom(ctx); c != nil {
+		c.nested++
+		defer func() { c.nested-- }()
+	}
+	return existsRows(ctx, b, sub)
+}
+
+func existsRows(ctx context.Context, b tds.Backend, sub *tds.Query) ([][]any, error) {
+	_, data, err := runMaterialize(ctx, b, sub)
+	if err == nil || !isRowError(err) {
+		return data, err
+	}
+	lean := existsQuery(sub)
+	if lean == nil {
+		return data, err
+	}
+	_, rows, err := runMaterialize(ctx, b, lean)
+	return rows, err
+}
+
+// existsQuery is sub with a constant for its select list (a COUNT(*) for an aggregate, which answers its row whatever it selects): whether a SELECT has a row depends on neither what it selects nor how it orders. Nil for a set operation and a PIVOT.
+func existsQuery(sub *tds.Query) *tds.Query {
+	if sub.Union != nil || sub.Pivot != nil || sub.Unpivot != nil || len(sub.Select) == 0 {
+		return nil
+	}
+	c := *sub
+	c.Select = []tds.SelectItem{{Expr: &tds.ValueExpr{Kind: tds.ValLit, Lit: int64(1)}}}
+	if exec.IsAggregate(sub) {
+		c.Select = []tds.SelectItem{{Agg: tds.AggCount, Arg: "*"}}
+	}
+	c.Distinct, c.WithTies, c.OrderBy = false, false, nil
+	return &c
+}

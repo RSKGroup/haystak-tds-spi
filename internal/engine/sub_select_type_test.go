@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -49,6 +50,14 @@ func sqlTypeText(t types.Type) string {
 }
 
 func runTyped(sql string) ([]catalog.Column, error) {
+	cols, err := runColumns(sql)
+	if isSubqueryMany(err) {
+		return runColumns(strings.Replace(sql, "SELECT ", "SELECT TOP 0 ", 1))
+	}
+	return cols, err
+}
+
+func runColumns(sql string) ([]catalog.Column, error) {
 	rs, err := engine.Query(context.Background(), inmem.New(), sql)
 	if err != nil {
 		return nil, err
@@ -61,6 +70,12 @@ func runTyped(sql string) ([]catalog.Column, error) {
 		}
 	}
 	return cols, rs.Err()
+}
+
+// isSubqueryMany is Msg 512, which SQL Server sends after the column types of a statement whose sub-select answers more than one row; the types of such a statement are read with no row.
+func isSubqueryMany(err error) bool {
+	var n interface{ SQLNumber() int }
+	return errors.As(err, &n) && n.SQLNumber() == 512
 }
 
 var subSelectTypes = []struct{ sql, want string }{

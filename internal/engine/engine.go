@@ -638,7 +638,7 @@ func resolveSubqueriesIn(ctx context.Context, b tds.Backend, e *tds.Expr, quals 
 				break
 			}
 			before := pendingOf(ctx)
-			_, data, err := runSubMaterialize(ctx, b, p.Sub)
+			data, err := existsSubRows(ctx, b, p.Sub)
 			if err != nil {
 				if readsEnclosing(ctx, b, err) {
 					break
@@ -729,6 +729,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec.Env {
 	env := catalogEnv(ctx, b, q, makeSubFn(ctx, b, q, joined))
 	env.Stream = ctx.Value(topKey{}) == q
+	env.Exists = makeExistsFn(ctx, b, q, joined)
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	return env
 }
@@ -819,13 +820,28 @@ func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
 
 // makeSubFn runs a correlated subquery for one row of q; joined says q's rows name columns alias.col.
 func makeSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubFn {
+	return subRunner(ctx, b, q, joined, false)
+}
+
+// makeExistsFn is makeSubFn for an EXISTS sub-select, which a row error in its select list does not stop.
+func makeExistsFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubFn {
+	return subRunner(ctx, b, q, joined, true)
+}
+
+func subRunner(ctx context.Context, b tds.Backend, q *tds.Query, joined bool, exists bool) exec.SubFn {
 	quals := sourceQuals(q, false)
 	own := newOwnedColumns(ctx, b).of
 	return func(outerRow []any, idx map[string]int, cols []catalog.Column, sub *tds.Query) ([][]any, error) {
 		runCtx, note := noteOuterColumns(ctx, q, cols, idx)
 		bound := binder{resolve: rowResolver(outerRow, idx, quals, joined), typeOf: rowTyper(cols, idx, joined), note: note, own: own}.query(sub, nil)
 		before := pendingOf(ctx)
-		_, data, err := runMaterialize(runCtx(), b, bound)
+		var data [][]any
+		var err error
+		if exists {
+			data, err = existsRows(runCtx(), b, bound)
+		} else {
+			_, data, err = runMaterialize(runCtx(), b, bound)
+		}
 		if err == nil {
 			err = settleSub(ctx, before, false)
 		}
@@ -911,6 +927,9 @@ func resolveValueSubqueries(ctx context.Context, b tds.Backend, ve *tds.ValueExp
 		}
 		if err := settleSub(ctx, before, false); err != nil {
 			return err
+		}
+		if len(data) > 1 {
+			return nil
 		}
 		var val any
 		if len(data) > 0 && len(data[0]) > 0 {
