@@ -481,6 +481,13 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		return runPivot(ctx, b, q)
 	}
 
+	if len(q.Joins) > 0 {
+		var err error
+		if q, err = expandJoinedViews(ctx, b, q); err != nil {
+			return nil, err
+		}
+	}
+
 	if q.Table != "" && len(q.Joins) == 0 && q.FromSub == nil && !isSystemSchema(q.Schema) {
 		if rs, handled, err := expandViewIfAny(ctx, b, q); handled {
 			return rs, err

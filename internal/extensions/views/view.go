@@ -40,6 +40,20 @@ func createView(ctx context.Context, store tds.RoutineStore, db, s string) error
 	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineView, Body: body})
 }
 
+// Body is the parsed body of the stored view table of database db, resolved in the view's own database; ok is false when table is no view.
+func Body(ctx context.Context, store tds.RoutineStore, db, table string) (sub *tds.Query, ok bool, err error) {
+	r, found, gerr := store.GetRoutine(ctx, db, table)
+	if gerr != nil || !found || r.Kind != tds.RoutineView {
+		return nil, false, nil
+	}
+	sub, perr := tsql.Parse(r.Body)
+	if perr != nil {
+		return nil, true, fmt.Errorf("view %q: %w", table, perr)
+	}
+	routines.QualifyDB(sub, db)
+	return sub, true, nil
+}
+
 // ExpandView rewrites a query whose FROM target is a stored view into a derived-table query over the
 // view's body and runs it. handled is false when the target isn't a view.
 func ExpandView(ctx context.Context, store tds.RoutineStore, run routines.Runner, q *tds.Query) (tds.Rows, bool, error) {
@@ -47,15 +61,13 @@ func ExpandView(ctx context.Context, store tds.RoutineStore, run routines.Runner
 	if db == "" {
 		db = run.CurrentDB(ctx)
 	}
-	r, found, err := store.GetRoutine(ctx, db, q.Table)
-	if err != nil || !found || r.Kind != tds.RoutineView {
+	sub, ok, err := Body(ctx, store, db, q.Table)
+	if !ok {
 		return nil, false, nil
 	}
-	sub, perr := tsql.Parse(r.Body)
-	if perr != nil {
-		return nil, true, fmt.Errorf("view %q: %w", q.Table, perr)
+	if err != nil {
+		return nil, true, err
 	}
-	routines.QualifyDB(sub, db) // body resolves in the view's database
 	q2 := *q
 	q2.FromSub = sub
 	if q2.FromAlias == "" {

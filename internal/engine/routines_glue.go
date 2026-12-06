@@ -93,6 +93,60 @@ func expandViewIfAny(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows
 	return views.ExpandView(ctx, store, engineRunner{b: b}, q)
 }
 
+// expandJoinedViews reads each stored view a join names, as the left table or as a joined one, as the derived table of its body.
+func expandJoinedViews(ctx context.Context, b tds.Backend, q *tds.Query) (*tds.Query, error) {
+	store, ok := b.(tds.RoutineStore)
+	if !ok {
+		return q, nil
+	}
+	c := *q
+	changed := false
+	view := func(database, schema, table, written string) (*tds.Query, bool, error) {
+		if table == "" || isSystemSchema(schema) || isTempName(table) || (q.CTEs != nil && !qualified(schema, written, table) && q.CTEs[table] != nil) {
+			return nil, false, nil
+		}
+		db := database
+		if db == "" {
+			db = currentDB(ctx)
+		}
+		return views.Body(ctx, store, db, table)
+	}
+	if q.FromSub == nil && q.FromFunc == nil {
+		sub, isView, err := view(q.Database, q.Schema, q.Table, q.Written)
+		if err != nil {
+			return nil, err
+		}
+		if isView {
+			c.FromSub, c.Table, c.Database, c.Schema, changed = sub, "", "", "", true
+			if c.FromAlias == "" {
+				c.FromAlias = q.Table
+			}
+		}
+	}
+	joins := append([]tds.Join(nil), q.Joins...)
+	for i, j := range joins {
+		if j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil {
+			continue
+		}
+		sub, isView, err := view(j.Database, j.Schema, j.Table, j.Written)
+		if err != nil {
+			return nil, err
+		}
+		if isView {
+			if j.Alias == "" {
+				j.Alias = j.Table
+			}
+			j.FromSub, j.Table, j.Database, j.Schema, changed = sub, "", "", "", true
+			joins[i] = j
+		}
+	}
+	if !changed {
+		return q, nil
+	}
+	c.Joins = joins
+	return &c, nil
+}
+
 // execStoredProc runs a stored procedure by name; found is false when it isn't one.
 func execStoredProc(ctx context.Context, b tds.Backend, name string, args []procArg) (tds.Rows, bool, error) {
 	store, ok := b.(tds.RoutineStore)
