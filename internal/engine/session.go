@@ -78,7 +78,7 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
 	ctx = withTempStore(ctx)
-	if control.HasControlFlow(sql) {
+	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
 		if err != nil {
@@ -118,14 +118,17 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			return nil, envDB, err
 		}
 		if rs != nil {
-			if s.rowCount > 0 {
-				rs = exec.CapStreamed(rs, s.rowCount)
+			failed := false
+			for _, set := range setsOf(rs) {
+				if s.rowCount > 0 {
+					set = exec.CapStreamed(set, s.rowCount)
+				}
+				failed = failed || exec.Pending(set) != nil
+				if s.rowCount > 0 {
+					set = &limitRows{Rows: set, n: s.rowCount}
+				}
+				res = append(res, Result{Rows: set, Affected: -1})
 			}
-			failed := exec.Pending(rs) != nil
-			if s.rowCount > 0 {
-				rs = &limitRows{Rows: rs, n: s.rowCount}
-			}
-			res = append(res, Result{Rows: rs, Affected: -1})
 			if failed {
 				break
 			}

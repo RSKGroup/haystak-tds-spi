@@ -208,8 +208,8 @@ func execProc(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool, e
 	if fn, ok := procDispatch[strings.ToLower(name)]; ok {
 		return fn(ctx, b, args)
 	}
-	if rs, found, err := execStoredProc(ctx, b, name, args); found || err != nil {
-		return rs, true, err
+	if sets, found, err := execStoredProc(ctx, b, name, args); found || err != nil {
+		return joinSets(sets), true, err
 	}
 	if strings.HasPrefix(strings.ToLower(name), "sp_") {
 		return nil, true, nil

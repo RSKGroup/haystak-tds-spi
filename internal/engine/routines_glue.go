@@ -37,6 +37,31 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 	return rows, err
 }
 
+func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, error) {
+	if r.sess != nil {
+		if db, ok := parseUse(sql); ok {
+			r.sess.db = db
+			return nil, nil
+		}
+		if n, ok := parseRowcount(sql); ok {
+			r.sess.rowCount = n
+			return nil, nil
+		}
+		ctx = WithDatabase(ctx, r.sess.db)
+	}
+	res, _, err := NewSession(r.b, currentDB(ctx)).ExecBatch(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	var sets []tds.Rows
+	for _, x := range res {
+		if x.Rows != nil {
+			sets = append(sets, x.Rows)
+		}
+	}
+	return sets, nil
+}
+
 func (r engineRunner) RunQuery(ctx context.Context, q *tds.Query) (tds.Rows, error) {
 	if r.sess != nil {
 		ctx = WithDatabase(ctx, r.sess.db)
@@ -93,8 +118,8 @@ func expandViewIfAny(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows
 	return views.ExpandView(ctx, store, engineRunner{b: b}, q)
 }
 
-// execStoredProc runs a stored procedure by name; found is false when it isn't one.
-func execStoredProc(ctx context.Context, b tds.Backend, name string, args []procArg) (tds.Rows, bool, error) {
+// execStoredProc runs a stored procedure by name and returns every result set it sends; found is false when it isn't one.
+func execStoredProc(ctx context.Context, b tds.Backend, name string, args []procArg) ([]tds.Rows, bool, error) {
 	store, ok := b.(tds.RoutineStore)
 	if !ok {
 		return nil, false, nil
@@ -104,4 +129,39 @@ func execStoredProc(ctx context.Context, b tds.Backend, name string, args []proc
 		ra[i] = routines.Arg{Name: a.name, Val: a.val}
 	}
 	return procedures.ExecProc(ctx, store, engineRunner{b: b}, name, ra)
+}
+
+// multiRows is the several result sets one statement sends (a stored procedure's); the cursor it carries is the last set, as a batch's last result is the one Exec answers.
+type multiRows struct {
+	tds.Rows
+	sets []tds.Rows
+}
+
+func (m *multiRows) Close() error {
+	var first error
+	for _, s := range m.sets {
+		if err := s.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// joinSets is the one cursor a statement answers with: nil for none, the set itself for one, a multiRows for several.
+func joinSets(sets []tds.Rows) tds.Rows {
+	switch len(sets) {
+	case 0:
+		return nil
+	case 1:
+		return sets[0]
+	}
+	return &multiRows{Rows: sets[len(sets)-1], sets: sets}
+}
+
+// setsOf is the result sets a statement answered with, in order.
+func setsOf(rs tds.Rows) []tds.Rows {
+	if m, ok := rs.(*multiRows); ok {
+		return m.sets
+	}
+	return []tds.Rows{rs}
 }

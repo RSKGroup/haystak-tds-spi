@@ -17,7 +17,8 @@ import (
 
 // Runner is the engine seam: feature packages parse SQL themselves but execute it through these.
 type Runner interface {
-	Exec(ctx context.Context, sql string) (tds.Rows, error)       // run a SQL batch (procedure bodies)
+	Exec(ctx context.Context, sql string) (tds.Rows, error)       // run a SQL batch (procedure bodies); the last result set
+	ExecAll(ctx context.Context, sql string) ([]tds.Rows, error)  // run a SQL batch; every result set, in order
 	RunQuery(ctx context.Context, q *tds.Query) (tds.Rows, error) // run a parsed query (view expansion)
 	CurrentDB(ctx context.Context) string
 }
