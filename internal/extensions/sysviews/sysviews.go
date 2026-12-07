@@ -4,6 +4,7 @@
 package sysviews
 
 import (
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -704,13 +705,32 @@ func objectNameSet(schema catalog.Schema, rts []*tds.Routine) map[string]bool {
 	return m
 }
 
-// wellKnownPrincipals are the fixed database principals SQL Server always exposes.
+// wellKnownPrincipals are the fixed database principals SQL Server always exposes, with the sid and the dates its model database gives them.
 var wellKnownPrincipals = []struct {
-	id   int64
-	name string
-	typ  string // S = user, R = role
+	id       int64
+	name     string
+	typ      string // S = user, R = role
+	sid      []byte
+	created  time.Time
+	modified time.Time
 }{
-	{0, "public", "R"}, {1, "dbo", "S"}, {2, "guest", "S"}, {3, "INFORMATION_SCHEMA", "S"}, {4, "sys", "S"},
+	{0, "public", "R", mustHex("01050000000000090400000083741B006749C04BA943C02702F2A762"), modelDate(2003, 4, 8, 9, 10, 42, 317), modelDate(2009, 4, 13, 12, 59, 14, 467)},
+	{1, "dbo", "S", []byte{1}, modelDate(2003, 4, 8, 9, 10, 42, 287), dbCreateDate},
+	{2, "guest", "S", []byte{0}, modelDate(2003, 4, 8, 9, 10, 42, 317), modelDate(2003, 4, 8, 9, 10, 42, 317)},
+	{3, "INFORMATION_SCHEMA", "S", nil, modelDate(2009, 4, 13, 12, 59, 11, 717), modelDate(2009, 4, 13, 12, 59, 11, 717)},
+	{4, "sys", "S", nil, modelDate(2009, 4, 13, 12, 59, 11, 717), modelDate(2009, 4, 13, 12, 59, 11, 717)},
+}
+
+func modelDate(y, mo, d, h, mi, s, ms int) time.Time {
+	return time.Date(y, time.Month(mo), d, h, mi, s, ms*1_000_000, time.UTC)
+}
+
+func mustHex(s string) []byte {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 func principalName(p tds.Principal) string {
@@ -754,7 +774,6 @@ func databasePrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 		nsname("default_schema_name"), intc("is_fixed_role"),
 		{Name: "sid", Type: types.Type{Kind: types.Bytes, Nullable: true}},
 	}
-	sids := map[string][]byte{"dbo": {1}, "guest": {0}}
 	desc := func(t string) string {
 		if t == "R" {
 			return "DATABASE_ROLE"
@@ -764,8 +783,8 @@ func databasePrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, w := range wellKnownPrincipals {
 		var sid any
-		if b, ok := sids[w.name]; ok {
-			sid = b
+		if w.sid != nil {
+			sid = w.sid
 		}
 		rows = append(rows, []any{w.name, w.id, w.typ, desc(w.typ), defaultSchema(w.name), int64(0), sid})
 	}
@@ -801,32 +820,7 @@ func databaseRoleMembersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// sysusersRows is the legacy sys.sysusers compatibility view over the same principal set.
-func sysusersRows(p tds.Principal) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{intc("uid"), sname("name")}
-	var rows [][]any
-	for _, w := range wellKnownPrincipals {
-		rows = append(rows, []any{w.id, w.name})
-	}
-	if u := principalName(p); !isWellKnownName(u) {
-		rows = append(rows, []any{int64(5), u})
-	}
-	return cols, rows
-}
-
 func isWellKnownName(name string) bool { _, ok := wellKnownID(name); return ok }
-
-// sysindexesRows is the legacy sys.sysindexes compatibility view over the declared indexes.
-func sysindexesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{intc("id"), sname("name"), intc("indid")}
-	var rows [][]any
-	for _, t := range schema.Tables {
-		for i, ix := range TableIndexes(t) {
-			rows = append(rows, []any{oid(t.Name), ix.Name, int64(i + 1)})
-		}
-	}
-	return cols, rows
-}
 
 // databasePermissionsRows is sys.database_permissions: empty, no grants are tracked.
 func databasePermissionsRows() ([]catalog.Column, [][]any) {
@@ -939,52 +933,6 @@ func sequencesRows() ([]catalog.Column, [][]any) {
 func synonymsRows() ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{sname("name"), intc("object_id"), intc("schema_id"), sname("base_object_name")}
 	return cols, nil
-}
-
-// sysobjectsRows is the legacy sys.sysobjects compatibility view (id/xtype/uid naming).
-func sysobjectsRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj"), sname("type"), dtc("crdate"), dtc("refdate")}
-	var rows [][]any
-	for _, t := range schema.Tables {
-		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0), "U", dbCreateDate, dbCreateDate})
-	}
-	for _, c := range exec.Constraints(schema) {
-		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table), legacyConstraintType(c.Kind), dbCreateDate, dbCreateDate})
-	}
-	for _, r := range rts {
-		x, _ := routineTypeCodes(r.Kind)
-		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r), strings.TrimSpace(x), dbCreateDate, dbCreateDate})
-	}
-	return cols, rows
-}
-
-// legacyConstraintType is the type of a constraint in sysobjects, where a primary key and a unique constraint are both K.
-func legacyConstraintType(kind string) string {
-	if kind == "PK" || kind == "UQ" {
-		return "K"
-	}
-	return kind
-}
-
-// syscolumnsRows is the legacy sys.syscolumns compatibility view (id/colid/xtype naming).
-func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable"), intc("xusertype"), intc("xprec"), intc("xscale"), intc("colorder")}
-	var rows [][]any
-	add := func(id int64, cs []catalog.Column) {
-		for j, c := range cs {
-			prec, scale := systypes.PrecScale(c.Type)
-			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable), systypes.UserID(c.Type), prec, scale, int64(j + 1)})
-		}
-	}
-	for _, t := range schema.Tables {
-		add(oid(t.Name), t.Columns)
-	}
-	for _, r := range rts {
-		if r.Kind == tds.RoutineView && vc != nil {
-			add(oid(r.Name), vc(r.Name))
-		}
-	}
-	return cols, rows
 }
 
 // systypesRows is the legacy sys.systypes view, which SQL Server keeps beside sys.types.

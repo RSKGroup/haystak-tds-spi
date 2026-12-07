@@ -157,7 +157,7 @@ func TestTheLegacyViewsListTheSameConstraintsAndViewColumns(t *testing.T) {
 	rts = append(rts, &tds.Routine{Name: "trEmp", Kind: tds.RoutineTrigger, Body: "ON Emp AFTER INSERT AS SELECT 1"}, &tds.Routine{Name: "vJoin", Kind: tds.RoutineView, Body: "SELECT a FROM Dept JOIN Emp ON 1 = 1"})
 	got := map[string][2]string{}
 	for _, r := range resolveKeyed(t, rts, vc, "SELECT name, xtype, parent_obj FROM sys.sysobjects WHERE parent_obj <> 0") {
-		got[str(r[0])] = [2]string{str(r[1]), str(r[2])}
+		got[str(r[0])] = [2]string{strings.TrimSpace(str(r[1])), str(r[2])} // xtype is char(2)
 	}
 	if x := got["FK_Emp_Dept"]; x[0] != "F" || x[1] != str(functions.ObjectID("Emp")) {
 		t.Errorf("sysobjects FK_Emp_Dept = %v", x)
