@@ -359,7 +359,7 @@ func createEnd(s string, ws []word) int {
 			continue
 		case "INDEX":
 			for _, w := range ws[k+1:] {
-				if w.depth == 0 && leadWords[strings.ToUpper(w.text)] && !(w.parenAfter && strings.EqualFold(w.text, "WITH")) {
+				if w.depth == 0 && leadWords[strings.ToUpper(w.text)] && (!w.parenAfter || !strings.EqualFold(w.text, "WITH")) {
 					return w.at
 				}
 			}
