@@ -145,7 +145,8 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if err != nil {
 		return nil, -1, err
 	}
-	prepareQuery(q, db)
+	named := databaseSlot(ctx, b)
+	prepareQuery(q, db, named)
 	if describing(ctx) {
 		ctx = context.WithValue(ctx, probeKey{}, true)
 	}
@@ -159,7 +160,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		if perr != nil {
 			return nil
 		}
-		prepareQuery(again, db)
+		prepareQuery(again, db, named)
 		return again
 	}
 	if len(unreachable(q)) > 0 {
@@ -180,8 +181,8 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 }
 
 // prepareQuery puts the session's database in the query and the WITH names in scope of every query nested in it.
-func prepareQuery(q *tds.Query, db string) {
-	applyDefaultDB(q, db)
+func prepareQuery(q *tds.Query, db string, named func(string) (string, bool)) {
+	applyDatabases(q, db, named)
 	for name, body := range q.CTEs {
 		scope := q.CTEs
 		// A recursive CTE's own name must reach its recursive arm as the working table, not the definition.

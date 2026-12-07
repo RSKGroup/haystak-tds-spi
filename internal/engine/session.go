@@ -253,71 +253,105 @@ func parseUse(sql string) (string, bool) {
 }
 
 // applyDefaultDB qualifies every unqualified real-table reference (incl. subqueries) with the session db.
-func applyDefaultDB(q *tds.Query, db string) {
-	if db == "" || q == nil {
+func applyDefaultDB(q *tds.Query, db string) { applyDatabases(q, db, nil) }
+
+// applyDatabases is applyDefaultDB where a two-part name whose first part named is a database reads that database (1527): the block takes the database and schema dbo, as the three-part name has them.
+func applyDatabases(q *tds.Query, db string, named func(string) (string, bool)) {
+	if q == nil || db == "" && named == nil {
 		return
+	}
+	bind := func(database, schema *string, table string) {
+		if table == "" || *database != "" {
+			return
+		}
+		if named != nil {
+			if d, ok := named(*schema); ok {
+				*database, *schema = d, "dbo"
+				return
+			}
+		}
+		if db != "" && !isSystemSchema(*schema) {
+			*database = db
+		}
 	}
 	for a := q; a != nil; a = a.Union {
 		// A CTE body is its own query; without this a WITH over a real table had no database to read.
 		for _, cte := range a.CTEs {
-			applyDefaultDB(cte, db)
+			applyDatabases(cte, db, named)
 		}
-		if a.Table != "" && a.Database == "" && !isSystemSchema(a.Schema) {
-			a.Database = db
-		}
-		applyDefaultDB(a.FromSub, db)
+		bind(&a.Database, &a.Schema, a.Table)
+		applyDatabases(a.FromSub, db, named)
 		for i := range a.Joins {
 			j := &a.Joins[i]
-			if j.Table != "" && j.Database == "" && !isSystemSchema(j.Schema) {
-				j.Database = db
-			}
-			applyDefaultDB(j.FromSub, db)
+			bind(&j.Database, &j.Schema, j.Table)
+			applyDatabases(j.FromSub, db, named)
 		}
-		defaultDBExpr(a.Where, db)
-		defaultDBExpr(a.Having, db)
+		defaultDBExpr(a.Where, db, named)
+		defaultDBExpr(a.Having, db, named)
 		for k := range a.Select {
-			defaultDBVal(a.Select[k].Expr, db)
-			defaultDBVal(a.Select[k].ArgExpr, db)
+			defaultDBVal(a.Select[k].Expr, db, named)
+			defaultDBVal(a.Select[k].ArgExpr, db, named)
 		}
 	}
 }
 
-func defaultDBExpr(e *tds.Expr, db string) {
+// databaseSlot reads the first part of a two-part name that is no schema as a database the backend lists, spelled as the backend spells it; the list is asked once, and only for a name that is no schema of the session's database (dbo, sys and INFORMATION_SCHEMA).
+func databaseSlot(ctx context.Context, b tds.Backend) func(string) (string, bool) {
+	var dbs []string
+	asked := false
+	return func(name string) (string, bool) {
+		if name == "" || strings.EqualFold(name, "dbo") || isSystemSchema(name) {
+			return "", false
+		}
+		if !asked {
+			dbs, _ = databaseNames(ctx, b)
+			asked = true
+		}
+		for _, d := range dbs {
+			if strings.EqualFold(d, name) {
+				return d, true
+			}
+		}
+		return "", false
+	}
+}
+
+func defaultDBExpr(e *tds.Expr, db string, named func(string) (string, bool)) {
 	if e == nil {
 		return
 	}
 	if e.Pred != nil {
-		applyDefaultDB(e.Pred.Sub, db)
-		defaultDBVal(e.Pred.LeftExpr, db)
+		applyDatabases(e.Pred.Sub, db, named)
+		defaultDBVal(e.Pred.LeftExpr, db, named)
 		if ve, ok := e.Pred.Value.(*tds.ValueExpr); ok {
-			defaultDBVal(ve, db)
+			defaultDBVal(ve, db, named)
 		}
 	}
 	for _, c := range e.And {
-		defaultDBExpr(c, db)
+		defaultDBExpr(c, db, named)
 	}
 	for _, c := range e.Or {
-		defaultDBExpr(c, db)
+		defaultDBExpr(c, db, named)
 	}
-	defaultDBExpr(e.Not, db)
+	defaultDBExpr(e.Not, db, named)
 }
 
-func defaultDBVal(ve *tds.ValueExpr, db string) {
+func defaultDBVal(ve *tds.ValueExpr, db string, named func(string) (string, bool)) {
 	if ve == nil {
 		return
 	}
-	applyDefaultDB(ve.Sub, db)
-	defaultDBVal(ve.Left, db)
-	defaultDBVal(ve.Right, db)
+	applyDatabases(ve.Sub, db, named)
+	defaultDBVal(ve.Left, db, named)
+	defaultDBVal(ve.Right, db, named)
 	for _, a := range ve.Args {
-		defaultDBVal(a, db)
+		defaultDBVal(a, db, named)
 	}
-	defaultDBVal(ve.Operand, db)
-	defaultDBVal(ve.Else, db)
+	defaultDBVal(ve.Operand, db, named)
+	defaultDBVal(ve.Else, db, named)
 	for _, w := range ve.Whens {
-		defaultDBExpr(w.Cond, db)
-		defaultDBVal(w.Match, db)
-		defaultDBVal(w.Result, db)
+		defaultDBExpr(w.Cond, db, named)
+		defaultDBVal(w.Match, db, named)
+		defaultDBVal(w.Result, db, named)
 	}
 }
 
