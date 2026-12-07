@@ -25,7 +25,7 @@ func readRanked(t *testing.T, name string) []ranked {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var out []ranked
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

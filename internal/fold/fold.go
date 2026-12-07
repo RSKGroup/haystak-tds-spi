@@ -10,13 +10,6 @@ import (
 	"strings"
 )
 
-func lower(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
-}
-
 // Key is s as it equals: each letter read as the one its capital shares a place with, so two strings SQL Server finds equal (apart from trailing spaces) have one key.
 func Key(s string) string {
 	for i := 0; i < len(s); i++ {
