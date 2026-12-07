@@ -406,7 +406,7 @@ func (p *parser) rawStmt() string {
 func render(ts []tok) string {
 	var b strings.Builder
 	for i, t := range ts {
-		if i > 0 && !(!t.sp && dottedName(ts[i-1], t)) {
+		if i > 0 && (t.sp || !dottedName(ts[i-1], t)) {
 			b.WriteByte(' ')
 		}
 		b.WriteString(t.text)

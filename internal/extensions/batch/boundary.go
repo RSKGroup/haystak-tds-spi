@@ -115,7 +115,7 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 			if u == "CURSOR" && lead == "DECLARE" {
 				return len(s)
 			}
-			if leadWords[u] && !(lead == "DROP" && dropIfExistsAt(ws, k)) {
+			if leadWords[u] && (lead != "DROP" || !dropIfExistsAt(ws, k)) {
 				return w.at
 			}
 		case "WITH":
