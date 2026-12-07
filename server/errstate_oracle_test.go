@@ -258,6 +258,7 @@ var oracleErrors = []struct {
 	{9810, "The datepart year is not supported by date function datetrunc for data type time.", 16, 10},
 	{9818, "The culture parameter '' provided in the function call is not supported.", 16, 1},
 	{9819, "Error converting string value 'abc' into data type bigint using culture ''.", 16, 1},
+	{10702, "The WITH CUBE and WITH ROLLUP options are not permitted with a ROLLUP, CUBE, or GROUPING SETS specification.", 15, 1},
 	{10742, "The offset specified in a OFFSET clause may not be negative.", 15, 1},
 	{10743, "The number of rows provided for a OFFSET clause must be an integer.", 15, 1},
 	{10752, "The function 'ROW_NUMBER' may not have a window frame.", 15, 3},
