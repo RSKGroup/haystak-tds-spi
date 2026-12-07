@@ -125,6 +125,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, -1, err
 	}
+	if handled, affected, err := execSelectInto(ctx, b, sql); handled {
+		return nil, affected, err
+	}
 	db := currentDB(ctx)
 	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
 		return rs, -1, err
@@ -141,9 +144,16 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {
 		return nil, affected, err
 	}
+	rs, err := selectQuery(ctx, b, sql)
+	return rs, -1, err
+}
+
+// selectQuery runs a SELECT as the parser reads it: the part of a statement that is a query and nothing else.
+func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
+	db := currentDB(ctx)
 	q, err := tsql.Parse(sql)
 	if err != nil {
-		return nil, -1, err
+		return nil, err
 	}
 	prepareQuery(q, db)
 	if describing(ctx) {
@@ -164,7 +174,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	}
 	if len(unreachable(q)) > 0 {
 		if err := allNameErrors(ctx, b, fresh); err != nil {
-			return nil, -1, err
+			return nil, err
 		}
 	}
 	rs, err := runTop(ctx, b, q)
@@ -176,7 +186,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if st := recursionFrom(ctx); err == nil && st.pending != nil {
 		rs, err = afterRows(rs, st.pending)
 	}
-	return rs, -1, err
+	return rs, err
 }
 
 // prepareQuery puts the session's database in the query and the WITH names in scope of every query nested in it.
