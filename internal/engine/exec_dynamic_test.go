@@ -57,6 +57,8 @@ func TestExecDynamicText(t *testing.T) {
 		{"EXEC sp_executesql N'SELECT 1 AS a; SELECT 2 AS b'", "[[[1]] [[2]]]"},
 		{"EXEC (N'DECLARE @i int = 5; SELECT @i')", "[[[5]]]"},
 		{"EXEC ('SET NOCOUNT ON; SELECT 3')", "[[[3]]]"},
+		{"EXEC sp_executesql N'DECLARE @x int = 1; SELECT @x'", "[[[1]]]"},
+		{"EXEC sp_executesql N'SET NOCOUNT ON; SELECT COUNT(*) AS n FROM depts WHERE 1 = @i', N'@i int', @i = 1", "[[[3]]]"},
 		{"DECLARE @s nvarchar(100) = N'DECLARE @i int = 6; SELECT @i AS i'; EXEC sp_executesql @s", "[[[6]]]"},
 		{"EXEC ('CREATE TABLE dbo.tdyn (a int)'); SELECT COUNT(*) FROM dbo.tdyn", "[[[0]]]"},
 	} {
