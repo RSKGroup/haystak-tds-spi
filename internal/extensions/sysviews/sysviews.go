@@ -4,6 +4,7 @@
 package sysviews
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"sort"
@@ -705,20 +706,47 @@ func objectNameSet(schema catalog.Schema, rts []*tds.Routine) map[string]bool {
 	return m
 }
 
-// wellKnownPrincipals are the fixed database principals SQL Server always exposes, with the sid and the dates its model database gives them.
-var wellKnownPrincipals = []struct {
+// principal is a database principal as sys.database_principals and sysusers list it.
+type principal struct {
 	id       int64
 	name     string
-	typ      string // S = user, R = role
+	role     bool
+	fixed    bool // one of the nine fixed database roles
 	sid      []byte
 	created  time.Time
 	modified time.Time
-}{
-	{0, "public", "R", mustHex("01050000000000090400000083741B006749C04BA943C02702F2A762"), modelDate(2003, 4, 8, 9, 10, 42, 317), modelDate(2009, 4, 13, 12, 59, 14, 467)},
-	{1, "dbo", "S", []byte{1}, modelDate(2003, 4, 8, 9, 10, 42, 287), dbCreateDate},
-	{2, "guest", "S", []byte{0}, modelDate(2003, 4, 8, 9, 10, 42, 317), modelDate(2003, 4, 8, 9, 10, 42, 317)},
-	{3, "INFORMATION_SCHEMA", "S", nil, modelDate(2009, 4, 13, 12, 59, 11, 717), modelDate(2009, 4, 13, 12, 59, 11, 717)},
-	{4, "sys", "S", nil, modelDate(2009, 4, 13, 12, 59, 11, 717), modelDate(2009, 4, 13, 12, 59, 11, 717)},
+	schema   any  // default_schema_name
+	owner    any  // owning_principal_id
+	instance bool // a user that has a login, authentication_type INSTANCE
+	access   bool // hasdbaccess
+	made     bool // made in the database, not by its model: its tenant_id is the empty guid
+}
+
+// wellKnownPrincipals are the principals every database of SQL Server 2022 holds (a user database, model and tempdb list these 14), with the sids and dates its model database gives them.
+var wellKnownPrincipals = append([]principal{
+	{id: 0, name: "public", role: true, sid: mustHex("01050000000000090400000083741B006749C04BA943C02702F2A762"), created: modelDate(2003, 4, 8, 9, 10, 42, 317), modified: modelDate(2009, 4, 13, 12, 59, 14, 467), owner: int64(1)},
+	{id: 1, name: "dbo", sid: []byte{1}, created: modelDate(2003, 4, 8, 9, 10, 42, 287), modified: dbCreateDate, schema: "dbo", instance: true, access: true},
+	{id: 2, name: "guest", sid: []byte{0}, created: modelDate(2003, 4, 8, 9, 10, 42, 317), modified: modelDate(2003, 4, 8, 9, 10, 42, 317), schema: "guest"},
+	{id: 3, name: "INFORMATION_SCHEMA", created: modelDate(2009, 4, 13, 12, 59, 11, 717), modified: modelDate(2009, 4, 13, 12, 59, 11, 717)},
+	{id: 4, name: "sys", created: modelDate(2009, 4, 13, 12, 59, 11, 717), modified: modelDate(2009, 4, 13, 12, 59, 11, 717)},
+}, fixedRoles()...)
+
+// fixedRoles are the nine fixed database roles, whose sid is the database-role prefix and the role's id.
+func fixedRoles() []principal {
+	var out []principal
+	for _, r := range []struct {
+		id      int64
+		name    string
+		created int
+	}{
+		{16384, "db_owner", 333}, {16385, "db_accessadmin", 333}, {16386, "db_securityadmin", 350}, {16387, "db_ddladmin", 350},
+		{16389, "db_backupoperator", 350}, {16390, "db_datareader", 363}, {16391, "db_datawriter", 363}, {16392, "db_denydatareader", 380}, {16393, "db_denydatawriter", 380},
+	} {
+		sid := append(mustHex("010500000000000904000000"), make([]byte, 12)...)
+		sid = append(sid, byte(r.id), byte(r.id>>8), byte(r.id>>16), byte(r.id>>24))
+		out = append(out, principal{id: r.id, name: r.name, role: true, fixed: true, sid: sid, created: modelDate(2003, 4, 8, 9, 10, 42, r.created), modified: modelDate(2009, 4, 13, 12, 59, 14, 467), owner: int64(1)})
+	}
+	return out
 }
 
 func modelDate(y, mo, d, h, mi, s, ms int) time.Time {
@@ -731,6 +759,48 @@ func mustHex(s string) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// databasePrincipals are the principals of the database: the well-known ones, the caller and the caller's roles (a fixed role the caller holds is listed once, as itself).
+func databasePrincipals(p tds.Principal) []principal {
+	out := append([]principal(nil), wellKnownPrincipals...)
+	if u := principalName(p); !isWellKnownName(u) {
+		out = append(out, principal{id: 5, name: u, sid: loginSID(u), created: dbCreateDate, modified: dbCreateDate, schema: "dbo", instance: true, access: true, made: true})
+	}
+	seen := map[string]bool{}
+	next := int64(6)
+	for _, r := range p.Roles {
+		if isWellKnownName(r) || seen[strings.ToLower(r)] {
+			continue
+		}
+		seen[strings.ToLower(r)] = true
+		out = append(out, principal{id: next, name: r, role: true, sid: append(mustHex("010500000000000904000000"), nameBytes(r)...), created: dbCreateDate, modified: dbCreateDate, owner: int64(1), made: true})
+		next++
+	}
+	return out
+}
+
+// roleID is the principal id of a role of the caller: its own for a fixed role, else the next of 6 on.
+func roleID(p tds.Principal, role string) int64 {
+	if id, ok := wellKnownID(role); ok {
+		return id
+	}
+	for _, d := range databasePrincipals(p) {
+		if d.role && strings.EqualFold(d.name, role) {
+			return d.id
+		}
+	}
+	return 0
+}
+
+// loginSID is a sid of the length SQL Server gives a SQL login, made of the name, since the gateway holds no login's own.
+func loginSID(name string) []byte {
+	return nameBytes(name)
+}
+
+func nameBytes(name string) []byte {
+	h := sha256.Sum256([]byte(strings.ToLower(name)))
+	return h[:16]
 }
 
 func principalName(p tds.Principal) string {
@@ -756,43 +826,33 @@ func userPrincipalID(p tds.Principal) int64 {
 	return 5
 }
 
-func defaultSchema(name string) any {
-	switch strings.ToLower(name) {
-	case "dbo":
-		return "dbo"
-	case "guest":
-		return "guest"
-	}
-	return nil
-}
-
-// databasePrincipalsRows is sys.database_principals: the fixed well-knowns plus the live authenticated
+// databasePrincipalsRows is sys.database_principals: the well-known principals and the nine fixed roles, with the live authenticated
 // user and its roles (the Principal seam).
 func databasePrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("principal_id"), sname("type"), sname("type_desc"),
-		nsname("default_schema_name"), intc("is_fixed_role"),
-		{Name: "sid", Type: types.Type{Kind: types.Bytes, Nullable: true}},
-	}
-	desc := func(t string) string {
-		if t == "R" {
-			return "DATABASE_ROLE"
-		}
-		return "SQL_USER"
+		nsname("default_schema_name"), dtc("create_date"), dtc("modify_date"), intc("owning_principal_id"), {Name: "sid", Type: types.Type{Kind: types.Bytes, Nullable: true}},
+		intc("is_fixed_role"), intc("authentication_type"), sname("authentication_type_desc"), {Name: "tenant_id", Type: types.Type{Kind: types.UUID, Nullable: true}},
 	}
 	var rows [][]any
-	for _, w := range wellKnownPrincipals {
-		var sid any
-		if w.sid != nil {
-			sid = w.sid
+	for _, d := range databasePrincipals(p) {
+		typ, desc := "S", "SQL_USER"
+		if d.role {
+			typ, desc = "R", "DATABASE_ROLE"
 		}
-		rows = append(rows, []any{w.name, w.id, w.typ, desc(w.typ), defaultSchema(w.name), int64(0), sid})
-	}
-	if u := principalName(p); !isWellKnownName(u) {
-		rows = append(rows, []any{u, int64(5), "S", "SQL_USER", "dbo", int64(0), nil})
-	}
-	for i, r := range p.Roles {
-		rows = append(rows, []any{r, int64(6 + i), "R", "DATABASE_ROLE", nil, int64(0), nil})
+		auth, authDesc := int64(0), "NONE"
+		if d.instance {
+			auth, authDesc = 1, "INSTANCE"
+		}
+		var sid any
+		if d.sid != nil {
+			sid = d.sid
+		}
+		var tenant any
+		if d.made {
+			tenant = "00000000-0000-0000-0000-000000000000"
+		}
+		rows = append(rows, []any{d.name, d.id, typ, desc, d.schema, d.created, d.modified, d.owner, sid, boolInt(d.fixed), auth, authDesc, tenant})
 	}
 	return cols, rows
 }
@@ -814,8 +874,12 @@ func serverPrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 func databaseRoleMembersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{intc("role_principal_id"), intc("member_principal_id")}
 	var rows [][]any
-	for i := range p.Roles {
-		rows = append(rows, []any{int64(6 + i), userPrincipalID(p)})
+	seen := map[int64]bool{}
+	for _, r := range p.Roles {
+		if id := roleID(p, r); !seen[id] {
+			seen[id] = true
+			rows = append(rows, []any{id, userPrincipalID(p)})
+		}
 	}
 	return cols, rows
 }

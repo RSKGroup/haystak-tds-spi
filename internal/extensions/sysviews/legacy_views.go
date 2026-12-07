@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
@@ -595,32 +594,6 @@ func legacyTableRow(t catalog.Table) (minlen, xmaxlen int64) {
 	return 4 + s.fixed, legacyMax(legacyRowFloor, legacyMin(xmaxlen, legacyRowCap))
 }
 
-// legacyPrincipal is one row of sysusers: a database principal with what the view reads of it.
-type legacyPrincipal struct {
-	id       int64
-	name     string
-	role     bool
-	sid      []byte
-	created  time.Time
-	modified time.Time
-	access   bool
-}
-
-// databaseUsers are the principals of the database: the fixed ones, the caller and the caller's roles.
-func databaseUsers(p tds.Principal) []legacyPrincipal {
-	var out []legacyPrincipal
-	for _, w := range wellKnownPrincipals {
-		out = append(out, legacyPrincipal{w.id, w.name, w.typ == "R", w.sid, w.created, w.modified, w.name == "dbo"})
-	}
-	if u := principalName(p); !isWellKnownName(u) {
-		out = append(out, legacyPrincipal{5, u, false, nil, dbCreateDate, dbCreateDate, true})
-	}
-	for i, r := range p.Roles {
-		out = append(out, legacyPrincipal{int64(6 + i), r, true, nil, dbCreateDate, dbCreateDate, false})
-	}
-	return out
-}
-
 // sysusersRows is sys.sysusers: the database principals as SQL Server 2000 listed them.
 func sysusersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
@@ -631,7 +604,7 @@ func sysusersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 		lcol("issqluser", types.Int32, true), lcol("isaliased", types.Int32, true), lcol("issqlrole", types.Int32, true), lcol("isapprole", types.Int32, true),
 	}
 	var rows [][]any
-	for _, u := range databaseUsers(p) {
+	for _, u := range databasePrincipals(p) {
 		var sid, altuid any
 		if u.sid != nil {
 			sid = u.sid
