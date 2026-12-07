@@ -15,7 +15,7 @@ var carries = map[string]bool{
 	"LEFT": true, "RIGHT": true, "SUBSTRING": true, "LTRIM": true, "RTRIM": true, "TRIM": true,
 	"REPLACE": true, "REVERSE": true, "STUFF": true, "REPLICATE": true, "TRANSLATE": true,
 	"CONCAT": true, "CONCAT_WS": true, "ISNULL": true, "COALESCE": true, "NULLIF": true,
-	"CHOOSE": true, "UPPER": true, "LOWER": true,
+	"CHOOSE": true, "UPPER": true, "LOWER": true, "MIN": true, "MAX": true,
 }
 
 // Of is the name of the collation an explicit COLLATE gives the text ve answers, or "" where there is none.

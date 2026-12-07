@@ -53,6 +53,18 @@ func textCompare(a, b string, kind collKind) int {
 	return fold.CompareCS(a, b, kindOf(kind != collDictUpper), kind == collDictUpper)
 }
 
+// compareKind is compareCS for two values that are texts a COLLATE orders as kind, where there is one.
+func compareKind(a, b any, kind collKind, national bool) (int, bool) {
+	if kind != collNone {
+		as, aok := a.(string)
+		bs, bok := b.(string)
+		if aok && bok {
+			return textCompare(as, bs, kind), true
+		}
+	}
+	return compareCS(a, b, false, national)
+}
+
 // collatedOrder is the order the COLLATE operands of the statement name for the column called col ("" for an operand that is no column): that of the operands that are it where there are any, else that of all of them; collNone where none orders or the ones that count disagree.
 func (e *Env) collatedOrder(col string) collKind {
 	var by, all collKind
@@ -88,8 +100,7 @@ func (e *Env) orderKind(o tds.OrderItem) collKind {
 	if k != collDictSQL {
 		return k
 	}
-	t, known := e.colType(o.Column)
-	return settled(k, known && isNationalType(t))
+	return settled(k, e.orderNational(o))
 }
 
 // predicateKind is the order a comparison over a _CS_ or _BIN collation asks of its two texts; a text beside a national one is read as one.

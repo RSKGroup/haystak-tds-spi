@@ -1062,7 +1062,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				best = v
 				continue
 			}
-			c, ok := compareCS(v, best, false, national)
+			c, ok := compareKind(v, best, coll, national)
 			if uuid {
 				c, ok = strings.Compare(guidOrderKey(toStr(v)), guidOrderKey(toStr(best))), true
 			}

@@ -418,7 +418,8 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 		newAcc = func() frameAcc { return &floatFrame{avg: w.Func == "AVG"} }
 	default:
 		national := len(w.Args) > 0 && nationalOperand(env, w.Args[0], "")
-		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN", national: national} }
+		coll := env.windowKind(w)
+		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN", national: national, coll: coll} }
 	}
 	return runFrames(first, last, vals, newAcc, out, members, env != nil && env.ArithNull)
 }

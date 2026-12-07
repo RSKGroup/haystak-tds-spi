@@ -209,6 +209,7 @@ func (a *varFrame) result() (any, error) { return a.acc.result(a.fn) }
 type extremeFrame struct {
 	min      bool
 	national bool
+	coll     collKind
 	best     any
 }
 
@@ -220,7 +221,7 @@ func (a *extremeFrame) add(v any) error {
 		a.best = v
 		return nil
 	}
-	if c, ok := compareCS(v, a.best, false, a.national); ok && ((a.min && c < 0) || (!a.min && c > 0)) {
+	if c, ok := compareKind(v, a.best, a.coll, a.national); ok && ((a.min && c < 0) || (!a.min && c > 0)) {
 		a.best = v
 	}
 	return nil

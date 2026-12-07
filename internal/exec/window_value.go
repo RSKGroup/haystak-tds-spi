@@ -317,7 +317,7 @@ func aggWindows(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.
 			}
 		}
 	}
-	q2 := tds.Query{Select: sel2, OrderBy: order2, Distinct: q.Distinct, Limit: q.Limit, LimitPct: q.LimitPct, LimitPercent: q.LimitPercent, LimitTop: q.LimitTop, WithTies: q.WithTies, Offset: q.Offset}
+	q2 := tds.Query{Select: sel2, OrderBy: order2, Distinct: q.Distinct, Limit: q.Limit, LimitPct: q.LimitPct, LimitPercent: q.LimitPercent, LimitTop: q.LimitTop, WithTies: q.WithTies, Offset: q.Offset, Collated: q.Collated}
 	return ApplyWith(mr.cols, mr.data, &q2, env)
 }
 

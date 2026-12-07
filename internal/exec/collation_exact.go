@@ -8,6 +8,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
 // operandKind is the order the COLLATE written in an operand, or in the operand a function takes its text from, asks of its texts.
@@ -16,7 +17,15 @@ func (e *Env) operandKind(ve *tds.ValueExpr) collKind {
 	if k != collDictSQL {
 		return k
 	}
-	return settled(k, e != nil && isNationalType(e.typeOf(ve)))
+	return settled(k, e != nil && isNationalType(e.collatedType(ve)))
+}
+
+// collatedType is the type of an operand a COLLATE labels; an expression over an aggregate is typed by its aggregates.
+func (e *Env) collatedType(ve *tds.ValueExpr) types.Type {
+	if hasAggCall(ve) {
+		return aggExprType(ve, e.srcCols, e.srcIdx)
+	}
+	return e.typeOf(ve)
 }
 
 // kindOfCol is the order a COLLATE asks of the synthetic column name; collNone where none does.
