@@ -1,24 +1,27 @@
 // Copyright 2026 RSKGroup, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-package server
+// Package sqlerr holds the class and the state SQL Server sends with each error number the gateway raises.
+package sqlerr
 
 import (
 	"errors"
 	"strings"
 )
 
-// SQL Server sends class 15 for the errors it finds while it reads a statement (syntax, a function it does not know or gives the wrong arguments, a window or a float literal) and class 16 for the rest; the state is which place in the server raised the error, and the gateway reads it from the number and the message.
+// SQL Server sends class 11 for an object a DROP names that is not there, class 15 for the errors it finds while it reads a statement (syntax, a function it does not know or gives the wrong arguments, a window or a float literal) and class 16 for the rest; the state is which place in the server raised the error, and the gateway reads it from the number and the message.
 
 var class15 = map[int]bool{
 	102: true, 105: true, 113: true, 130: true, 144: true, 147: true, 155: true, 156: true, 168: true, 174: true, 189: true, 195: true,
-	107: true, 119: true, 137: true, 145: true, 1001: true, 1007: true, 1023: true, 1033: true, 1060: true, 1062: true, 4108: true, 4109: true, 4112: true, 4116: true, 4145: true,
+	107: true, 117: true, 119: true, 166: true, 137: true, 145: true, 1001: true, 1007: true, 1023: true, 1033: true, 1060: true, 1062: true, 4108: true, 4109: true, 4112: true, 4116: true, 4145: true,
 	10702: true, 10742: true, 10743: true, 10752: true, 10753: true, 10756: true, 10758: true, 10759: true, 10761: true,
 }
 
+var class11 = map[int]bool{3701: true}
+
 var numberState = map[int]uint8{
 	137: 2, 195: 10, 201: 4, 206: 2, 234: 2, 235: 0, 242: 3, 257: 3, 260: 3, 292: 2, 293: 0, 294: 0, 295: 3, 447: 0, 535: 0,
-	1002: 2, 6521: 2, 8114: 5, 8144: 2, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
+	1002: 2, 3701: 5, 6521: 2, 8114: 5, 8144: 2, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
 }
 
 var (
@@ -148,11 +151,14 @@ func messageState(number int, msg string) uint8 {
 	return 1
 }
 
-// classState is the class and the state an error goes out under; an error that knows its own state names it with SQLState.
-func classState(err error, number int, msg string) (class, state uint8) {
+// ClassState is the class (the severity) and the state an error goes out under; an error that knows its own state names it with SQLState and its own class with SQLClass.
+func ClassState(err error, number int, msg string) (class, state uint8) {
 	class = 16
-	if class15[number] {
+	switch {
+	case class15[number]:
 		class = 15
+	case class11[number]:
+		class = 11
 	}
 	state = 1
 	if number > 0 {
@@ -161,6 +167,10 @@ func classState(err error, number int, msg string) (class, state uint8) {
 	var own interface{ SQLState() uint8 }
 	if errors.As(err, &own) {
 		state = own.SQLState()
+	}
+	var sev interface{ SQLClass() uint8 }
+	if errors.As(err, &sev) {
+		class = sev.SQLClass()
 	}
 	return class, state
 }

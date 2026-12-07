@@ -125,6 +125,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, -1, err
 	}
+	if handled, err := dropPlain(ctx, b, sql); handled {
+		return nil, -1, err
+	}
 	db := currentDB(ctx)
 	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
 		return rs, -1, err

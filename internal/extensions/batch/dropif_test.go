@@ -43,6 +43,41 @@ func TestParseDropIf(t *testing.T) {
 	}
 }
 
+func TestParseDrop(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want DropIf
+	}{
+		{"DROP TABLE t", DropIf{Object: "TABLE", Names: []string{"t"}}},
+		{"drop table dbo.t;", DropIf{Object: "TABLE", Names: []string{"dbo.t"}}},
+		{"DROP PROC p", DropIf{Object: "PROCEDURE", Names: []string{"p"}}},
+		{"DROP PROCEDURE [dbo].[p]", DropIf{Object: "PROCEDURE", Names: []string{"[dbo].[p]"}}},
+		{"DROP VIEW\n v", DropIf{Object: "VIEW", Names: []string{"v"}}},
+		{"DROP FUNCTION dbo.f", DropIf{Object: "FUNCTION", Names: []string{"dbo.f"}}},
+		{"DROP /* c */ TABLE -- c\n t", DropIf{Object: "TABLE", Names: []string{"t"}}},
+		{"DROP TABLE a, [b,c], dbo.d", DropIf{Object: "TABLE", Names: []string{"a", "[b,c]", "dbo.d"}}},
+		{"DROP TABLE a,b", DropIf{Object: "TABLE", Names: []string{"a", "b"}}},
+		{"DROP TABLE #t, ##g", DropIf{Object: "TABLE", Names: []string{"#t", "##g"}}},
+		{"DROP TABLE tempdb..#t", DropIf{Object: "TABLE", Names: []string{"tempdb..#t"}}},
+		{`DROP TABLE "dbo"."t"`, DropIf{Object: "TABLE", Names: []string{`"dbo"."t"`}}},
+		{"DROP TABLE [a b]", DropIf{Object: "TABLE", Names: []string{"[a b]"}}},
+	}
+	for _, c := range cases {
+		got, ok := ParseDrop(c.sql)
+		if !ok || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ParseDrop(%q) = %+v, %v; want %+v", c.sql, got, ok, c.want)
+		}
+	}
+	for _, sql := range []string{
+		"DROP TABLE IF EXISTS t", "DROP VIEW IF EXISTS v", "DROP TABLE", "DROP TABLE ;", "DROP TABLE a,", "DROP TABLE ,a", "DROP TABLE @v", "DROP TABLE @@x",
+		"DROP INDEX i ON t", "DROP DATABASE d", "DROP SCHEMA s", "DROP TRIGGER t", "DROP TABLE a b", "DROP TABLE IF", "DROP INDEX i", "CREATE TABLE t", "ALTER VIEW v", "TRUNCATE TABLE t", "EXEC PROC p", "DROP TABLE x.", "DROP TABLE a.b.", "DROP TABLE (a)", "DROP TABLE [a", "SELECT 1", "", "ALTER TABLE t DROP COLUMN c", "DROP TABLE t WITH (X)",
+	} {
+		if got, ok := ParseDrop(sql); ok {
+			t.Errorf("ParseDrop(%q) = %+v, want no", sql, got)
+		}
+	}
+}
+
 // DROP <object> IF EXISTS is one statement: the IF opens no new one, and a statement written after it still does.
 func TestSplitKeepsDropIfExistsWhole(t *testing.T) {
 	cases := []struct {

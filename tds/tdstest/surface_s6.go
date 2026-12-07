@@ -5,6 +5,7 @@ package tdstest
 
 func init() {
 	languageCases = append(languageCases, dropIfExistsCases...)
+	languageCases = append(languageCases, dropPlainCases...)
 	languageCases = append(languageCases, legacyViewCases...)
 	languageCases = append(languageCases, execDynamicCases...)
 }
@@ -23,6 +24,19 @@ var dropIfExistsCases = []Case{
 	{Name: "DROP DATABASE IF EXISTS/missing", SQL: "DROP DATABASE IF EXISTS zz_surface_none", Check: exactRows(0)},
 	{Name: "DROP IF EXISTS/in a script", SQL: "DROP TABLE IF EXISTS dbo.zz_surface_none; DROP VIEW IF EXISTS dbo.zz_surface_none SELECT 7 AS a", Want: []any{int64(7)}},
 	{Name: "DROP IF EXISTS/under an IF", SQL: "IF 1 = 1 DROP PROCEDURE IF EXISTS [dbo].[zz_surface_none]; SELECT 8 AS a", Want: []any{int64(8)}},
+}
+
+// The plain DROP of a name that is not there is Msg 3701, as SQL Server 2022 raises it, and a TRY block catches it under that number (1536).
+var dropPlainCases = []Case{
+	{Name: "DROP TABLE/missing is 3701", SQL: "DROP TABLE zz_surface_none", WantError: "Cannot drop the table 'zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP TABLE/bracketed dbo name is 3701", SQL: "DROP TABLE [dbo].[zz_surface_none]", WantError: "Cannot drop the table 'dbo.zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP TABLE/temporary is 3701", SQL: "DROP TABLE #zz_surface_none", WantError: "Cannot drop the table '#zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP TABLE/two missing names is 3701", SQL: "DROP TABLE zz_surface_a, zz_surface_b", WantError: "Cannot drop the table 'zz_surface_a', because it does not exist or you do not have permission."},
+	{Name: "DROP VIEW/missing is 3701", SQL: "DROP VIEW zz_surface_none", WantError: "Cannot drop the view 'zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP PROCEDURE/missing is 3701", SQL: "DROP PROCEDURE dbo.zz_surface_none", WantError: "Cannot drop the procedure 'dbo.zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP FUNCTION/missing is 3701", SQL: "DROP FUNCTION zz_surface_none", WantError: "Cannot drop the function 'zz_surface_none', because it does not exist or you do not have permission."},
+	{Name: "DROP TABLE/a TRY block reads 3701", SQL: "BEGIN TRY DROP TABLE zz_surface_none END TRY BEGIN CATCH SELECT ERROR_NUMBER() AS n END CATCH", Want: []any{int64(3701)}},
+	{Name: "DROP TABLE/a TRY block reads severity 11 state 5", SQL: "BEGIN TRY DROP TABLE zz_surface_none END TRY BEGIN CATCH SELECT ERROR_SEVERITY() * 10 + ERROR_STATE() AS n END CATCH", Want: []any{int64(115)}},
 }
 
 // The legacy compatibility views read by their bare and dbo names (1510).

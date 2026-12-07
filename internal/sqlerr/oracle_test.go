@@ -1,7 +1,9 @@
 // Copyright 2026 RSKGroup, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-package server
+package sqlerr
+
+import "testing"
 
 // Each row is an error SQL Server 2022 raised, with the class and state it sent.
 var oracleErrors = []struct {
@@ -266,4 +268,18 @@ var oracleErrors = []struct {
 	{10758, "The function 'PERCENTILE_CONT' may not have ORDER BY in OVER clause.", 15, 1},
 	{10759, "Use of DISTINCT is not allowed with the OVER clause.", 15, 1},
 	{10761, "Invalid data type bit in function PARSE.", 15, 2},
+	{117, "The object name 'a.b.c.d' contains more than the maximum number of prefixes. The maximum is 2.", 15, 1},
+	{166, "'DROP VIEW' does not allow specifying the database name as a prefix to the object name.", 15, 1},
+	{3701, "Cannot drop the table 'nosuchx', because it does not exist or you do not have permission.", 11, 5},
+	{3705, "Cannot use DROP VIEW with 'D' because 'D' is a table. Use DROP TABLE.", 16, 1},
+}
+
+// The class and the state of an error are the ones SQL Server 2022 sent with the same number and text.
+func TestAnErrorGoesOutUnderTheClassAndStateSQLServerGivesIt(t *testing.T) {
+	for _, c := range oracleErrors {
+		class, state := ClassState(nil, c.number, c.msg)
+		if class != c.class || state != c.state {
+			t.Errorf("Msg %d %q: class %d state %d, want class %d state %d", c.number, c.msg, class, state, c.class, c.state)
+		}
+	}
 }

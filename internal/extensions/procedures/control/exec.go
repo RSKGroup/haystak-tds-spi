@@ -9,6 +9,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
@@ -272,11 +274,21 @@ type ctrlError struct{ info *tds.ErrorInfo }
 
 func (e *ctrlError) Error() string { return e.info.Message }
 
+func (e *ctrlError) SQLNumber() int  { return int(e.info.Number) }
+func (e *ctrlError) SQLState() uint8 { return uint8(e.info.State) }
+func (e *ctrlError) SQLClass() uint8 { return uint8(e.info.Severity) }
+
 func errorInfoOf(err error) *tds.ErrorInfo {
 	if ce, ok := err.(*ctrlError); ok {
 		return ce.info
 	}
-	return &tds.ErrorInfo{Number: 50000, Message: err.Error(), Severity: 16, State: 1}
+	info := &tds.ErrorInfo{Number: 50000, Message: err.Error(), Severity: 16, State: 1}
+	var numbered interface{ SQLNumber() int }
+	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 { // an engine error is caught under the number, severity and state it is sent with
+		class, state := sqlerr.ClassState(err, numbered.SQLNumber(), info.Message)
+		info.Number, info.Severity, info.State = int64(numbered.SQLNumber()), int64(class), int64(state)
+	}
+	return info
 }
 
 func evalIntArg(ctx context.Context, run routines.Runner, expr string, sc *scope) (int64, error) {

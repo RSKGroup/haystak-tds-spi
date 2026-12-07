@@ -18,6 +18,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
 	"github.com/RSKGroup/haystak-tds-spi/internal/wire"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
@@ -390,7 +391,7 @@ func errorToken(err error) wire.ErrorToken {
 	var numbered interface{ SQLNumber() int }
 	msg := err.Error()
 	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 {
-		class, state := classState(err, numbered.SQLNumber(), msg)
+		class, state := sqlerr.ClassState(err, numbered.SQLNumber(), msg)
 		return wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: msg, Class: class, State: state}
 	}
 	return wire.ErrorToken{Msg: msg}
