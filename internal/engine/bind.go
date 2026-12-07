@@ -58,9 +58,10 @@ func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 		}
 		if table != "" {
 			m[strings.ToLower(table)] = true
-			if schema != "" {
-				m[strings.ToLower(schema+"."+table)] = true
+			if schema == "" {
+				schema = "dbo"
 			}
+			m[strings.ToLower(schema+"."+table)] = true
 		}
 	}
 	add(q.FromAlias, q.Schema, q.Table)

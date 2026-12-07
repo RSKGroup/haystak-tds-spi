@@ -171,6 +171,8 @@ func (g *groupCheck) groupBy() {
 	for _, name := range g.q.GroupBy {
 		switch {
 		case synthetic[name]:
+		case unboundQualifier(g.q, g.env, name):
+			g.c.add(4104, "The multi-part identifier \""+name+"\" could not be bound.")
 		case !anySourceColumn(g.env, name):
 			g.c.add(207, "Invalid column name '"+bareName(name)+"'.")
 		case ambiguousColumn(g.env, name):
@@ -664,6 +666,9 @@ func unboundQualifier(q *tds.Query, env *Env, name string) bool {
 	qual := bareName(qualifierOf(name))
 	if qual == "" || (q.Table == "" && q.FromAlias == "" && q.FromSub == nil && q.FromFunc == nil && len(q.Joins) == 0) {
 		return false
+	}
+	if schemaUnbound(q, env, name) {
+		return true
 	}
 	if exposedNames(q)[strings.ToLower(qual)] {
 		return false
