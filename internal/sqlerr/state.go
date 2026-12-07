@@ -21,7 +21,7 @@ var class11 = map[int]bool{3701: true}
 
 var numberState = map[int]uint8{
 	137: 2, 195: 10, 201: 4, 206: 2, 234: 2, 235: 0, 242: 3, 257: 3, 260: 3, 292: 2, 293: 0, 294: 0, 295: 3, 447: 0, 535: 0,
-	1002: 2, 3701: 5, 6521: 2, 8114: 5, 8144: 2, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
+	537: 2, 1002: 2, 3701: 5, 6521: 2, 8114: 5, 8144: 2, 8169: 2, 8170: 2, 10752: 3, 10753: 3, 10761: 2,
 }
 
 var (
@@ -29,7 +29,7 @@ var (
 	state232 = map[string]uint8{"int": 3, "tinyint": 1}
 	state237 = map[string]uint8{"int": 1, "smallint": 2, "tinyint": 3, "smallmoney": 3}
 	state289 = map[string]uint8{"date": 1, "time": 2, "datetime": 3, "smalldatetime": 4, "datetime2": 5, "datetimeoffset": 6}
-	state536 = map[string]uint8{"left": 6, "right": 6, "substring": 8}
+	state536 = map[string]uint8{"left": 6, "right": 6, "substring": 8, "RIGHT": 2}
 )
 
 // lastWord is the word after the last occurrence of marker in msg, up to a comma, a full stop or the end.

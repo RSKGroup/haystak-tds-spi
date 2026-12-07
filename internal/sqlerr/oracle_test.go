@@ -94,6 +94,8 @@ var oracleErrors = []struct {
 	{536, "Invalid length parameter passed to the left function.", 16, 6},
 	{536, "Invalid length parameter passed to the right function.", 16, 6},
 	{536, "Invalid length parameter passed to the substring function.", 16, 8},
+	{536, "Invalid length parameter passed to the RIGHT function.", 16, 2},
+	{537, "Invalid length parameter passed to the LEFT or SUBSTRING function.", 16, 2},
 	{1001, "Line 1: Length or precision specification 0 is invalid.", 15, 1},
 	{1007, "The number '999999999999999999999999999999999999999' is out of the range for numeric representation (maximum precision 38).", 15, 1},
 	{1011, "The correlation name 'x' is specified multiple times in a FROM clause.", 16, 1},

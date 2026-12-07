@@ -18,6 +18,10 @@ import (
 var rowErrors = map[int]bool{220: true, 232: true, 241: true, 242: true, 245: true, 295: true, 512: true, 517: true, 535: true, 3623: true, 8114: true, 8115: true, 8134: true, 9819: true}
 
 func isRowError(err error) bool {
+	var r interface{ RowError() }
+	if errors.As(err, &r) {
+		return true
+	}
 	var n interface{ SQLNumber() int }
 	return errors.As(err, &n) && rowErrors[n.SQLNumber()]
 }

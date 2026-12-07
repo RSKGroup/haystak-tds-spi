@@ -331,6 +331,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 				return nil, err
 			}
 		}
+		if err := lengthArgError(ve, args, env); err != nil {
+			return nil, err
+		}
 		if out, ok, err := binaryFunc(ve, args, env); ok {
 			return out, err
 		}
