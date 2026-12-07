@@ -33,10 +33,11 @@ func newPerDatabase(t *testing.T) perDatabase {
 		}
 		return b
 	}
-	p := perDatabase{Backend: mk("INSERT INTO D (Id, tag) VALUES (900, 'home')"), dbs: map[string]*inmem.Backend{}, names: []string{"master", "sales", "Ops", "dbo"}}
+	p := perDatabase{Backend: mk("INSERT INTO D (Id, tag) VALUES (900, 'home')"), dbs: map[string]*inmem.Backend{}, names: []string{"master", "sales", "Ops", "dbo", "sys"}}
 	p.dbs["sales"] = mk("INSERT INTO D (Id, tag) VALUES (1, 'sales')", "INSERT INTO D (Id, tag) VALUES (2, 'sales')", "INSERT INTO D (Id, tag) VALUES (3, 'sales')")
 	p.dbs["Ops"] = mk("INSERT INTO D (Id, tag) VALUES (100, 'ops')", "INSERT INTO D (Id, tag) VALUES (101, 'ops')", "CREATE TABLE OnlyOps (Id INT)", "INSERT INTO OnlyOps (Id) VALUES (5)")
 	p.dbs["dbo"] = mk("INSERT INTO D (Id, tag) VALUES (700, 'dbo')")
+	p.dbs["sys"] = mk("INSERT INTO D (Id, tag) VALUES (800, 'sys')")
 	return p
 }
 
@@ -110,6 +111,17 @@ func TestATwoPartNameReadsTheDatabaseItNames(t *testing.T) {
 		{"SELECT COUNT(*) FROM [ops].OnlyOps", "1"},
 		{"SELECT COUNT(*) FROM [sales].sysobjects WHERE name = 'D'", "1"},
 		{"SELECT COUNT(*) FROM [sales].D WHERE Id IN (SELECT Id - 98 FROM [ops].D)", "2"},
+		{"SELECT COUNT(*) FROM [sales].D a JOIN (SELECT Id FROM [ops].D) q ON q.Id = a.Id + 99", "2"},
+		{"SELECT tag FROM [sales].D GROUP BY tag HAVING COUNT(*) = (SELECT COUNT(*) FROM [sales].D)", "sales"},
+		{"SELECT 1 + (SELECT COUNT(*) FROM [ops].D)", "3"},
+		{"SELECT (SELECT COUNT(*) FROM [sales].D) * 2", "6"},
+		{"SELECT COALESCE((SELECT COUNT(*) FROM [ops].D), 0)", "2"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE (SELECT COUNT(*) FROM [ops].D) = Id - 1", "1"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE Id = (SELECT COUNT(*) FROM [sales].D)", "1"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE EXISTS (SELECT 1 FROM [ops].OnlyOps)", "3"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE NOT Id IN (SELECT Id - 98 FROM [ops].D)", "1"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE Id = 1 OR Id IN (SELECT Id - 98 FROM [ops].D)", "3"},
+		{"SELECT COUNT(*) FROM [sales].D WHERE Id > 0 AND Id IN (SELECT Id - 98 FROM [ops].D)", "2"},
 	}
 	for _, db := range []string{"master", "ops", "sales"} {
 		for _, c := range anywhere {
@@ -150,6 +162,10 @@ func TestTheSchemaSlotKeepsItsMeaning(t *testing.T) {
 		{"SELECT COUNT(*) FROM sales.nosuch.D", "208 Invalid object name 'sales.nosuch.D'."},
 		{"SELECT COUNT(*) FROM master.D", "1"},
 		{"SELECT COUNT(*) FROM sys.tables WHERE name = 'D'", "1"},
+		{"SELECT nosuchcol FROM [ops].OnlyOps", "207 Invalid column name 'nosuchcol'."},
+		{"SELECT nosuch1, nosuch2 FROM [ops].D", "207 Invalid column name 'nosuch1'. ; 207 Invalid column name 'nosuch2'."},
+		{"SELECT a.nosuch1, b.nosuch2 FROM [ops].D a JOIN [sales].D b ON a.Id = b.Id", "207 Invalid column name 'nosuch1'. ; 207 Invalid column name 'nosuch2'."},
+		{"SELECT nosuchcol FROM [ops].D a JOIN [sales].D b ON a.Id = b.Id", "207 Invalid column name 'nosuchcol'."},
 		{"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 'D'", "1"},
 	}
 	for _, c := range cases {
