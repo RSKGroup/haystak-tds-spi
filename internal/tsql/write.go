@@ -229,7 +229,36 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 		return nil, p.syntaxNear()
 	}
 	p.next()
-	return t, nil
+	return t, p.tableOptions()
+}
+
+// tableOptions consumes what follows the column list of a CREATE TABLE: ON <filegroup or scheme (column)>, TEXTIMAGE_ON, FILESTREAM_ON, WITH (...) and AS NODE or EDGE, none of which changes a table that is not placed on storage.
+func (p *parser) tableOptions() error {
+	for {
+		switch {
+		case p.peekIs("ON") || p.peekIs("TEXTIMAGE_ON") || p.peekIs("FILESTREAM_ON"):
+			p.next()
+			if p.peek().kind == tEOF || p.peek().kind == tLParen {
+				return p.syntaxNear()
+			}
+			p.next()
+			if p.peek().kind == tLParen {
+				if err := p.skipParenGroup(); err != nil {
+					return err
+				}
+			}
+		case p.peekIs("WITH") && p.peekN(1).kind == tLParen:
+			p.next()
+			if err := p.skipParenGroup(); err != nil {
+				return err
+			}
+		case p.peekIs("AS") && (p.peekN(1).isWord("NODE") || p.peekN(1).isWord("EDGE")):
+			p.next()
+			p.next()
+		default:
+			return nil
+		}
+	}
 }
 
 // parseColumnConstraints consumes trailing column options (NULL/NOT NULL, COLLATE, DEFAULT, …) to the next comma or ')'.

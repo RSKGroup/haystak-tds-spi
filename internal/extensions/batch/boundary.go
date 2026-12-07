@@ -84,6 +84,11 @@ func statementEnd(s string) int {
 		return len(s)
 	}
 	lead := strings.ToUpper(ws[0].text)
+	if lead == "CREATE" {
+		if end := createEnd(s, ws); end >= 0 {
+			return end
+		}
+	}
 	if lead == "SELECT" || lead == "WITH" {
 		if at := queryBoundary(s, lead == "WITH"); at >= 0 {
 			return min(at, queryStatementEnd(s, ws, lead))
@@ -335,4 +340,155 @@ func quotedEnd(s string, i int) int {
 		return i + j + 2
 	}
 	return len(s)
+}
+
+// createEnd is where a CREATE TABLE or CREATE INDEX that opens s stops, or -1 for any other CREATE, which runs to the end of its batch as a view, procedure, function or trigger does.
+func createEnd(s string, ws []word) int {
+	if len(ws) < 2 {
+		return -1
+	}
+	if strings.EqualFold(ws[1].text, "TABLE") {
+		return createTableEnd(s)
+	}
+	for k := 1; k < len(ws) && k < 5; k++ {
+		switch strings.ToUpper(ws[k].text) {
+		case "UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL", "XML", "PRIMARY", "SELECTIVE":
+			continue
+		case "INDEX":
+			for _, w := range ws[k+1:] {
+				if w.depth == 0 && leadWords[strings.ToUpper(w.text)] && !(w.parenAfter && strings.EqualFold(w.text, "WITH")) {
+					return w.at
+				}
+			}
+			return len(s)
+		}
+		break
+	}
+	return -1
+}
+
+// createTableEnd is the index past the ) that closes the column list of the CREATE TABLE that opens s (or past AS FILETABLE) and past the table options after it (ON, TEXTIMAGE_ON, FILESTREAM_ON, WITH (...), AS NODE or EDGE), or -1 where there is none to find.
+func createTableEnd(s string) int {
+	i := skipBlank(s, wordRunEnd(s, skipBlank(s, wordRunEnd(s, skipBlank(s, 0))))) // CREATE TABLE
+	j := nameEnd(s, i)
+	if j == i {
+		return -1
+	}
+	i = skipBlank(s, j)
+	end := -1
+	switch q := wordRunEnd(s, i); {
+	case i < len(s) && s[i] == '(':
+		end = groupEnd(s, i)
+	case strings.EqualFold(s[i:q], "AS"): // CREATE TABLE name AS FILETABLE
+		if p := skipBlank(s, q); strings.EqualFold(s[p:wordRunEnd(s, p)], "FILETABLE") {
+			end = wordRunEnd(s, p)
+		}
+	}
+	if end < 0 {
+		return -1
+	}
+	for {
+		i := skipBlank(s, end)
+		j := wordRunEnd(s, i)
+		switch strings.ToUpper(s[i:j]) {
+		case "ON", "TEXTIMAGE_ON", "FILESTREAM_ON":
+			at := skipBlank(s, j)
+			name := nameEnd(s, at)
+			if name == at {
+				return end
+			}
+			end = name
+			if p := skipBlank(s, end); p < len(s) && s[p] == '(' { // ON scheme (column)
+				if g := groupEnd(s, p); g >= 0 {
+					end = g
+				}
+			}
+		case "WITH":
+			p := skipBlank(s, j)
+			if p >= len(s) || s[p] != '(' {
+				return end
+			}
+			if end = groupEnd(s, p); end < 0 {
+				return len(s)
+			}
+		case "AS":
+			p := skipBlank(s, j)
+			q := wordRunEnd(s, p)
+			if k := strings.ToUpper(s[p:q]); k != "NODE" && k != "EDGE" {
+				return end
+			}
+			end = q
+		default:
+			return end
+		}
+	}
+}
+
+// skipBlank is the index of the first character at or after i that is neither white space nor part of a comment.
+func skipBlank(s string, i int) int {
+	for i < len(s) {
+		if isSpace(s[i]) {
+			i++
+		} else if j := SkipComment(s, i); j > i {
+			i = j
+		} else {
+			break
+		}
+	}
+	return i
+}
+
+// wordRunEnd is the index past the run of name characters that starts at i.
+func wordRunEnd(s string, i int) int {
+	for i < len(s) && isWordByte(s[i]) {
+		i++
+	}
+	return i
+}
+
+// nameEnd is the index past the object name that starts at i: parts that are words, [names] or "names", joined by dots.
+func nameEnd(s string, i int) int {
+	for i < len(s) {
+		switch {
+		case s[i] == '[':
+			i = skipBracket(s, i)
+		case s[i] == '"':
+			i = quotedEnd(s, i)
+		case isWordByte(s[i]):
+			i = wordRunEnd(s, i)
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// groupEnd is the index past the ) that closes the ( at s[i], skipping strings, [names], "names" and comments, or -1 where it is never closed.
+func groupEnd(s string, i int) int {
+	depth := 0
+	for i < len(s) {
+		if j := SkipComment(s, i); j > i {
+			i = j
+			continue
+		}
+		switch s[i] {
+		case '\'':
+			i = skipString(s, i)
+			continue
+		case '[':
+			i = skipBracket(s, i)
+			continue
+		case '"':
+			i = quotedEnd(s, i)
+			continue
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+		i++
+	}
+	return -1
 }
