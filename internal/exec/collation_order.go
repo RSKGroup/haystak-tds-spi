@@ -6,6 +6,7 @@ package exec
 import (
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/collate"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -94,12 +95,26 @@ func (e *Env) collatedOrder(col string) collKind {
 	return all
 }
 
-// orderKind is the order an ORDER BY term asks of the column it sorts: that of a COLLATE written in the term over a _CS_ or _BIN collation, else that of the COLLATE the select item it names (a position or an alias) was written with.
+// orderKind is the order an ORDER BY term asks: that of the COLLATE written on the term (the column or the expression it is), else that of the COLLATE the select item it names (a position or an alias) was written with, else that of the COLLATE operands of the statement that name its column.
 func (e *Env) orderKind(o tds.OrderItem) collKind {
-	if !o.CaseSensitive {
+	label := o.Collate
+	if label == "" && o.Expr != nil {
+		label = collate.Of(o.Expr)
+	}
+	switch {
+	case label != "":
+		return settledIf(collationOrder(label), e, o)
+	case !o.CaseSensitive:
 		return e.kindOfCol(o.Column)
 	}
-	k := e.collatedOrder(o.Column)
+	if k := e.kindOfCol(o.Column); k != collNone {
+		return k
+	}
+	return settledIf(e.collatedOrder(o.Column), e, o)
+}
+
+// settledIf is k, read for the type of the term o where a SQL_ collation asks it.
+func settledIf(k collKind, e *Env, o tds.OrderItem) collKind {
 	if k != collDictSQL {
 		return k
 	}
@@ -112,7 +127,10 @@ func (e *Env) predicateKind(p *tds.Predicate) collKind {
 		return collNone
 	}
 	left, right := sideExpr(p.LeftExpr, p.Column), rightExpr(p)
-	k := collationOrder(left.Collate)
+	k := collationOrder(p.Collate)
+	if k == collNone {
+		k = collationOrder(left.Collate)
+	}
 	if k == collNone && right != nil {
 		k = collationOrder(right.Collate)
 	}

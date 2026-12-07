@@ -1614,6 +1614,22 @@ func (p *parser) collateOperand(ve *tds.ValueExpr) error {
 	return nil
 }
 
+// collationRead is the one COLLATE name read from the token at start on, "" where there was none or two.
+func (p *parser) collationRead(start int) string {
+	name := ""
+	for i, at := range p.collatedAt {
+		if at < start {
+			continue
+		}
+		if n := p.collated[i].Collate; name == "" {
+			name = n
+		} else if !strings.EqualFold(name, n) {
+			return ""
+		}
+	}
+	return name
+}
+
 func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 	t := p.peek()
 	switch {
@@ -3229,6 +3245,7 @@ func (p *parser) primaryExpr() (*tds.Expr, error) {
 
 func (p *parser) predicate() (*tds.Expr, error) {
 	p.collateCS = false
+	start := p.pos
 	left, err := p.valueExpr()
 	if err != nil {
 		return nil, err
@@ -3245,7 +3262,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		leftExpr = left
 	}
 	mk := func(op tds.Op, val any) *tds.Expr {
-		return &tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: op, Value: val, CaseSensitive: cs}}
+		return &tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: op, Value: val, CaseSensitive: cs, Collate: p.collationRead(start)}}
 	}
 
 	// `col NOT IN/LIKE/BETWEEN …` — consume the leading NOT and negate the membership predicate.
@@ -3290,12 +3307,12 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			}
 			p.next()
 			p.holdOneColumn(sub)
-			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
+			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs, Collate: p.collationRead(start)}}), nil
 		}
 		if p.peek().kind == tLParen {
 			if sub, ok := p.nestedQuery(); ok {
 				p.holdOneColumn(sub)
-				return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs}}), nil
+				return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs, Collate: p.collationRead(start)}}), nil
 			}
 		}
 		var vals []any
@@ -3402,7 +3419,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return quantified(col, leftExpr, op, word, sub, cs), nil
+		return quantified(col, leftExpr, op, word, sub, cs, p.collationRead(start)), nil
 	}
 	at := p.pos
 	whole, width := p.wholeVariable()
@@ -3714,7 +3731,7 @@ func (p *parser) orderList(statement bool) ([]tds.OrderItem, error) {
 		item.CaseSensitive = p.collateCS
 		switch n, whole := orderPosition(ve); {
 		case ve.Kind == tds.ValCol:
-			item.Column = ve.Col
+			item.Column, item.Collate = ve.Col, ve.Collate
 		case statement && whole && (!ve.Bound || written == 1): // a bare variable is still the position it names, as before
 			item.Ordinal = n
 			if collate {

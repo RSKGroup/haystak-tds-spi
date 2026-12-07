@@ -443,7 +443,7 @@ func aggOrderKinds(order []tds.OrderItem, sel []tds.SelectItem, env *Env) []coll
 	out := make([]collKind, len(order))
 	for k, o := range order {
 		out[k] = env.orderKind(o)
-		if it, ok := namedItem(o, sel); ok && !o.CaseSensitive {
+		if it, ok := namedItem(o, sel); ok && !o.CaseSensitive && o.Collate == "" {
 			out[k] = env.itemKind(it)
 		}
 	}
@@ -1225,6 +1225,7 @@ func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env 
 		name := fmt.Sprintf("__aggord%d", k)
 		termTypes[name] = env.typeOf(o.Expr)
 		nidx[name] = width + k
+		env.markKind(name, env.operandKind(o.Expr))
 		terms[k] = tds.OrderItem{Column: name, Desc: o.Desc, CaseSensitive: o.CaseSensitive}
 	}
 	out := make([][]any, len(rows))
