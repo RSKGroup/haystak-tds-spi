@@ -81,7 +81,7 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 					matched = append(matched, r)
 				}
 			}
-			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false, valNat, pivotClass)
+			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false, valNat, collNone, pivotClass)
 			if err != nil {
 				return nil, nil, err
 			}

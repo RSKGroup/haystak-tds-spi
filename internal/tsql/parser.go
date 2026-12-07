@@ -1146,7 +1146,7 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			if err != nil {
 				return tds.SelectItem{}, err
 			}
-			if ve.Kind == tds.ValCol {
+			if ve.Kind == tds.ValCol && ve.Collate == "" {
 				arg = ve.Col // simple column — keep the fast column-fold path
 			} else {
 				argExpr = ve // expression argument (e.g. CASE) — evaluated per row before the fold
@@ -1250,7 +1250,7 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		return tds.SelectItem{Window: win, Alias: aliasOr(leadAlias, p.optAlias())}, nil
 	}
 	alias := aliasOr(leadAlias, p.optAlias())
-	if ve.Kind == tds.ValCol {
+	if ve.Kind == tds.ValCol && ve.Collate == "" {
 		return tds.SelectItem{Column: ve.Col, Alias: alias}, nil
 	}
 	return tds.SelectItem{Expr: ve, Alias: alias}, nil
@@ -3048,7 +3048,7 @@ func (p *parser) partitionList() ([]string, []*tds.ValueExpr, error) {
 		}
 		switch {
 		case constantOnly(ve):
-		case ve.Kind == tds.ValCol:
+		case ve.Kind == tds.ValCol && ve.Collate == "":
 			out = append(out, ve.Col)
 			exprs = append(exprs, nil)
 		default:

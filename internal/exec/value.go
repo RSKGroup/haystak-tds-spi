@@ -49,6 +49,7 @@ func materializeExprs(cols []catalog.Column, idx map[string]int, rows [][]any, s
 		newCols = append(newCols, catalog.Column{Name: name, Type: withNonNull(exprType(it.Expr, cols, idx), it.Expr, cols, idx)})
 		comps = append(comps, comp{len(newCols) - 1, it.Expr})
 		newSel[k] = tds.SelectItem{Column: name, Alias: it.Alias}
+		env.markKind(name, env.operandKind(it.Expr))
 	}
 	out := make([][]any, len(rows))
 	for r, row := range rows {
@@ -96,6 +97,7 @@ func materializeAggArgs(cols []catalog.Column, idx map[string]int, rows [][]any,
 		comps = append(comps, comp{len(newCols) - 1, it.ArgExpr})
 		newSel[k].Arg = name
 		newSel[k].ArgExpr = nil
+		env.markKind(name, env.operandKind(it.ArgExpr))
 	}
 	out := make([][]any, len(rows))
 	for r, row := range rows {

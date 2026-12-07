@@ -135,11 +135,14 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 					rows[i] = []any{v}
 				}
 			}
-			argNational := nationalOperand(env, nil, arg)
+			argNational, argColl := nationalOperand(env, nil, arg), collNone
 			if arg == "__arg" {
 				argNational = nationalOperand(env, ve.Args[0], "")
 			}
-			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), argNational, env.aggClass(ve))
+			if len(ve.Args) > 0 {
+				argColl = env.operandKind(ve.Args[0])
+			}
+			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), argNational, argColl, env.aggClass(ve))
 			v, err = env.arithNull(v, err)
 			if err != nil {
 				return nil, err
@@ -359,8 +362,9 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	if q.Distinct {
 		seen := make(map[string]bool, len(rowsOut))
 		kept := rowsOut[:0]
+		exact := aggExact(q.Select, env)
 		for _, ar := range rowsOut {
-			if k := fold.RowKeyKinds(ar.row, nil, nationalCols(outCols)); !seen[k] {
+			if k := fold.RowKeyKinds(ar.row, exact, nationalCols(outCols)); !seen[k] {
 				seen[k] = true
 				kept = append(kept, ar)
 			}
@@ -820,7 +824,7 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 				return nil, err
 			}
 		}
-		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), nationalOperand(env, nil, it.Arg), classes[it.Arg])
+		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), nationalOperand(env, nil, it.Arg), env.kindOfCol(it.Arg), classes[it.Arg])
 		v, err = env.arithNull(v, err)
 		if err != nil {
 			return nil, err
@@ -867,9 +871,17 @@ func groupingValue(gcols []string, isID bool, setCols map[string]bool) any {
 	return mask
 }
 
+// distinctKey is the key two values of an aggregate over DISTINCT share when they are one value: a text a COLLATE orders (coll) is told from its other-case spelling, any other is read as a varchar or as an nvarchar.
+func distinctKey(v any, national bool, coll collKind) string {
+	if s, ok := v.(string); ok && coll != collNone {
+		return fold.Pad(s)
+	}
+	return fmt.Sprintf("%v", fold.ValueKind(v, kindOf(national)))
+}
+
 // computeAgg evaluates one aggregate function over a group's rows. arg is the column name ("*" or
 // "" for COUNT-all); idx is the pre-aggregation column index.
-func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid, national bool, class wholeClass) (any, error) {
+func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid, national bool, coll collKind, class wholeClass) (any, error) {
 	if distinct && arg != "" && arg != "*" {
 		if i, ok := resolveCol(idx, arg); ok {
 			seen := make(map[string]bool, len(rows))
@@ -878,7 +890,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				if r[i] == nil {
 					continue
 				}
-				k := fmt.Sprintf("%v", fold.ValueKind(r[i], kindOf(national)))
+				k := distinctKey(r[i], national, coll)
 				if seen[k] {
 					continue
 				}
@@ -914,7 +926,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		seen := map[string]bool{}
 		for _, r := range rows {
 			if r[i] != nil {
-				seen[fmt.Sprintf("%v", fold.Value(r[i]))] = true
+				seen[distinctKey(r[i], false, coll)] = true
 			}
 		}
 		return int64(len(seen)), nil

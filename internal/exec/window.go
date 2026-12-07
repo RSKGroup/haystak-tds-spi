@@ -34,6 +34,7 @@ func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any,
 		switch {
 		case it.Window != nil:
 			newSel[k] = tds.SelectItem{Column: lift.add(it.Window), Alias: it.Alias}
+			env.markKind(newSel[k].Column, env.windowKind(it.Window))
 		case it.Expr != nil:
 			it.Expr = lift.value(it.Expr)
 			newSel[k] = it
@@ -127,9 +128,9 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	}
 	partitions := map[string][]int{}
 	var order []string
-	pNat := partNationals(w, pIdx, env)
+	pNat, pExact := partNationals(w, pIdx, env), partExact(w, pIdx, env)
 	for r := range rows {
-		key, err := partKey(rows[r], pIdx, w.PartitionExprs, idx, pNat, env)
+		key, err := partKey(rows[r], pIdx, w.PartitionExprs, idx, pExact, pNat, env)
 		if err != nil {
 			return nil, err
 		}
@@ -150,6 +151,20 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	return out, nil
 }
 
+// partExact is for each PARTITION BY term whether a COLLATE written in it tells its texts apart by case; nil where none does.
+func partExact(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
+	var out []bool
+	for k := range pIdx {
+		if k < len(w.PartitionExprs) && w.PartitionExprs[k] != nil && env.operandKind(w.PartitionExprs[k]) != collNone {
+			if out == nil {
+				out = make([]bool, len(pIdx))
+			}
+			out[k] = true
+		}
+	}
+	return out
+}
+
 // partNationals is for each PARTITION BY term whether it is an nvarchar; nil where none is.
 func partNationals(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
 	var out []bool
@@ -168,7 +183,7 @@ func partNationals(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
 	return out
 }
 
-func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, national []bool, env *Env) (string, error) {
+func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, exact, national []bool, env *Env) (string, error) {
 	if len(pIdx) == 0 {
 		return "__all__", nil
 	}
@@ -184,7 +199,7 @@ func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, 
 		}
 		parts[i] = v
 	}
-	return fold.RowKeyKinds(parts, nil, national), nil
+	return fold.RowKeyKinds(parts, exact, national), nil
 }
 
 // orderMembers stably sorts the partition's row indices by the window ORDER BY.

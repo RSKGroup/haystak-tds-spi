@@ -65,6 +65,7 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
 		e.collated = q.Collated
+		e.kinds = map[string]collKind{}
 		env = &e
 	}
 	typeSubSelects(cols, idx, q, env)
@@ -161,7 +162,7 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	picked := filtered
 	if q.Distinct {
-		out, picked = dedupePaired(out, filtered, nationalCols(outCols))
+		out, picked = dedupePaired(out, filtered, exactOutput(cols, mSel, env), nationalCols(outCols))
 	}
 	limit := effLimit(q, len(out))
 	if q.WithTies && len(tieOrder) > 0 {
@@ -228,11 +229,11 @@ func paginate(out [][]any, offset, limit int) [][]any {
 }
 
 // dedupePaired is dedupe that keeps beside each row the one it was picked from.
-func dedupePaired(rows, src [][]any, national []bool) ([][]any, [][]any) {
+func dedupePaired(rows, src [][]any, exact, national []bool) ([][]any, [][]any) {
 	seen := make(map[string]bool, len(rows))
 	var out, from [][]any
 	for i, row := range rows {
-		k := fold.RowKeyKinds(row, nil, national)
+		k := fold.RowKeyKinds(row, exact, national)
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, row)
@@ -500,7 +501,8 @@ type Env struct {
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
 
-	collated []*tds.ValueExpr // the operands of the statement a COLLATE follows, which say how a text is ordered
+	collated []*tds.ValueExpr    // the operands of the statement a COLLATE follows, which say how a text is ordered
+	kinds    map[string]collKind // the synthetic columns of this SELECT whose texts a COLLATE orders, and how
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
