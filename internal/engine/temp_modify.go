@@ -54,6 +54,7 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		return true, 0, exec.InvalidObjectError(strings.Trim(name, "[]\""))
 	}
 	list := make([]string, len(m.Sets))
+	values := make([]string, len(m.Sets))
 	targets := make([]int, len(m.Sets))
 	for k, set := range m.Sets {
 		col, op, value, ok := batch.SplitAssignment(set)
@@ -81,6 +82,7 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 				value = t.cols[at].Default
 			}
 		}
+		values[k] = value
 		list[k] = "(" + value + ")"
 		if len(t.decls) == len(t.cols) && t.decls[at] != "" {
 			list[k] = "CAST((" + value + ") AS " + t.decls[at] + ")"
@@ -108,6 +110,15 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	for _, v := range list {
 		sel.WriteString(", " + v)
 	}
+	var raw []int
+	if !ansiWarnOffOf(ctx) {
+		for k, at := range targets {
+			if _, _, ok := lengthBound(declAt(t, at)); ok {
+				sel.WriteString(", (" + values[k] + ")")
+				raw = append(raw, k)
+			}
+		}
+	}
 	sel.WriteString(" FROM " + source)
 	if m.Where != "" {
 		sel.WriteString(" WHERE " + m.Where)
@@ -119,6 +130,13 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	_, data, err := materialize(rs)
 	if err != nil {
 		return true, 0, err
+	}
+	for _, row := range data {
+		for e, k := range raw {
+			if err := t.truncation(targets[k], row[1+len(targets)+e]); err != nil {
+				return true, 0, err
+			}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -155,4 +173,11 @@ func withRowPosColumn(ctx context.Context, name string, cols []catalog.Column, d
 		data[i] = append(data[i], int64(i))
 	}
 	return cols, data
+}
+
+func declAt(t *tempTable, k int) string {
+	if len(t.decls) != len(t.cols) {
+		return ""
+	}
+	return t.decls[k]
 }

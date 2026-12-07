@@ -264,7 +264,7 @@ func execDynamic(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool
 // runDynamic runs the text of an EXEC as a batch of its own: it may be several statements and declare variables.
 func runDynamic(ctx context.Context, b tds.Backend, text string) (tds.Rows, error) {
 	ns := NewSession(b, currentDB(ctx))
-	ns.ansiWarnOff, _ = ctx.Value(arithKey{}).(bool)
+	inheritArith(ns, ctx)
 	res, _, err := ns.ExecBatch(ctx, text)
 	if err != nil {
 		return nil, err

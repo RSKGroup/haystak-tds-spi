@@ -123,6 +123,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
 		sctx = context.WithValue(sctx, arithKey{}, s.arithNull())
+		sctx = context.WithValue(sctx, ansiWarnKey{}, s.ansiWarnOff)
 		if s.fmtOnly {
 			sctx = withDescribe(sctx)
 		}

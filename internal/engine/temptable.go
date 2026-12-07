@@ -21,6 +21,8 @@ import (
 type tempStoreKey struct{}
 
 type tempTable struct {
+	name  string // as the CREATE wrote it, without brackets
+	id    int64  // the number of the table in its store; the 12 digits Msg 2628 ends the table's name with
 	cols  []catalog.Column
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
 	next  []int64  // the value the next row takes in each identity column
@@ -40,6 +42,7 @@ type tempDef struct {
 type tempStore struct {
 	mu     sync.Mutex
 	tables map[string]*tempTable
+	made   int64
 }
 
 func withTempStore(ctx context.Context) context.Context {
@@ -61,7 +64,8 @@ func normTemp(name string) string { return strings.ToLower(strings.Trim(name, "[
 func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	nt := &tempTable{cols: append([]catalog.Column(nil), t.Columns...)}
+	s.made++
+	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: s.made, cols: append([]catalog.Column(nil), t.Columns...)}
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
 	}
@@ -89,6 +93,11 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 	built := make([][]any, len(rows))
 	for i, row := range rows {
 		built[i] = t.mapRow(cols, row)
+		if !ansiWarnOffOf(ctx) {
+			if err := t.checkRow(built[i]); err != nil {
+				return 0, err
+			}
+		}
 		for k, omitted := range t.omitted(cols, len(row)) {
 			if !omitted || t.cols[k].Default == "" || len(t.decls) != len(t.cols) {
 				continue
@@ -215,8 +224,9 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
 		return false, 0, nil
 	}
+	var raw []int
 	if hasWordPrefix(after, "SELECT") {
-		after = castSource(s, name, cols, after)
+		after, raw = castSource(ctx, s, name, cols, after)
 	}
 	rs, _, err := queryOne(ctx, b, after)
 	if err != nil {
@@ -226,23 +236,29 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if err != nil {
 		return true, 0, err
 	}
+	if data, err = checkSourceRows(s, name, raw, data); err != nil {
+		return true, 0, err
+	}
 	n, err := s.insertRows(ctx, b, name, cols, data)
+	if ne, ok := err.(*numberedError); ok && ne.number == 2628 && !hasWordPrefix(after, "SELECT") { // the rows of a procedure come with no table or column to name
+		err = &numberedError{8152, "String or binary data would be truncated."}
+	}
 	return true, n, err
 }
 
-// castSource is the SELECT whose columns are read as the columns they go to declare; the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
-func castSource(s *tempStore, name string, cols []string, sel string) string {
+// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
+func castSource(ctx context.Context, s *tempStore, name string, cols []string, sel string) (string, []int) {
 	t, ok := s.get(name)
 	if !ok {
-		return sel
+		return sel, nil
 	}
 	target := t.targets(cols)
 	if target == nil {
-		return sel
+		return sel, nil
 	}
 	q, err := tsql.Parse(sel)
 	if err != nil || (len(q.OrderBy) > 0 && !q.LimitTop && q.Offset == 0) {
-		return sel
+		return sel, nil
 	}
 	names := make([]string, len(target))
 	cells := make([]string, len(target))
@@ -253,7 +269,75 @@ func castSource(s *tempStore, name string, cols []string, sel string) string {
 			cells[j] = "CAST(" + cells[j] + " AS " + d + ")"
 		}
 	}
-	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")"
+	var raw []int
+	if !ansiWarnOffOf(ctx) {
+		for j, at := range target {
+			if _, _, ok := lengthBound(t.decls[at]); ok {
+				cells = append(cells, "src."+names[j])
+				raw = append(raw, at)
+			}
+		}
+	}
+	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")", raw
+}
+
+// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to, then the rows without those columns; the rows as they are where castSource added none.
+func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]any, error) {
+	t, ok := s.get(name)
+	if !ok || len(raw) == 0 {
+		return data, nil
+	}
+	for i, row := range data {
+		keep := len(row) - len(raw)
+		for e, k := range raw {
+			if err := t.truncation(k, row[keep+e]); err != nil {
+				return nil, err
+			}
+		}
+		data[i] = row[:keep]
+	}
+	return data, nil
+}
+
+// checkValueLengths is Msg 2628 for the first cell of a VALUES list, in the order of the rows and the columns, whose text or bytes are longer than the column it goes to. Each row is read alone, as the cells are written, so that a row of numbers beside a row of texts is not unified.
+func checkValueLengths(ctx context.Context, b tds.Backend, t *tempTable, target []int, rows [][]string) error {
+	for _, row := range rows {
+		var cells []string
+		var at []int
+		for j, v := range row {
+			if _, _, ok := lengthBound(t.decls[target[j]]); !ok || plainValue(v) {
+				continue
+			}
+			cells = append(cells, "("+v+")")
+			at = append(at, target[j])
+		}
+		if len(cells) == 0 {
+			continue
+		}
+		rs, _, err := queryOne(ctx, b, "SELECT "+strings.Join(cells, ", "))
+		if err != nil {
+			continue // the cast of the statement raises it
+		}
+		_, data, err := materialize(rs)
+		if err != nil || len(data) != 1 || len(data[0]) != len(at) {
+			continue
+		}
+		for e, k := range at {
+			if err := t.truncation(k, data[0][e]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// plainValue is a cell that is no text or bytes: NULL, DEFAULT or a number.
+func plainValue(v string) bool {
+	if strings.EqualFold(v, "NULL") || strings.EqualFold(v, "DEFAULT") {
+		return true
+	}
+	_, err := strconv.ParseFloat(v, 64)
+	return err == nil
 }
 
 func hasWordPrefix(s, word string) bool {
@@ -346,11 +430,18 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if target == nil {
 		return false, 0, nil
 	}
-	selects := make([]string, len(rows))
-	for i, row := range rows {
+	for _, row := range rows {
 		if len(row) != len(target) {
 			return false, 0, nil
 		}
+	}
+	if !ansiWarnOffOf(ctx) {
+		if err := checkValueLengths(ctx, b, t, target, rows); err != nil {
+			return true, 0, err
+		}
+	}
+	selects := make([]string, len(rows))
+	for i, row := range rows {
 		cells := make([]string, len(row))
 		for j, v := range row {
 			if strings.EqualFold(v, "DEFAULT") {

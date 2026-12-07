@@ -30,6 +30,8 @@ var oracleErrors = []struct {
 	{102, "Incorrect syntax near 'ROWS'.", 15, 1},
 	{1038, "An object or column name is missing or empty. For SELECT INTO statements, verify each column has a name. For other statements, look for empty alias names. Aliases defined as \"\" or [] are not allowed. Change the alias to a valid name.", 15, 5},
 	{2705, "Column names in each table must be unique. Column name 'Id' in table '#u' is specified more than once.", 16, 3},
+	{2628, "String or binary data would be truncated in table 'tempdb.dbo.#t', column 'c'. Truncated value: 'ab'.", 16, 1},
+	{8152, "String or binary data would be truncated.", 16, 14},
 	{2714, "There is already an object named '#u' in the database.", 16, 1},
 	{104, "ORDER BY items must appear in the select list if the statement contains a UNION, INTERSECT or EXCEPT operator.", 16, 1},
 	{107, "The column prefix 'x' does not match with a table name or alias name used in the query.", 15, 1},

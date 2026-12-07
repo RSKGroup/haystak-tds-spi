@@ -59,6 +59,8 @@ func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, erro
 	ns := NewSession(r.b, currentDB(ctx))
 	if r.sess != nil {
 		ns.arithAbort, ns.ansiWarnOff = r.sess.arithAbort, r.sess.ansiWarnOff
+	} else {
+		inheritArith(ns, ctx)
 	}
 	res, _, err := ns.ExecBatch(ctx, sql)
 	if err != nil {
