@@ -132,4 +132,8 @@ var q6Cases = []Case{
 	{Name: "q1384/b2: a number then a month character zh-CN ' ' 6", SQL: "SELECT REPLACE(CONVERT(varchar(40), TRY_PARSE(N'6 3\u6708' AS datetime2(0) USING N'zh-CN'), 121), CAST(YEAR(SYSDATETIME()) AS char(4)), N'YYYY')", Want: []any{"2006-03-01 00:00:00"}},
 	{Name: "q1384/b2: month character with two numbers zh-CN 2026-3\u6708 6", SQL: "SELECT REPLACE(CONVERT(varchar(40), TRY_PARSE(N'2026-3\u6708 6' AS datetime2(0) USING N'zh-CN'), 121), CAST(YEAR(SYSDATETIME()) AS char(4)), N'YYYY')", Want: []any{"YYYY-03-06 00:00:00"}},
 	{Name: "q1384/b2: name between two numbers fr-CA 6 mars 26", SQL: "SELECT CONVERT(varchar(40), TRY_PARSE(N'6 mars 26' AS date USING N'fr-CA'), 121)", Want: []any{"2006-03-26"}},
+	{Name: "q1384/b3: offset after a whole date en-US 2026-03-06+01:00", SQL: "SELECT CONVERT(varchar(40), TRY_PARSE(N'2026-03-06+01:00' AS date USING N'en-US'), 121)", Want: []any{"2026-03-05"}},
+	{Name: "q1384/b3: offset after a whole date to datetimeoffset de-DE 6.3.2026 +0100", SQL: "SELECT CONVERT(varchar(40), TRY_PARSE(N'6.3.2026 +0100' AS datetimeoffset(0) USING N'de-DE'))", Want: []any{"2026-03-06 00:00:00 +01:00"}},
+	{Name: "q1384/b3: offset after a whole date fi-FI 6.3.2026 -05:30", SQL: "SELECT CONVERT(varchar(40), TRY_PARSE(N'6.3.2026 -05:30' AS date USING N'fi-FI'), 121)", Want: []any{"2026-03-06"}},
+	{Name: "q1384/b3: offset after a whole date to datetime2 ja-JP 2026/03/06-5", SQL: "SELECT CONVERT(varchar(40), TRY_PARSE(N'2026/03/06-5' AS datetime2(0) USING N'ja-JP'), 121)", Want: []any{"2026-03-06 05:00:00"}},
 }

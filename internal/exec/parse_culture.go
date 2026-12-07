@@ -26,6 +26,7 @@ type civil struct {
 	offset       int
 	hasOffset    bool
 	noYear       bool
+	full         bool
 }
 
 var (
@@ -322,7 +323,7 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 	}
 	if m := reParseOffset.FindStringSubmatch(s); m != nil {
 		before := s[:len(s)-len(m[0])]
-		if offsetFollows(before, c) {
+		if offsetFollows(before, c) || dateFollows(before, c) {
 			off, ok := offsetOf(m)
 			if !ok {
 				return civil{}, false
@@ -403,6 +404,7 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 		if !given {
 			y, out.noYear = nowYear(c), true
 		}
+		out.full = wholeNumbers(month, len(nums), len(roles))
 		day, found := cal.Date(y, mo, d)
 		if !found || weekday >= 0 && int(day.Weekday()) != weekday {
 			return civil{}, false

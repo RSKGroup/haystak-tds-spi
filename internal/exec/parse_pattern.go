@@ -190,6 +190,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 		return fail, false
 	}
 	if month >= 0 || day >= 0 || year >= 0 {
+		out.full = month >= 0 && day >= 0 && year >= 0
 		if year < 0 {
 			year = nowYear(c)
 		}

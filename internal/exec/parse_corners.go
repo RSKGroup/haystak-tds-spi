@@ -72,7 +72,7 @@ func dotDate(g []string, c *culture.Culture) (civil, bool) {
 	if !found {
 		return civil{}, false
 	}
-	return civil{y: day.Year(), mo: int(day.Month()), d: day.Day(), hasDate: true}, true
+	return civil{y: day.Year(), mo: int(day.Month()), d: day.Day(), hasDate: true, full: len(g) == 3}, true
 }
 
 // dottedText reads a text of dotted digit groups alone, as a culture whose time separator is a point reads it: a clock when the groups make one, else a date where its date separator is a point too (a four digit year in it), else nothing. done is false for any other text.
@@ -280,4 +280,18 @@ func offsetFollows(before string, c *culture.Culture) bool {
 	}
 	ms := reParseClock.FindAllStringIndex(t, -1)
 	return len(ms) > 0 && ms[len(ms)-1][1] == len(t)
+}
+
+// dateFollows is whether a zone offset can follow the text because the text has a whole date (day, month and year, with a clock before it or none): the offset moves the day it names.
+func dateFollows(before string, c *culture.Culture) bool {
+	d, ok := parseCivil(before, c)
+	return ok && d.full && !d.hasOffset
+}
+
+// wholeNumbers is whether the numbers of a date text give a day, a month and a year: three numbers, or two beside a month name; a text with year, month and day characters has three.
+func wholeNumbers(month, nums, roles int) bool {
+	if roles > 0 {
+		return nums == 3
+	}
+	return month >= 0 && nums == 2 || month < 0 && nums == 3
 }
