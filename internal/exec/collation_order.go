@@ -79,10 +79,10 @@ func (e *Env) collatedOrder(col string) collKind {
 	return all
 }
 
-// orderKind is the order an ORDER BY term over a _CS_ or _BIN collation asks of the column it sorts.
+// orderKind is the order an ORDER BY term asks of the column it sorts: that of a COLLATE written in the term over a _CS_ or _BIN collation, else that of the COLLATE the select item it names (a position or an alias) was written with.
 func (e *Env) orderKind(o tds.OrderItem) collKind {
 	if !o.CaseSensitive {
-		return collNone
+		return e.kindOfCol(o.Column)
 	}
 	k := e.collatedOrder(o.Column)
 	if k != collDictSQL {

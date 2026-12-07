@@ -60,14 +60,20 @@ func aggExact(sel []tds.SelectItem, env *Env) []bool {
 	}
 	exact := make([]bool, len(sel))
 	for i, it := range sel {
-		switch {
-		case it.Expr != nil:
-			exact[i] = env.operandKind(it.Expr) != collNone
-		case it.Agg == tds.AggMin || it.Agg == tds.AggMax:
-			exact[i] = env.kindOfCol(it.Arg) != collNone
-		}
+		exact[i] = env.itemKind(it) != collNone
 	}
 	return anyTrue(exact)
+}
+
+// itemKind is the order a COLLATE asks of the texts a select item of a grouped query answers: that of a computed item, that of the argument of a MIN or a MAX.
+func (e *Env) itemKind(it tds.SelectItem) collKind {
+	switch {
+	case it.Expr != nil:
+		return e.operandKind(it.Expr)
+	case it.Agg == tds.AggMin || it.Agg == tds.AggMax:
+		return e.kindOfCol(it.Arg)
+	}
+	return collNone
 }
 
 func anyTrue(b []bool) []bool {
@@ -90,9 +96,9 @@ func (e *Env) windowKind(w *tds.WindowSpec) collKind {
 	return collNone
 }
 
-// UnionExact is for each column of a set operation whether a COLLATE written in the same column of one of its SELECTs makes it a text that tells letters of another case apart; nil where none does. A * stands for as many columns as the SELECT answers beyond its other items, so an item before the first * or after the last one is placed, and one between two is not.
-func UnionExact(armCols [][]catalog.Column, armSel [][]tds.SelectItem) []bool {
-	var exact []bool
+// UnionLabels is for each column of a set operation the _CS_ or _BIN collation a COLLATE written in the same column of one of its SELECTs names, "" where none does; nil where no column has one. A * stands for as many columns as the SELECT answers beyond its other items, so an item before the first * or after the last one is placed, and one between two is not.
+func UnionLabels(armCols [][]catalog.Column, armSel [][]tds.SelectItem) []string {
+	var labels []string
 	for i, sel := range armSel {
 		first, last := len(sel), -1
 		for j, it := range sel {
@@ -102,17 +108,37 @@ func UnionExact(armCols [][]catalog.Column, armSel [][]tds.SelectItem) []bool {
 		}
 		shift := len(armCols[i]) - len(sel)
 		for j, it := range sel {
-			if it.Expr == nil || !fold.CaseSensitive(collate.Of(it.Expr)) || j > first && j < last {
+			if it.Expr == nil || j > first && j < last {
 				continue
 			}
-			if exact == nil {
-				exact = make([]bool, len(armCols[0]))
+			label := collate.Of(it.Expr)
+			if !fold.CaseSensitive(label) {
+				continue
+			}
+			if labels == nil {
+				labels = make([]string, len(armCols[0]))
 			}
 			at := j
 			if j > last {
 				at += shift
 			}
-			exact[at] = true
+			if labels[at] == "" {
+				labels[at] = label
+			}
+		}
+	}
+	return labels
+}
+
+// LabelsExact is for each column of a set operation whether its label tells letters of another case apart; nil where none does.
+func LabelsExact(labels []string) []bool {
+	var exact []bool
+	for i, l := range labels {
+		if l != "" {
+			if exact == nil {
+				exact = make([]bool, len(labels))
+			}
+			exact[i] = true
 		}
 	}
 	return exact

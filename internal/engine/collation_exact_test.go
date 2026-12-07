@@ -67,3 +67,13 @@ func TestACaseSensitiveCollationAmongStarColumnsKeepsItsPlace(t *testing.T) {
 		}
 	}
 }
+
+// An ORDER BY of the position or the alias of a select item written with a COLLATE orders by that collation, in a plain, a DISTINCT, a TOP, a grouped, a windowed and a set-operation SELECT (1530): over `jones, Jones, ...` `SELECT g COLLATE Latin1_General_CS_AS AS v FROM CM ORDER BY v` is `jones ; Jones`, not the order of Id.
+func TestAnOrderByOfAPositionOrAnAliasReadsTheCollateOfItsSelectItem(t *testing.T) {
+	b := exactBackend(t, exactRows)
+	for _, c := range selOrderCases {
+		if got := answerText(t, b, c.sql); got != c.want {
+			t.Errorf("%s\n got  %s\n want %s", c.sql, got, c.want)
+		}
+	}
+}

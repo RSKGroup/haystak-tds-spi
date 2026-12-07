@@ -273,12 +273,13 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			}
 		}
 	}
-	result := combineSetOps(armRows, ops, exec.UnionExact(armCols, armSel), nationalArms(armCols))
+	labels := exec.UnionLabels(armCols, armSel)
+	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
 	var sources []catalog.Column
 	if len(order) > 0 {
 		sources = firstArmSources(ctx, b, arms[0], head)
 	}
-	return exec.ApplySetFrom(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset}, arms[0], sources)
+	return exec.ApplySetFrom(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset}, arms[0], sources, labels)
 }
 
 // firstArmSources are the columns the first SELECT of a set operation reads from its source, or nil where they cannot be told.

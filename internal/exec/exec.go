@@ -30,9 +30,9 @@ func ApplySet(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, erro
 	return ApplyWith(cols, data, q, &Env{setOp: true})
 }
 
-// ApplySetFrom is ApplySet told the first SELECT of the set and the columns of its source, so an ORDER BY may name a column of that source the first SELECT puts in its list under another name, and one it leaves out is Msg 104 alone.
-func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.Query, sources []catalog.Column) (tds.Rows, error) {
-	return ApplyWith(cols, data, q, &Env{setOp: true, setFirst: first, setSources: sources})
+// ApplySetFrom is ApplySet told the first SELECT of the set and the columns of its source, so an ORDER BY may name a column of that source the first SELECT puts in its list under another name, and one it leaves out is Msg 104 alone; labels are the COLLATEs written in the SELECTs, which order their columns.
+func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.Query, sources []catalog.Column, labels []string) (tds.Rows, error) {
+	return ApplyWith(cols, data, q, &Env{setOp: true, setFirst: first, setSources: sources, setLabels: labels})
 }
 
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
@@ -66,6 +66,14 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.srcTypes(cols, idx)
 		e.collated = q.Collated
 		e.kinds = map[string]collKind{}
+		for name, k := range e.hoisted {
+			e.markKind(name, k)
+		}
+		for i, label := range e.setLabels {
+			if i < len(cols) {
+				e.markKind(cols[i].Name, settled(collationOrder(label), isNationalType(cols[i].Type)))
+			}
+		}
 		env = &e
 	}
 	typeSubSelects(cols, idx, q, env)
@@ -500,9 +508,11 @@ type Env struct {
 
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
+	setLabels  []string         // setOp: for each column the _CS_ or _BIN collation a COLLATE in one of its SELECTs names, "" where none
 
 	collated []*tds.ValueExpr    // the operands of the statement a COLLATE follows, which say how a text is ordered
 	kinds    map[string]collKind // the synthetic columns of this SELECT whose texts a COLLATE orders, and how
+	hoisted  map[string]collKind // the columns a grouped query with windows hands its second stage, and how a COLLATE orders each
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int

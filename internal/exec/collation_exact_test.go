@@ -32,21 +32,22 @@ func TestAnEnvThatNotedNoColumnAnswersThatNoCollateOrdersOne(t *testing.T) {
 
 // Where a SELECT of a set operation holds two *, an item between them stands where the SELECT does not tell, so no column is taken for the one a COLLATE orders; before the first and after the last it is told.
 func TestACollateBetweenTwoStarsOfASetOperationIsNotPlaced(t *testing.T) {
-	collated := tds.SelectItem{Expr: &tds.ValueExpr{Kind: tds.ValLit, Lit: "x", Collate: "Latin1_General_CS_AS"}}
+	const cs = "Latin1_General_CS_AS"
+	collated := tds.SelectItem{Expr: &tds.ValueExpr{Kind: tds.ValLit, Lit: "x", Collate: cs}}
 	star := tds.SelectItem{Column: "*"}
 	cols := func(n int) []catalog.Column { return make([]catalog.Column, n) }
 	for _, c := range []struct {
 		name string
 		sel  []tds.SelectItem
 		cols int
-		want []bool
+		want []string
 	}{
 		{"between", []tds.SelectItem{star, collated, star}, 5, nil},
-		{"before", []tds.SelectItem{collated, star, star}, 5, []bool{true, false, false, false, false}},
-		{"after", []tds.SelectItem{star, star, collated}, 5, []bool{false, false, false, false, true}},
-		{"none", []tds.SelectItem{collated, {Column: "g"}}, 2, []bool{true, false}},
+		{"before", []tds.SelectItem{collated, star, star}, 5, []string{cs, "", "", "", ""}},
+		{"after", []tds.SelectItem{star, star, collated}, 5, []string{"", "", "", "", cs}},
+		{"none", []tds.SelectItem{collated, {Column: "g"}}, 2, []string{cs, ""}},
 	} {
-		got := UnionExact([][]catalog.Column{cols(c.cols)}, [][]tds.SelectItem{c.sel})
+		got := UnionLabels([][]catalog.Column{cols(c.cols)}, [][]tds.SelectItem{c.sel})
 		if len(got) != len(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 			continue
@@ -57,5 +58,23 @@ func TestACollateBetweenTwoStarsOfASetOperationIsNotPlaced(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+// The first collation a column of a set operation is labelled with is the one that stands, and a case-blind label is none.
+func TestTheFirstCaseSensitiveLabelOfASetOperationColumnStands(t *testing.T) {
+	label := func(name string) []tds.SelectItem {
+		return []tds.SelectItem{{Expr: &tds.ValueExpr{Kind: tds.ValLit, Lit: "x", Collate: name}}}
+	}
+	arms := [][]tds.SelectItem{label("Latin1_General_CI_AS"), label("Latin1_General_BIN"), label("Latin1_General_CS_AS")}
+	cols := [][]catalog.Column{make([]catalog.Column, 1), make([]catalog.Column, 1), make([]catalog.Column, 1)}
+	if got := UnionLabels(cols, arms); len(got) != 1 || got[0] != "Latin1_General_BIN" {
+		t.Errorf("UnionLabels = %v, want the BIN label", got)
+	}
+	if got := LabelsExact([]string{"", "Latin1_General_BIN"}); len(got) != 2 || got[0] || !got[1] {
+		t.Errorf("LabelsExact = %v", got)
+	}
+	if got := LabelsExact([]string{"", ""}); got != nil {
+		t.Errorf("LabelsExact of no label = %v, want nil", got)
 	}
 }

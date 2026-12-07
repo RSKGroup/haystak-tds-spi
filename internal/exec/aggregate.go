@@ -379,6 +379,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	}
 	var sortedKeys [][]any
 	orderNat := aggOrderNationals(q.OrderBy, outCols, outIdx, env)
+	orderKinds := aggOrderKinds(q.OrderBy, q.Select, env)
 	if len(q.OrderBy) > 0 {
 		keys := make([][]any, len(rowsOut))
 		for i, ar := range rowsOut {
@@ -398,7 +399,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		}
 		sort.SliceStable(perm, func(a, b int) bool {
 			for j, o := range q.OrderBy {
-				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o), orderNat[j])
+				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), orderKinds[j], orderNat[j])
 				if c == 0 {
 					continue
 				}
@@ -426,7 +427,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	if q.WithTies && sortedKeys != nil {
 		limit = withTies(limit, len(out), func(i, j int) bool {
 			for t, o := range q.OrderBy {
-				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), collNone, orderNat[t]) != 0 { // peers are exact either way
+				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive || orderKinds[t] != collNone, uuidOperandOf(env, nil, o.Column), collNone, orderNat[t]) != 0 { // peers are exact either way
 					return false
 				}
 			}
@@ -435,6 +436,33 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	}
 	out = paginate(out, q.Offset, limit)
 	return &memRows{cols: outCols, data: out}, nil
+}
+
+// aggOrderKinds is for each ORDER BY term of a grouped query the order the COLLATE of the select item it names asks (a position or an alias), else the order the term asks.
+func aggOrderKinds(order []tds.OrderItem, sel []tds.SelectItem, env *Env) []collKind {
+	out := make([]collKind, len(order))
+	for k, o := range order {
+		out[k] = env.orderKind(o)
+		if it, ok := namedItem(o, sel); ok && !o.CaseSensitive {
+			out[k] = env.itemKind(it)
+		}
+	}
+	return out
+}
+
+// namedItem is the select item an ORDER BY term names by its position or its alias.
+func namedItem(o tds.OrderItem, sel []tds.SelectItem) (tds.SelectItem, bool) {
+	switch {
+	case o.Ordinal > 0 && o.Ordinal <= len(sel):
+		return sel[o.Ordinal-1], true
+	case o.Ordinal <= 0 && o.Column != "":
+		for _, it := range sel {
+			if strings.EqualFold(it.Alias, o.Column) {
+				return it, true
+			}
+		}
+	}
+	return tds.SelectItem{}, false
 }
 
 // aggOrderKey resolves one ORDER BY term to its sort value in the aggregate context.

@@ -309,6 +309,14 @@ func aggWindows(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.
 	if !ok {
 		return nil, fmt.Errorf("exec: grouped rows of an unexpected kind")
 	}
+	env.hoisted = map[string]collKind{}
+	for _, it := range h.items {
+		if it.Expr != nil {
+			if k := env.operandKind(it.Expr); k != collNone {
+				env.hoisted[it.Alias] = k
+			}
+		}
+	}
 	q2 := tds.Query{Select: sel2, OrderBy: order2, Distinct: q.Distinct, Limit: q.Limit, LimitPct: q.LimitPct, LimitPercent: q.LimitPercent, LimitTop: q.LimitTop, WithTies: q.WithTies, Offset: q.Offset}
 	return ApplyWith(mr.cols, mr.data, &q2, env)
 }
