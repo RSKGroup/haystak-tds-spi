@@ -252,10 +252,7 @@ func parseUse(sql string) (string, bool) {
 	return strings.Trim(strings.TrimSpace(s[4:]), "[]\"`"), true
 }
 
-// applyDefaultDB qualifies every unqualified real-table reference (incl. subqueries) with the session db.
-func applyDefaultDB(q *tds.Query, db string) { applyDatabases(q, db, nil) }
-
-// applyDatabases is applyDefaultDB where a two-part name whose first part named is a database reads that database (1527): the block takes the database and schema dbo, as the three-part name has them.
+// applyDatabases qualifies every unqualified real-table reference (incl. subqueries) with the session db; a two-part name whose first part named resolves to a database reads that database (1527): the block takes the database and schema dbo, as the three-part name has them.
 func applyDatabases(q *tds.Query, db string, named func(string) (string, bool)) {
 	if q == nil || db == "" && named == nil {
 		return

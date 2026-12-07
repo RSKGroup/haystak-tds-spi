@@ -39,7 +39,7 @@ func TestApplyDefaultDB(t *testing.T) {
 	}
 	for _, c := range cases {
 		q := c.q
-		applyDefaultDB(&q, "syn")
+		applyDatabases(&q, "syn", nil)
 		if q.Database != c.want {
 			t.Errorf("table=%q schema=%q: db=%q, want %q", c.q.Table, c.q.Schema, q.Database, c.want)
 		}

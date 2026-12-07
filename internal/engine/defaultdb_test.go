@@ -14,7 +14,7 @@ func TestApplyDefaultDBRecurses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyDefaultDB(q, "db1")
+	applyDatabases(q, "db1", nil)
 	if q.Database != "db1" {
 		t.Fatalf("outer Database = %q, want db1", q.Database)
 	}
@@ -33,7 +33,7 @@ func TestApplyDefaultDBQualifiesCTEBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyDefaultDB(q, "db1")
+	applyDatabases(q, "db1", nil)
 	for name, cte := range q.CTEs {
 		for arm := cte; arm != nil; arm = arm.Union {
 			if arm.Database != "db1" {
