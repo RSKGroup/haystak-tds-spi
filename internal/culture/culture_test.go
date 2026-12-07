@@ -55,7 +55,7 @@ func TestLookupSubstitutesTheRegionCurrency(t *testing.T) {
 	}
 }
 
-func TestLookupUnknownIsInvariantAndUnsupportedFails(t *testing.T) {
+func TestLookupUnknownIsInvariantAndMalformedFails(t *testing.T) {
 	load()
 	inv := Invariant()
 	for _, tag := range []string{"xx", "ab-123", "x-private", "qq-ZZ"} {
@@ -64,15 +64,40 @@ func TestLookupUnknownIsInvariantAndUnsupportedFails(t *testing.T) {
 			t.Errorf("%s should answer the invariant data, got %v %v", tag, ok, c)
 		}
 	}
-	for _, tag := range tab.Unsupported {
-		if c, ok := Lookup(tag); ok || c != nil {
-			t.Errorf("%s has no table data and must fail", tag)
-		}
-	}
-	if len(tab.Unsupported) == 0 {
-		t.Error("the table lists no unsupported culture")
-	}
 	if _, ok := Lookup("en_US"); ok {
 		t.Error("a malformed name must fail")
+	}
+}
+
+func TestScottishGaelicIsGregorianWithGenitiveMonthNames(t *testing.T) {
+	for _, tag := range []string{"gd", "gd-GB", "gd-DJ", "gd-ER", "gd-QQ", "gd-Latn", "gd-Latn-GB", "gd-Latn-DJ", "gd-Latn-ER", "gd-Latn-QQ", "gd-XX"} {
+		c, ok := Lookup(tag)
+		if !ok {
+			t.Fatalf("%s must be found", tag)
+		}
+		if c.Names.MonthsGen[2] != "dhen Mhàrt" || c.Names.Months[2] != "Am Màrt" {
+			t.Errorf("%s names its March %q and %q", tag, c.Names.Months[2], c.Names.MonthsGen[2])
+		}
+	}
+	if c, _ := Lookup("gd-GB"); c.Cur.Sym != "£" {
+		t.Errorf("gd-GB writes %q", c.Cur.Sym)
+	}
+	if c, _ := Lookup("gd-DJ"); c.Cur.Sym != "Fdj" {
+		t.Errorf("gd-DJ writes %q", c.Cur.Sym)
+	}
+}
+
+func TestEveryCultureNameFindsItsCalendar(t *testing.T) {
+	for tag, want := range map[string]Calendar{
+		"ar": UmAlQura, "ar-SA": UmAlQura, "ar-QQ": UmAlQura, "ar-XX": UmAlQura, "ar-Arab-SA": UmAlQura, "AR-sa": UmAlQura,
+		"ar-EG": Gregorian, "ar-AE": Gregorian, "ar-DJ": Gregorian, "ar-001": Gregorian,
+		"fa": Persian, "fa-IR": Persian, "fa-AF": Persian, "prs-AF": Persian, "ps-AF": Persian, "uz-Arab-AF": Persian, "lrc-IR": Persian, "mzn-IR": Persian, "ckb-IR": Persian, "ku-Arab-IR": Persian, "fa-XX": Persian,
+		"ckb-IQ": Gregorian, "uz-Latn-UZ": Gregorian, "ps-PK": Persian,
+		"th": Buddhist, "th-TH": Buddhist, "th-US": Buddhist, "gd": Gregorian, "gd-GB": Gregorian, "en-US": Gregorian,
+	} {
+		c, ok := Lookup(tag)
+		if !ok || c.Cal != want {
+			t.Errorf("%s: calendar %v (found %v), want %v", tag, c, ok, want)
+		}
 	}
 }

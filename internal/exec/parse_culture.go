@@ -25,21 +25,30 @@ type civil struct {
 	hasClock     bool
 	offset       int
 	hasOffset    bool
+	noYear       bool
+	full         bool
 }
 
 var (
-	reParseClock   = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?`)
-	reParseDotTime = regexp.MustCompile(`^(\d{1,2})\.(\d{2})(?:\.(\d{2})(?:\.(\d{1,9}))?)?$`)
-	reParseOffset  = regexp.MustCompile(`\s*([+-]\d{1,2}(?::\d{2})?)$`)
-	reParseWord    = regexp.MustCompile(`\S+`)
-	reParseISOT    = regexp.MustCompile(`(\d)[Tt](\d)`)
-	reParseFloat   = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+	reParseClock    = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?`)
+	reParseDotTime  = regexp.MustCompile(`^(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2})(?:\.(\d{1,9}))?)?$`)
+	reParseDotRun   = regexp.MustCompile(`\d+(?:\s*\.\s*\d+)+`)
+	reParseDotOnly  = regexp.MustCompile(`^\d+(?:\s*\.\s*\d+)+(\s*\.)?$`)
+	reParseDotSplit = regexp.MustCompile(`\s*\.\s*`)
+	reParseCJKClock = regexp.MustCompile(`(\d{1,2})\s*[\x{6642}\x{65F6}](?:\s*(\d{1,2})\s*\x{5206}(?:\s*(\d{1,2})\s*\x{79D2})?)?`)
+	reParseOffset   = regexp.MustCompile(`\s*([+-])(?:(\d{1,2}):(\d{1,2})|(\d{1,4}))$`)
+	reParseWord     = regexp.MustCompile(`\S+`)
+	reParseISOT     = regexp.MustCompile(`(\d)[Tt](\d)`)
+	reParseFloat    = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
 )
 
 const (
 	monthMark   = '\x01'
 	weekdayMark = '\x02'
 	digitMark   = '\x03'
+	yearSuffix  = '\x04'
+	monthSuffix = '\x05'
+	daySuffix   = '\x06'
 	whiteSpace  = " \t\n\v\f\r"
 )
 
@@ -73,7 +82,20 @@ func longestFirst(refs []nameRef) []nameRef {
 }
 
 func matchAt(rs []rune, i int, name []rune) bool {
-	return i+len(name) <= len(rs) && strings.EqualFold(string(rs[i:i+len(name)]), string(name))
+	if i+len(name) > len(rs) {
+		return false
+	}
+	for k, r := range name {
+		if o := rs[i+k]; o != r && (noCase(o) || noCase(r) || !strings.EqualFold(string(o), string(r))) {
+			return false
+		}
+	}
+	return true
+}
+
+// noCase is whether .NET's casing tables of SQL Server 2022 do not know the letter has a case: the small Cherokee letters and the Georgian capitals, which Unicode added after them.
+func noCase(r rune) bool {
+	return r >= 0x1C90 && r <= 0x1CBF || r >= 0xAB70 && r <= 0xABBF
 }
 
 func wholeWord(rs []rune, i, n int) bool {
@@ -158,20 +180,18 @@ func atoiSafe(s string) int {
 	return n
 }
 
-// twoDigitYear is the year of a number text: a two-digit year is 2000 to 2029 or 1930 to 1999.
-func twoDigitYear(s string) int {
+// twoDigitYear is the year of a number text: a text of one or two digits is the year of the hundred that ends at the calendar's pivot (2000 to 2029 or 1930 to 1999 in the Gregorian calendar).
+func twoDigitYear(s string, c *culture.Culture) int {
 	n := atoiSafe(s)
 	if len(s) > 2 {
 		return n
 	}
-	if n <= 29 {
-		return 2000 + n
+	p := c.Cal.Pivot()
+	if y := p/100*100 + n; y <= p {
+		return y
+	} else {
+		return y - 100
 	}
-	return 1900 + n
-}
-
-func daysInMonthOf(y, m int) int {
-	return time.Date(y, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
 func first(l []string, n int) []string {
@@ -199,7 +219,10 @@ func dotClock(text string) []int {
 	return nil
 }
 
-func nowYear() int { return functions.Clock().Year() }
+func nowYear(c *culture.Culture) int {
+	y, _, _, _ := c.Cal.Fields(functions.Clock())
+	return y
+}
 
 // takeClock reads the clock and its AM or PM out of the text and returns the text without them.
 func takeClock(text string, c *culture.Culture) (string, civil, bool) {
@@ -245,14 +268,48 @@ func takeClock(text string, c *culture.Culture) (string, civil, bool) {
 	return string(rs), out, true
 }
 
+// withoutEra puts a space for each era word of the culture, as it writes it (g in a custom format) or abbreviates it, wherever it stands as a whole word and whatever its case; .NET reads the date beside it and drops the word.
+func withoutEra(rs []rune, c *culture.Culture) []rune {
+	n := c.Names
+	var words []string
+	if n.Era != "" {
+		words = append(words, n.Era)
+		if strings.EqualFold(n.Era, "A.D.") {
+			words = append(words, "AD")
+		}
+	}
+	words = append(words, n.EraAlt...)
+	clock := strings.ContainsAny(string(rs), ":"+n.TimeSep)
+	kept := words[:0]
+	for _, w := range words {
+		if !clock || !strings.EqualFold(w, n.AM) && !strings.EqualFold(w, n.PM) {
+			kept = append(kept, w)
+		}
+	}
+	return replaceNames(rs, longestFirst(refsOf(0, 1, kept)))
+}
+
 // parseCivil reads a date and a time as .NET reads them under a culture: the numbers in the order of the culture, the names of its months and days, the words its patterns put between them, the clock before or after the date with an AM or a PM, a Z or an offset.
 func parseCivil(text string, c *culture.Culture) (civil, bool) {
 	s := strings.Trim(text, whiteSpace)
 	if s == "" {
 		return civil{}, false
 	}
+	s = cjkClock(strings.TrimSpace(string(withoutEra([]rune(s), c))))
+	if c.Names.TimeSep == "." {
+		if out, ok, done := dottedText(s, c); done {
+			return out, ok
+		}
+		if !dotRunsOK(s, c) {
+			return civil{}, false
+		}
+	}
 	if out, ok := patternCivil(s, c); ok {
 		return out, true
+	}
+	cal := c.Cal
+	if reParseISOT.MatchString(s) {
+		cal = culture.Gregorian
 	}
 	s = reParseISOT.ReplaceAllString(s, "$1 $2")
 	var out civil
@@ -264,15 +321,15 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 			s, out.hasOffset = strings.TrimSpace(s[:len(s)-1]), true
 		}
 	}
-	if i := strings.Index(s, ":"); i >= 0 {
-		if m := reParseOffset.FindStringSubmatchIndex(s); m != nil && m[0] > i {
-			tz := s[m[2]:m[3]]
-			hh, mm, _ := strings.Cut(tz[1:], ":")
-			out.offset, out.hasOffset = atoiSafe(hh)*3600+atoiSafe(mm)*60, true
-			if tz[0] == '-' {
-				out.offset = -out.offset
+	if m := reParseOffset.FindStringSubmatch(s); m != nil {
+		before := s[:len(s)-len(m[0])]
+		if offsetFollows(before, c) || dateFollows(before, c) {
+			off, ok := offsetOf(m)
+			if !ok {
+				return civil{}, false
 			}
-			s = s[:m[0]]
+			out.offset, out.hasOffset = off, true
+			s = before
 		}
 	}
 	rest, clock, ok := takeClock(s, c)
@@ -281,16 +338,20 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 	}
 	out.h, out.mi, out.s, out.ns, out.hasClock = clock.h, clock.mi, clock.s, clock.ns, clock.hasClock
 	n := c.Names
-	rs := []rune(rest)
+	rs := markSuffixes([]rune(rest))
 	words := append(refsOf(weekdayMark, 7, n.Days, n.DaysAbbr), refsOf(monthMark, 12, first(n.Months, 12), first(n.MonthsGen, 12), first(n.MonthsAbbr, 12), first(n.MonthsAbbrGen, 12))...)
 	rs = replaceNames(rs, longestFirst(words))
+	rs = replaceNames(rs, englishNames())
 	rs = replaceNames(rs, longestFirst(refsOf(0, 1, patternWords(c))))
 	month, weekday, beforeMonth, strict := -1, -1, 0, false
-	var nums []string
+	var nums, gaps []string
+	roles := map[int]rune{}
+	gap := ""
 	for i := 0; i < len(rs); {
 		r := rs[i]
 		switch {
 		case r == monthMark || r == weekdayMark || r == digitMark:
+			gap = ""
 			j := i + 1
 			for j < len(rs) && rs[j] >= '0' && rs[j] <= '9' {
 				j++
@@ -308,16 +369,21 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 				weekday = idx
 			}
 			i = j
+		case r == yearSuffix || r == monthSuffix || r == daySuffix:
+			roles[len(nums)-1] = r
+			i++
 		case r >= '0' && r <= '9':
 			j := i
 			for j < len(rs) && rs[j] >= '0' && rs[j] <= '9' {
 				j++
 			}
-			nums = append(nums, string(rs[i:j]))
+			nums, gaps = append(nums, string(rs[i:j])), append(gaps, gap)
+			gap = ""
 			i = j
 		case unicode.IsLetter(r):
 			return civil{}, false
 		default:
+			gap += string(r)
 			i++
 		}
 	}
@@ -325,28 +391,54 @@ func parseCivil(text string, c *culture.Culture) (civil, bool) {
 		return civil{}, false
 	}
 	if month >= 0 || len(nums) > 0 {
-		y, mo, d, given, ok := assignDate(nums, month, c)
+		var y, mo, d int
+		var given, ok bool
+		if len(roles) > 0 && month < 0 {
+			y, mo, d, given, ok = suffixDate(nums, gaps, roles, c)
+		} else {
+			y, mo, d, given, ok = assignDate(nums, month, beforeMonth > 0, c)
+		}
 		if !ok {
 			return civil{}, false
 		}
 		if !given {
-			y = nowYear()
+			y, out.noYear = nowYear(c), true
 		}
-		if y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > daysInMonthOf(y, mo) {
+		out.full = wholeNumbers(month, len(nums), len(roles))
+		day, found := cal.Date(y, mo, d)
+		if !found || weekday >= 0 && int(day.Weekday()) != weekday {
 			return civil{}, false
 		}
-		if weekday >= 0 && int(time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC).Weekday()) != weekday {
-			return civil{}, false
-		}
-		out.y, out.mo, out.d, out.hasDate = y, mo, d, true
+		out.y, out.mo, out.d, out.hasDate = day.Year(), int(day.Month()), day.Day(), true
 	} else if weekday >= 0 || !out.hasClock {
 		return civil{}, false
 	}
 	return out, true
 }
 
+// leads is whether the letter a comes before the letter b in a pattern, outside its quoted text.
+func leads(pattern string, a, b rune) bool {
+	in := false
+	for _, r := range pattern {
+		switch {
+		case r == '\'' || r == '"':
+			in = !in
+		case !in && r == a:
+			return true
+		case !in && r == b:
+			return false
+		}
+	}
+	return false
+}
+
+// lonelyNumberIsDay is whether the one number beside a month name is the day: it is where the culture's month and day pattern puts the day on that side of the name, else the year where the year and month pattern puts the year there, else the day.
+func lonelyNumberIsDay(before bool, c *culture.Culture) bool {
+	return before == leads(c.Pat.MonthDay, 'd', 'M') || before != leads(c.Pat.YearMonth, 'y', 'M')
+}
+
 // assignDate gives the numbers of a date text, and the month a name gave (-1 for none), their year, month and day by the order of the culture; given is whether the text has a year.
-func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, given, ok bool) {
+func assignDate(nums []string, month int, before bool, c *culture.Culture) (y, mo, d int, given, ok bool) {
 	long := func(s string) bool { return len(s) >= 3 }
 	switch {
 	case month >= 0:
@@ -354,14 +446,17 @@ func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, giv
 		switch len(nums) {
 		case 1:
 			if long(nums[0]) {
-				return twoDigitYear(nums[0]), mo, 1, true, true
+				return twoDigitYear(nums[0], c), mo, 1, true, true
 			}
-			return 0, mo, atoiSafe(nums[0]), false, true
+			if lonelyNumberIsDay(before, c) {
+				return 0, mo, atoiSafe(nums[0]), false, true
+			}
+			return twoDigitYear(nums[0], c), mo, 1, true, true
 		case 2:
 			if long(nums[0]) || strings.HasPrefix(dateOrder(c), "y") && !long(nums[1]) {
-				return twoDigitYear(nums[0]), mo, atoiSafe(nums[1]), true, true
+				return twoDigitYear(nums[0], c), mo, atoiSafe(nums[1]), true, true
 			}
-			return twoDigitYear(nums[1]), mo, atoiSafe(nums[0]), true, true
+			return twoDigitYear(nums[1], c), mo, atoiSafe(nums[0]), true, true
 		}
 	case len(nums) == 3:
 		order := dateOrder(c)
@@ -369,20 +464,22 @@ func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, giv
 			order = "ymd"
 		} else if long(nums[2]) && order == "ymd" {
 			order = "mdy"
+		} else if long(nums[1]) && !long(nums[2]) {
+			order = "myd"
 		}
 		vals := map[byte]string{}
 		for i := 0; i < 3; i++ {
 			vals[order[i]] = nums[i]
 		}
-		return twoDigitYear(vals['y']), atoiSafe(vals['m']), atoiSafe(vals['d']), true, true
+		return twoDigitYear(vals['y'], c), atoiSafe(vals['m']), atoiSafe(vals['d']), true, true
 	case len(nums) == 2:
 		switch {
 		case long(nums[0]):
-			return twoDigitYear(nums[0]), atoiSafe(nums[1]), 1, true, true
+			return twoDigitYear(nums[0], c), atoiSafe(nums[1]), 1, true, true
 		case long(nums[1]):
-			return twoDigitYear(nums[1]), atoiSafe(nums[0]), 1, true, true
+			return twoDigitYear(nums[1], c), atoiSafe(nums[0]), 1, true, true
 		}
-		if strings.ReplaceAll(dateOrder(c), "y", "") == "dm" {
+		if leads(c.Pat.MonthDay, 'd', 'M') {
 			return 0, atoiSafe(nums[1]), atoiSafe(nums[0]), false, true
 		}
 		return 0, atoiSafe(nums[0]), atoiSafe(nums[1]), false, true
@@ -394,6 +491,9 @@ func assignDate(nums []string, month int, c *culture.Culture) (y, mo, d int, giv
 func parseDateText(target, s string, c *culture.Culture) (string, bool) {
 	cv, ok := parseCivil(s, c)
 	if !ok {
+		return "", false
+	}
+	if cv.hasOffset && cv.noYear && target == "DATETIMEOFFSET" {
 		return "", false
 	}
 	y, mo, d := cv.y, cv.mo, cv.d
@@ -436,11 +536,24 @@ func parseDateText(target, s string, c *culture.Culture) (string, bool) {
 }
 
 // numberBody reads the digits of a number text: the group separator where groups is set (anywhere after a digit), a fraction after dec, and where exponent is set the exponent that ends a float.
-func numberBody(t, dec, grp string, groups, exponent bool) (whole, frac, exp string, seenDec, ok bool) {
+func numberBody(t string, dec, grp, altDec, altGrp string, groups, exponent bool) (whole, frac, exp string, seenDec, ok bool) {
 	var w, f strings.Builder
 	digits := false
 	rest := t
+	take := func(a, b string) string {
+		switch {
+		case a != "" && strings.HasPrefix(rest, a):
+			return a
+		case b != "" && strings.HasPrefix(rest, b):
+			return b
+		}
+		return ""
+	}
 	for rest != "" {
+		d, g := take(dec, altDec), take(grp, altGrp)
+		if g == "" && rest[0] == ' ' && (grp == "\u00a0" || altGrp == "\u00a0") {
+			g = " "
+		}
 		switch {
 		case rest[0] >= '0' && rest[0] <= '9':
 			if seenDec {
@@ -450,13 +563,11 @@ func numberBody(t, dec, grp string, groups, exponent bool) (whole, frac, exp str
 			}
 			digits = true
 			rest = rest[1:]
-		case dec != "" && !seenDec && strings.HasPrefix(rest, dec):
+		case d != "" && !seenDec:
 			seenDec = true
-			rest = rest[len(dec):]
-		case groups && !seenDec && digits && grp != "" && strings.HasPrefix(rest, grp):
-			rest = rest[len(grp):]
-		case groups && !seenDec && digits && grp == " " && rest[0] == ' ':
-			rest = rest[1:]
+			rest = rest[len(d):]
+		case groups && !seenDec && digits && g != "":
+			rest = rest[len(g):]
 		case exponent && digits && (rest[0] == 'e' || rest[0] == 'E'):
 			exp, rest = rest, ""
 		default:
@@ -471,9 +582,10 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	t := strings.Trim(s, whiteSpace)
 	money := target == "MONEY" || target == "SMALLMONEY"
 	float := target == "FLOAT" || target == "REAL"
-	dec, grp := c.Num.Dec, c.Num.Grp
+	dec, grp, altDec, altGrp := c.Num.Dec, c.Num.Grp, "", ""
 	neg, symLead := false, false
 	if money {
+		dec, grp, altDec, altGrp = c.Cur.Dec, c.Cur.Grp, c.Num.Dec, c.Num.Grp
 		if sym := c.Cur.Sym; sym != "" && strings.Contains(t, sym) {
 			i := strings.Index(t, sym)
 			before, after := t[:i], t[i+len(sym):]
@@ -486,7 +598,9 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 				}
 			}
 			t = strings.TrimSpace(before) + strings.TrimSpace(after)
-			dec, grp = c.Cur.Dec, c.Cur.Grp
+			if symLead {
+				altDec, altGrp = "", ""
+			}
 		}
 		if strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") {
 			neg, t = true, strings.TrimSpace(t[1:len(t)-1])
@@ -515,7 +629,7 @@ func parseNumberText(target, s string, c *culture.Culture) (string, bool) {
 	if lead == "-" || trail == "-" {
 		neg = true
 	}
-	whole, frac, exp, seenDec, ok := numberBody(t, dec, grp, !float, float)
+	whole, frac, exp, seenDec, ok := numberBody(t, dec, grp, altDec, altGrp, !float, float)
 	if !ok {
 		return "", false
 	}

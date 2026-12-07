@@ -92,8 +92,13 @@ func formatMoment(m Moment, f string, c *culture.Culture) any {
 		if !ok {
 			return nil
 		}
-		if f[0] == 'r' || f[0] == 'R' {
+		switch f[0] {
+		case 'r', 'R':
 			c = &culture.Culture{Names: invariantNames, Pat: c.Pat}
+		case 'o', 'O', 's', 'u':
+			gc := *c
+			gc.Cal = culture.Gregorian
+			c = &gc
 		}
 		return orNil(customDate(mm, pat, c))
 	}
@@ -172,12 +177,24 @@ func customDate(m Moment, format string, c *culture.Culture) (string, bool) {
 	t := m.T
 	var b strings.Builder
 	n := c.Names
+	var cy, cm, cd int
+	read, inRange := false, true
+	fields := func() bool {
+		if !read {
+			read = true
+			cy, cm, cd, inRange = c.Cal.Fields(t)
+		}
+		return inRange
+	}
 	for i := 0; i < len(f); {
 		ch := f[i]
 		run := 1
 		switch ch {
 		case 'g':
 			run = repeat(f, i)
+			if !fields() {
+				return "", false
+			}
 			b.WriteString(n.Era)
 		case 'h':
 			run = repeat(f, i)
@@ -226,7 +243,10 @@ func customDate(m Moment, format string, c *culture.Culture) (string, bool) {
 			run = repeat(f, i)
 			switch {
 			case run <= 2:
-				b.WriteString(digits(t.Day(), run))
+				if !fields() {
+					return "", false
+				}
+				b.WriteString(digits(cd, run))
 			case run == 3:
 				b.WriteString(n.DaysAbbr[t.Weekday()])
 			default:
@@ -234,7 +254,10 @@ func customDate(m Moment, format string, c *culture.Culture) (string, bool) {
 			}
 		case 'M':
 			run = repeat(f, i)
-			mo := int(t.Month()) - 1
+			if !fields() {
+				return "", false
+			}
+			mo := cm - 1
 			switch {
 			case run <= 2:
 				b.WriteString(digits(mo+1, run))
@@ -253,10 +276,13 @@ func customDate(m Moment, format string, c *culture.Culture) (string, bool) {
 			}
 		case 'y':
 			run = repeat(f, i)
+			if !fields() {
+				return "", false
+			}
 			if run <= 2 {
-				b.WriteString(digits(t.Year()%100, run))
+				b.WriteString(digits(cy%100, run))
 			} else {
-				b.WriteString(digits(t.Year(), run))
+				b.WriteString(digits(cy, run))
 			}
 		case 'z':
 			run = repeat(f, i)

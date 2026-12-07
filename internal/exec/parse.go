@@ -30,7 +30,7 @@ func parseTarget(ve *tds.ValueExpr) error {
 	return &sqlError{10761, "Invalid data type " + strings.ToLower(ve.Cast) + " in function " + fn + "."}
 }
 
-// parseValue is PARSE and TRY_PARSE of v under the culture of its USING (en-US where it has none): only a text is read, a culture SQL Server has no data for is Msg 9818, a text that does not convert is Msg 9819 (NULL for TRY_PARSE), and any other value is Msg 8116.
+// parseValue is PARSE and TRY_PARSE of v under the culture of its USING (en-US where it has none): only a text is read, a malformed culture name is Msg 9818, a text that does not convert is Msg 9819 (NULL for TRY_PARSE), and any other value is Msg 8116.
 func parseValue(idx map[string]int, row []any, ve *tds.ValueExpr, v any, env *Env) (any, error) {
 	if v == nil && ve.Left.Kind == tds.ValLit {
 		return nil, parseArgument("NULL", 1)
@@ -87,10 +87,10 @@ const ParseSmalldateMessage = "A .NET Framework error occurred during statement 
 
 var errParseSmalldate = &sqlError{6521, ParseSmalldateMessage}
 
-// ParsePastSmallDate says the text a PARSE read for a smalldatetime is a date outside the type.
+// ParsePastSmallDate says the text a PARSE read for a smalldatetime is a date outside the type but inside a datetime's range (before 1753 SQL Server's own cast fails and PARSE is error 9819, TRY_PARSE NULL).
 func ParsePastSmallDate(text string) bool {
 	d, ok := sqlvalue.ParseDate(text, sqlvalue.NoStyle)
-	return ok && pastDateRange(d, "SMALLDATETIME")
+	return ok && d.Year() >= 1753 && pastDateRange(d, "SMALLDATETIME")
 }
 
 // ParseTarget says PARSE reads a text as the type (its base name in any case).

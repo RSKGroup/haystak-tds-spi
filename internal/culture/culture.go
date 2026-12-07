@@ -7,7 +7,6 @@ package culture
 import (
 	_ "embed"
 	"encoding/json"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -34,7 +33,7 @@ type Amount struct {
 	Negate string `json:"neg"`
 }
 
-// Names is what a culture calls the months and the days, its AM and PM, its separators and its era.
+// Names is what a culture calls the months and the days, its AM and PM, its separators and its era (EraAlt are other spellings of it that a text may use); Cal names its calendar where it is not the Gregorian one (the months are the months of that calendar).
 type Names struct {
 	Months        []string `json:"months"`
 	MonthsAbbr    []string `json:"monthsAbbr"`
@@ -47,6 +46,8 @@ type Names struct {
 	DateSep       string   `json:"dateSep"`
 	TimeSep       string   `json:"timeSep"`
 	Era           string   `json:"era"`
+	EraAlt        []string `json:"eraAlt,omitempty"`
+	Cal           string   `json:"cal"`
 }
 
 // Patterns are the standard date and time patterns of a culture, in .NET's custom format language.
@@ -67,19 +68,19 @@ type Culture struct {
 	Pct   Amount
 	Names Names
 	Pat   Patterns
+	Cal   Calendar
 }
 
 type table struct {
-	Num         []Numbers         `json:"num"`
-	Cur         []Amount          `json:"cur"`
-	Pct         []Amount          `json:"pct"`
-	Names       []Names           `json:"names"`
-	Pat         []Patterns        `json:"pat"`
-	Cultures    map[string][5]int `json:"cultures"`
-	Fake        map[string][5]int `json:"fake"`
-	Regions     map[string]string `json:"regions"`
-	Invariant   [5]int            `json:"invariant"`
-	Unsupported []string          `json:"unsupported"`
+	Num       []Numbers         `json:"num"`
+	Cur       []Amount          `json:"cur"`
+	Pct       []Amount          `json:"pct"`
+	Names     []Names           `json:"names"`
+	Pat       []Patterns        `json:"pat"`
+	Cultures  map[string][5]int `json:"cultures"`
+	Fake      map[string][5]int `json:"fake"`
+	Regions   map[string]string `json:"regions"`
+	Invariant [5]int            `json:"invariant"`
 }
 
 //go:embed cultures.json
@@ -100,7 +101,7 @@ func load() {
 }
 
 func build(name string, ix [5]int) *Culture {
-	return &Culture{Name: name, Num: tab.Num[ix[0]], Cur: tab.Cur[ix[1]], Pct: tab.Pct[ix[2]], Names: tab.Names[ix[3]], Pat: tab.Pat[ix[4]]}
+	return &Culture{Name: name, Num: tab.Num[ix[0]], Cur: tab.Cur[ix[1]], Pct: tab.Pct[ix[2]], Names: tab.Names[ix[3]], Pat: tab.Pat[ix[4]], Cal: calendarOf(tab.Names[ix[3]].Cal)}
 }
 
 // Invariant is the culture of a name the table has no data for, which SQL Server answers with its invariant data.
@@ -170,7 +171,7 @@ func WellFormed(tag string) bool {
 	return len(rest[0]) == 1 && isLetters(rest[0]) && len(rest) > 1
 }
 
-// Lookup is the culture of a tag: the longest prefix of it the table holds, else the invariant data; ok is false for a name SQL Server refuses (error 9818) and for a culture whose calendar the table does not hold.
+// Lookup is the culture of a tag: the longest prefix of it the table holds, else the invariant data; ok is false for a name SQL Server refuses (error 9818): one that is not well formed.
 func Lookup(tag string) (*Culture, bool) {
 	load()
 	if !WellFormed(tag) {
@@ -198,9 +199,6 @@ func lookup(key string) (*Culture, bool) {
 	parts := strings.Split(key, "-")
 	for n := len(parts); n > 0; n-- {
 		k := strings.Join(parts[:n], "-")
-		if slices.Contains(tab.Unsupported, k) {
-			return nil, false
-		}
 		if ix, found := tab.Cultures[k]; found {
 			return build(k, ix), true
 		}
