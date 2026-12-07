@@ -212,11 +212,16 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 		if !ok {
 			return nil, p.syntaxNear()
 		}
-		typ, err := p.typeName()
-		if err != nil {
-			return nil, err
+		colDef := catalog.Column{Name: col, Type: sqlTypeToKind("")}
+		if p.isKeyword("AS") {
+			p.next()
+		} else {
+			typ, err := p.typeName()
+			if err != nil {
+				return nil, err
+			}
+			colDef.Type = sqlTypeToKind(typ)
 		}
-		colDef := catalog.Column{Name: col, Type: sqlTypeToKind(typ)}
 		p.parseColumnConstraints(&colDef)
 		t.Columns = append(t.Columns, colDef)
 		if p.peek().kind == tComma {

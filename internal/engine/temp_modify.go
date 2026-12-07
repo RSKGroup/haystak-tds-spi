@@ -73,6 +73,8 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 			return true, 0, &numberedError{207, "Invalid column name '" + bare + "'."}
 		case t.cols[at].Identity:
 			return true, 0, &numberedError{8102, "Cannot update identity column '" + t.cols[at].Name + "'."}
+		case t.isComputed(at):
+			return true, 0, t.computedRefused([]string{bare})
 		}
 		switch {
 		case op != "":

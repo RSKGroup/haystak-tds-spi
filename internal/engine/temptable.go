@@ -27,15 +27,18 @@ type tempTable struct {
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
 	next  []int64  // the value the next row takes in each identity column
 	step  []int64  // the increment of each identity column
-	rows  [][]any
+	// computed is the expression of each computed column, "" for the others; nil for a table with none.
+	computed []string
+	rows     [][]any
 }
 
 // tempDef is the columns of a CREATE TABLE as written.
 type tempDef struct {
-	cols  []catalog.Column
-	decls []string
-	seed  []int64
-	step  []int64
+	cols     []catalog.Column
+	decls    []string
+	seed     []int64
+	step     []int64
+	computed []string
 }
 
 // tempStore holds #temp tables for the life of a batch; it rides in ctx so every statement shares it.
@@ -68,6 +71,7 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: s.made, cols: append([]catalog.Column(nil), t.Columns...)}
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+		nt.computed = def.computed
 	}
 	s.tables[normTemp(t.Name)] = nt
 }
@@ -89,6 +93,9 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 	t, ok := s.get(name)
 	if !ok {
 		return 0, exec.InvalidObjectError(name)
+	}
+	if err := t.computedRefused(cols); err != nil {
+		return 0, err
 	}
 	built := make([][]any, len(rows))
 	for i, row := range rows {
@@ -130,8 +137,8 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 func (t *tempTable) omitted(cols []string, given int) []bool {
 	out := make([]bool, len(t.cols))
 	if len(cols) == 0 {
-		for i := given; i < len(out); i++ {
-			out[i] = true
+		for i, k := range t.insertable() {
+			out[k] = i >= given
 		}
 		return out
 	}
@@ -169,7 +176,11 @@ func (t *tempTable) defaultValue(ctx context.Context, b tds.Backend, k int) (any
 func (t *tempTable) mapRow(cols []string, row []any) []any {
 	out := make([]any, len(t.cols))
 	if len(cols) == 0 {
-		copy(out, row)
+		for i, k := range t.insertable() {
+			if i < len(row) {
+				out[k] = row[i]
+			}
+		}
 		return out
 	}
 	pos := map[string]int{}
@@ -400,6 +411,9 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)
 	}
+	if err := t.fillComputed(ctx, b, q, cols, data); err != nil {
+		return nil, err
+	}
 	cols, data = withRowPosColumn(ctx, q.Table, cols, data)
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
@@ -478,11 +492,7 @@ func (t *tempTable) targets(cols []string) []int {
 		return nil
 	}
 	if len(cols) == 0 {
-		out := make([]int, len(t.cols))
-		for i := range out {
-			out[i] = i
-		}
-		return out
+		return t.insertable()
 	}
 	var out []int
 	for _, c := range cols {
@@ -536,6 +546,15 @@ func tempColumns(sql string) (*tempDef, bool) {
 			continue
 		}
 		word, tail := firstToken(strings.TrimSpace(rest))
+		if strings.EqualFold(word, "AS") {
+			expr := computedExpr(strings.TrimSpace(tail))
+			def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
+			def.decls = append(def.decls, "")
+			def.seed = append(def.seed, 1)
+			def.step = append(def.step, 1)
+			def.computed = append(def.computed, expr)
+			continue
+		}
 		decl := strings.Trim(word, "[]")
 		tail = strings.TrimSpace(tail)
 		if strings.HasPrefix(tail, "(") {
@@ -547,7 +566,7 @@ func tempColumns(sql string) (*tempDef, bool) {
 			tail = tail[e+1:]
 		}
 		typ := systypes.FromDeclared(decl)
-		if typ.Kind == types.Unknown || strings.EqualFold(decl, "AS") {
+		if typ.Kind == types.Unknown {
 			return nil, false
 		}
 		if strings.Contains(decl, "(") && typ.Kind == types.Time {
@@ -559,6 +578,7 @@ func tempColumns(sql string) (*tempDef, bool) {
 		def.decls = append(def.decls, castable(decl))
 		def.seed = append(def.seed, o.seed)
 		def.step = append(def.step, o.step)
+		def.computed = append(def.computed, "")
 	}
 	return def, len(def.cols) > 0
 }

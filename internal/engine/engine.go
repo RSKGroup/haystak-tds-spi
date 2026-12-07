@@ -50,6 +50,9 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 			t := stmt.CreateTable
 			def, ok := tempColumns(sql)
 			if ok {
+				if err := def.typeComputed(ctx, b); err != nil {
+					return 0, true, err
+				}
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
 			s.create(t, def)
@@ -162,6 +165,7 @@ func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, erro
 	if describing(ctx) {
 		ctx = context.WithValue(ctx, probeKey{}, true)
 	}
+	ctx = context.WithValue(ctx, statementQueryKey{}, q)
 	ctx = withRecursion(ctx, q.MaxRecursion)
 	if on, _ := ctx.Value(streamKey{}).(bool); on {
 		ctx = context.WithValue(ctx, topKey{}, q)
