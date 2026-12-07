@@ -754,7 +754,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 			case c == '_':
 				matched, pi = true, pi+1
 			case c == '[':
-				if in, n := likeClass(pat[pi:], str[si], esc); n > 0 {
+				if in, n := likeClass(pat[pi:], str[si], esc, exact); n > 0 {
 					matched, pi = in, pi+n
 				} else {
 					matched, pi = str[si] == '[', pi+1
@@ -780,7 +780,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 }
 
 // likeClass matches c against the [set] opening p (n its length, 0 if unclosed); esc makes ^ - ] plain members.
-func likeClass(p []rune, c rune, esc rune) (in bool, n int) {
+func likeClass(p []rune, c rune, esc rune, exact bool) (in bool, n int) {
 	i := 1
 	neg := i < len(p) && p[i] == '^'
 	if neg {
@@ -803,13 +803,21 @@ func likeClass(p []rune, c rune, esc rune) (in bool, n int) {
 	}
 	for k := 0; k < len(set); k++ {
 		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] {
-			in = in || (c >= set[k] && c <= set[k+2])
+			in = in || inRange(c, set[k], set[k+2], exact)
 			k += 2
 			continue
 		}
 		in = in || set[k] == c
 	}
 	return in != neg, i + 1
+}
+
+// inRange is whether c lies from lo to hi: by code point for an exact collation, otherwise in the order of the default collation.
+func inRange(c, lo, hi rune, exact bool) bool {
+	if exact {
+		return c >= lo && c <= hi
+	}
+	return fold.CompareRune(c, lo) >= 0 && fold.CompareRune(c, hi) <= 0
 }
 
 func satisfies(op tds.Op, c int) bool {

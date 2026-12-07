@@ -17,14 +17,12 @@ func lower(c byte) byte {
 	return c
 }
 
+// Key is s as it equals: each letter read as the one its capital shares a place with, so two strings SQL Server finds equal (apart from trailing spaces) have one key.
 func Key(s string) string {
 	for i := 0; i < len(s); i++ {
-		if 'A' <= s[i] && s[i] <= 'Z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				b[j] = lower(b[j])
-			}
-			return string(b)
+		c := s[i]
+		if c >= 0x80 || 'A' <= c && c <= 'Z' {
+			return keyFrom(s, i)
 		}
 	}
 	return s
@@ -33,26 +31,13 @@ func Key(s string) string {
 // Pad drops trailing spaces: SQL Server compares and groups strings as if the shorter were space-padded.
 func Pad(s string) string { return strings.TrimRight(s, " ") }
 
-// Compare orders a and b as strings.Compare(Key(Pad(a)), Key(Pad(b))) without allocating.
+// Compare orders a and b as SQL Server does under SQL_Latin1_General_CP1_CI_AS for a varchar: by the weight of each character (punctuation, digits, then letters, an accented letter inside its base letter), the shorter text padded with spaces, then by accents.
 func Compare(a, b string) int {
-	a, b = Pad(a), Pad(b)
-	n := min(len(a), len(b))
-	for i := 0; i < n; i++ {
-		ca, cb := lower(a[i]), lower(b[i])
-		if ca != cb {
-			if ca < cb {
-				return -1
-			}
-			return 1
-		}
+	if c, ok := compareASCII(a, b); ok {
+		return c
 	}
-	switch {
-	case len(a) < len(b):
-		return -1
-	case len(a) > len(b):
-		return 1
-	}
-	return 0
+	var ba, bb [32]elem
+	return compareElems(elemsOf(a, ba[:0]), elemsOf(b, bb[:0]))
 }
 
 func Equal(a, b string) bool { return Compare(a, b) == 0 }

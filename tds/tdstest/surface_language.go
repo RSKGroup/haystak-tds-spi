@@ -14,7 +14,7 @@ var languageCases = []Case{
 	{Name: "lang/nested-call", SQL: "SELECT UPPER(LEFT('abcdef',3))", Want: []any{"ABC"}},
 	{Name: "lang/column-alias", SQL: "SELECT 7 AS n", Want: []any{7}},
 	{Name: "lang/ci-equal", SQL: "SELECT CASE WHEN 'Smith' = 'SMITH' THEN 1 ELSE 0 END", Want: []any{1}},
-	{Name: "lang/ci-ascii-only", SQL: "SELECT CASE WHEN N'Émile' = N'émile' THEN 1 ELSE 0 END", Want: []any{0}},
+	{Name: "lang/ci-accented-capital", SQL: "SELECT CASE WHEN N'Émile' = N'émile' THEN 1 ELSE 0 END", Want: []any{1}},
 	{Name: "lang/ci-in", SQL: "SELECT CASE WHEN 'x' IN ('X', 'Y') THEN 1 ELSE 0 END", Want: []any{1}},
 	{Name: "lang/ci-between", SQL: "SELECT CASE WHEN 'M' BETWEEN 'a' AND 'z' THEN 1 ELSE 0 END", Want: []any{1}},
 	{Name: "lang/ci-like", SQL: "SELECT CASE WHEN 'ABC' LIKE 'a_c' THEN 1 ELSE 0 END", Want: []any{1}},

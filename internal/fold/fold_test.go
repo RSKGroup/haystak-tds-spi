@@ -4,11 +4,11 @@
 package fold
 
 import (
-	"strings"
 	"testing"
 )
 
-func TestEqualASCIIOnly(t *testing.T) {
+// Each answer is SQL Server 2022's for two varchar literals under the default collation.
+func TestEqualAsSQLServerDoes(t *testing.T) {
 	cases := []struct {
 		a, b string
 		want bool
@@ -16,14 +16,16 @@ func TestEqualASCIIOnly(t *testing.T) {
 		{"Smith", "SMITH", true},
 		{"smith", "Smith", true},
 		{"", "", true},
-		{"Émile", "émile", false},
+		{"Émile", "émile", true},
 		{"Émile", "ÉMILE", true},
 		{"straße", "STRASSE", false},
-		{"ǅ", "ǆ", false},
-		{"K", "K", false},
 		{"@", "`", false},
 		{"[", "{", false},
 		{"Smith", "Smit", false},
+		{"a", "a  ", true},
+		{"Æ", "æ", true},
+		{"ae", "æ", false},
+		{"e", "é", false},
 	}
 	for _, c := range cases {
 		if got := Equal(c.a, c.b); got != c.want {
@@ -32,22 +34,40 @@ func TestEqualASCIIOnly(t *testing.T) {
 	}
 }
 
-func TestCompareMatchesKey(t *testing.T) {
-	vals := []string{"", "a", "A", "_", "Z", "z", "[", "`", "{", "ab", "AB", "aB", "Émile", "émile", "e", "abc", "ABD"}
-	for _, a := range vals {
-		for _, b := range vals {
-			if got, want := Compare(a, b), strings.Compare(Key(a), Key(b)); got != want {
-				t.Errorf("Compare(%q, %q) = %d, want %d", a, b, got, want)
-			}
+func TestCompareAsSQLServerDoes(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"a\x03", "a", -1},
+		{"_", "a", -1},
+		{"_", "A", -1},
+		{"[", "1", -1},
+		{"{", "z", -1},
+		{"é", "f", -1},
+		{"é", "e", 1},
+		{"Z", "é", 1},
+	}
+	for _, c := range cases {
+		if got := Compare(c.a, c.b); got != c.want {
+			t.Errorf("Compare(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
 		}
 	}
-	if Compare("_", "a") >= 0 || Compare("_", "A") >= 0 {
-		t.Errorf("underscore must sort before letters of either case")
+}
+
+func TestCompareMatchesKey(t *testing.T) {
+	vals := []string{"", "a", "A", "_", "Z", "z", "[", "`", "{", "ab", "AB", "aB", "Émile", "émile", "e", "é", "abc", "ABD", "ǅ", "ǆ", "Ωmega", "ωmega"}
+	for _, a := range vals {
+		for _, b := range vals {
+			if got, want := Compare(a, b) == 0, Key(Pad(a)) == Key(Pad(b)); got != want {
+				t.Errorf("Compare(%q, %q) = 0 is %v, Key says %v", a, b, got, want)
+			}
+		}
 	}
 }
 
 func TestKey(t *testing.T) {
-	if got := Key("HeLLo Émile"); got != "hello Émile" {
+	if got := Key("HeLLo Émile"); got != "hello émile" {
 		t.Errorf("Key = %q", got)
 	}
 	if got := Key("already"); got != "already" {
