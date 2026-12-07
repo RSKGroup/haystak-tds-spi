@@ -112,7 +112,16 @@ func exprHasAggCall(e *tds.Expr) bool {
 // bindAggregates copies ve with every aggregate call replaced by its value over group, leaving an
 // ordinary expression the row evaluator can finish. An aggregate over an expression evaluates it per row.
 func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *Env) (*tds.ValueExpr, error) {
-	if ve == nil || ve.Kind == tds.ValSubquery {
+	if ve != nil && ve.Kind == tds.ValSubquery {
+		sub, err := bindGroupSub(ve.Sub, idx, group, env)
+		if err != nil || sub == ve.Sub {
+			return ve, err
+		}
+		out := *ve
+		out.Sub = sub
+		return &out, nil
+	}
+	if ve == nil {
 		return ve, nil
 	}
 	if lit, ok := env.groupSet().bind(ve); ok {
@@ -233,6 +242,9 @@ func bindAggExpr(e *tds.Expr, idx map[string]int, group [][]any, env *Env) (*tds
 	}
 	if e.Pred != nil {
 		pred := *e.Pred
+		if pred.Sub, err = bindGroupSub(e.Pred.Sub, idx, group, env); err != nil {
+			return nil, err
+		}
 		if pred.LeftExpr, err = bindAggregates(e.Pred.LeftExpr, idx, group, env); err != nil {
 			return nil, err
 		}
@@ -588,7 +600,11 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			return truthFalse, errNoSubRunner
 		}
 		scope, row := aggScope(origIdx, group, outIdx, outRow)
-		rows, err := exists(row, scope, nil, p.Sub)
+		sub, err := bindGroupSub(p.Sub, origIdx, group, env)
+		if err != nil {
+			return truthFalse, err
+		}
+		rows, err := exists(row, scope, nil, sub)
 		if err != nil {
 			return truthFalse, err
 		}
@@ -619,7 +635,12 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		return nullTruth(p.Op, v), nil
 	case tds.OpIn, tds.OpAny, tds.OpAll:
 		scope, row := aggScope(origIdx, group, outIdx, outRow)
-		set, err := subValues(scope, row, nil, p, env)
+		bound := *p
+		var err error
+		if bound.Sub, err = bindGroupSub(p.Sub, origIdx, group, env); err != nil {
+			return truthFalse, err
+		}
+		set, err := subValues(scope, row, nil, &bound, env)
 		if err != nil {
 			return truthFalse, err
 		}

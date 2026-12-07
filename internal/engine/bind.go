@@ -6,6 +6,7 @@ package engine
 import (
 	"strings"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -18,6 +19,8 @@ type binder struct {
 	note    func(*tds.ValueExpr, string)             // told which enclosing column each bound literal stands for; nil leaves it unsaid
 	own     func(*tds.Query) (map[string]bool, bool) // the lower-cased names of the columns a query's own sources carry; nil leaves a bare name of a sub-select with a FROM to its own sources
 	levels  []*tds.Query                             // the queries with sources of their own between the root of this binding and the name read, whose sources shadow an enclosing column
+	group   func(*tds.ValueExpr) *tds.ValueExpr      // set: only the aggregate calls over columns of the enclosing query alone are bound, to what group makes of the call, and no column is
+	seen    func(string)                             // with group: told each column of the enclosing query that is read outside such a call
 }
 
 func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
@@ -95,6 +98,17 @@ func withSources(local map[string]bool, q *tds.Query) map[string]bool {
 }
 
 func (b binder) lookup(col string, local map[string]bool) (any, bool) {
+	if b.group != nil {
+		if _, ok := b.outer(col, local); ok && b.seen != nil {
+			b.seen(col)
+		}
+		return nil, false
+	}
+	return b.outer(col, local)
+}
+
+// outer is lookup where the column is one of the enclosing query.
+func (b binder) outer(col string, local map[string]bool) (any, bool) {
 	q := qualifierOf(col)
 	if q != "" {
 		if local[strings.ToLower(q)] {
@@ -275,6 +289,9 @@ func (b binder) val(ve *tds.ValueExpr, local map[string]bool) *tds.ValueExpr {
 	if ve == nil || ve.Kind == tds.ValLit {
 		return ve
 	}
+	if b.group != nil && b.groupCall(ve, local) {
+		return b.group(ve)
+	}
 	if ve.Kind == tds.ValCol {
 		if v, ok := b.lookup(ve.Col, local); ok {
 			return b.lit(ve.Col, v)
@@ -454,4 +471,50 @@ func colIndex(idx map[string]int, col string) (int, bool) {
 		return colIndex(idx, q[strings.LastIndex(q, ".")+1:]+col[len(q):])
 	}
 	return 0, false
+}
+
+// groupCall is whether ve is an aggregate call that reads columns of the enclosing query and no other: SQL Server runs it over the enclosing query's group.
+func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
+	if !exec.IsAggCall(ve) {
+		return false
+	}
+	n := 0
+	ok := true
+	var walk func(*tds.ValueExpr)
+	walk = func(v *tds.ValueExpr) {
+		if v == nil || !ok {
+			return
+		}
+		switch {
+		case v.Kind == tds.ValCol:
+			n++
+			_, found := b.outer(v.Col, local)
+			ok = ok && found
+		case v.Kind == tds.ValSubquery, v.Kind == tds.ValWindow:
+			ok = false
+		}
+		for _, c := range append([]*tds.ValueExpr{v.Left, v.Right, v.Operand, v.Else}, v.Args...) {
+			walk(c)
+		}
+		for _, w := range v.Whens {
+			for _, col := range exprCols(w.Cond) {
+				n++
+				_, found := b.outer(col, local)
+				ok = ok && found
+			}
+			walk(w.Match)
+			walk(w.Result)
+		}
+	}
+	for _, a := range ve.Args {
+		walk(a)
+	}
+	for _, o := range ve.AggOrder {
+		if o.Expr != nil {
+			walk(o.Expr)
+		} else if o.Column != "" {
+			walk(&tds.ValueExpr{Kind: tds.ValCol, Col: o.Column})
+		}
+	}
+	return ok && n > 0
 }

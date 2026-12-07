@@ -767,6 +767,8 @@ func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec
 	env.Stream = ctx.Value(topKey{}) == q
 	env.Exists = makeExistsFn(ctx, b, q, joined)
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
+	env.GroupSub = makeGroupSubFn(ctx, b, q, joined)
+	env.OuterRefs = makeOuterRefsFn(ctx, b, q, joined)
 	return env
 }
 
@@ -911,6 +913,45 @@ func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals 
 		return exec.OneColumnError()
 	}
 	return nil
+}
+
+// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them (1521).
+func makeOuterRefsFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.OuterRefsFn {
+	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
+	return func(sub *tds.Query, idx map[string]int) []string {
+		width := 0
+		for _, i := range idx {
+			width = max(width, i+1)
+		}
+		var refs []string
+		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr { return call }, seen: func(col string) { refs = append(refs, col) }}.query(sub, nil)
+		return refs
+	}
+}
+
+// makeGroupSubFn binds, in a sub-select of a grouped statement's HAVING or select list, the aggregates over the statement's own columns to the group (1521).
+func makeGroupSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.GroupSubFn {
+	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
+	return func(sub *tds.Query, idx map[string]int, value func(*tds.ValueExpr) (*tds.ValueExpr, error)) (*tds.Query, error) {
+		width := 0
+		for _, i := range idx {
+			width = max(width, i+1)
+		}
+		var first error
+		bound := binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr {
+			v, err := value(call)
+			if err != nil {
+				if first == nil {
+					first = err
+				}
+				return call
+			}
+			return v
+		}}.query(sub, nil)
+		return bound, first
+	}
 }
 
 // makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.

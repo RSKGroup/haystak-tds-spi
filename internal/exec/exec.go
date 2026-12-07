@@ -482,6 +482,8 @@ type Env struct {
 	Sub        SubFn
 	Exists     SubFn // the runner of an EXISTS sub-select, which SQL Server answers without computing its select list; nil runs it as Sub
 	SubType    SubTypeFn
+	OuterRefs  OuterRefsFn // the columns of the grouped statement a sub-select of its HAVING or select list reads outside an aggregate of them; nil finds none
+	GroupSub   GroupSubFn  // binds the aggregates of the grouped statement's own columns in a sub-select of its HAVING or select list; nil leaves them to the sub-select
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)
