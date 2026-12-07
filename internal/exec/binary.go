@@ -675,11 +675,8 @@ func binarySmalldatetimeOp(op string, bin []byte, binLeft bool, t time.Time) (an
 	return out, nil
 }
 
-// binarySubstring is SUBSTRING of a binary: the bytes from start (1 is the first) for length, cut to what there is; a length below 0 is error 536.
-func binarySubstring(b []byte, start, length int64) ([]byte, error) {
-	if length < 0 {
-		return nil, &sqlError{536, "Invalid length parameter passed to the substring function."}
-	}
+// binarySubstring is SUBSTRING of a binary: the bytes from start (1 is the first) for length, cut to what there is; the caller has refused a length below 0.
+func binarySubstring(b []byte, start, length int64) []byte {
 	from, to := start, start+length
 	if from < 1 {
 		from = 1
@@ -688,9 +685,9 @@ func binarySubstring(b []byte, start, length int64) ([]byte, error) {
 		to = int64(len(b)) + 1
 	}
 	if to <= from {
-		return []byte{}, nil
+		return []byte{}
 	}
-	return append([]byte(nil), b[from-1:to-1]...), nil
+	return append([]byte(nil), b[from-1:to-1]...)
 }
 
 // binaryTextArgError is error 8116 for a binary in a place SQL Server takes no binary: the first argument of STRING_ESCAPE and the second of PATINDEX.
@@ -737,8 +734,7 @@ func binaryFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 	if args[1] == nil || args[2] == nil || !sok || !lok {
 		return nil, true, nil
 	}
-	out, err := binarySubstring(b, start, length)
-	return out, true, err
+	return binarySubstring(b, start, length), true, nil
 }
 
 // binarySubstringType is the type of SUBSTRING of a binary: a varbinary as long as the length asked for when that is a literal and shorter than the binary, at least 1, else as long as the binary.

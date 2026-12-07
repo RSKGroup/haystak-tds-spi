@@ -491,6 +491,8 @@ type Env struct {
 	Sub        SubFn
 	Exists     SubFn // the runner of an EXISTS sub-select, which SQL Server answers without computing its select list; nil runs it as Sub
 	SubType    SubTypeFn
+	OuterRefs  OuterRefsFn // the columns of the grouped statement a sub-select of its HAVING or select list reads outside an aggregate of them; nil finds none
+	GroupSub   GroupSubFn  // binds the aggregates of the grouped statement's own columns in a sub-select of its HAVING or select list; nil leaves them to the sub-select
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)
@@ -523,6 +525,8 @@ type Env struct {
 	Stream bool // the statement the client sent: its rows are answered up to the row that fails, where a query nested in it answers the error alone
 
 	ArithNull bool // the session has ARITHABORT and ANSI_WARNINGS OFF: a divide by zero or an overflow is NULL, not an error
+
+	gset *groupSet // the grouping set the group row being read stands for, which GROUPING and a rolled-up GROUP BY expression read
 }
 
 // errNoSubRunner is a sub-select that reached the evaluator with nothing to run it, which would otherwise read as no rows.

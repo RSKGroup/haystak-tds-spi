@@ -110,7 +110,7 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 			continue
 		}
 		u := strings.ToUpper(w.text)
-		hint := u == "WITH" && w.parenAfter // a table hint, WITH (NOLOCK), not a new statement
+		hint := u == "WITH" && (w.parenAfter || groupModifier(ws, k)) // a table hint, WITH (NOLOCK), or the WITH ROLLUP of a GROUP BY, not a new statement
 		switch lead {
 		case "CREATE", "ALTER":
 			return len(s) // a routine body runs to the end of its batch
@@ -174,6 +174,18 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 		}
 	}
 	return len(s)
+}
+
+// groupModifier is whether ws[k] is the WITH of GROUP BY ... WITH ROLLUP or WITH CUBE; a CTE named rollup or cube is followed by AS.
+func groupModifier(ws []word, k int) bool {
+	if k+1 >= len(ws) {
+		return false
+	}
+	next := strings.ToUpper(ws[k+1].text)
+	if next != "ROLLUP" && next != "CUBE" {
+		return false
+	}
+	return k+2 >= len(ws) || !strings.EqualFold(ws[k+2].text, "AS")
 }
 
 // operandWord is a word that SQL Server follows with an operand, so a SELECT after it is not a new statement.

@@ -256,6 +256,17 @@ func addFraction(t time.Time, part string, n int64, scale int) (time.Time, bool)
 	return t.Add(time.Duration(rounded * 100)), true
 }
 
+// dateAddText reads a text date of DATEADD as SQL Server does, as a datetime: error 241 or 242 for a text none holds, and the 1/300 s ticks of its type.
+func dateAddText(ve *tds.ValueExpr, args []any, env *Env) error {
+	text, isText := args[2].(string)
+	if !isText {
+		return nil
+	}
+	out, err := castDate(&tds.ValueExpr{Kind: tds.ValCast, Cast: "DATETIME", Left: ve.Args[2]}, text, 0, env)
+	args[2] = out
+	return err
+}
+
 // dateAddResult gives the result of DATEADD the range and the rounding of its type: a datetime is kept in 1/300 s ticks and a smalldatetime in minutes, a datetime2 and a datetimeoffset in their own scale, and a result outside the type is error 517.
 func dateAddResult(ve *tds.ValueExpr, args []any, out any, env *Env) (any, error) {
 	fn, at, ok := datePartCall(ve)
@@ -264,10 +275,13 @@ func dateAddResult(ve *tds.ValueExpr, args []any, out any, env *Env) (any, error
 	}
 	date, isTime := args[2].(time.Time)
 	typ := exprType(ve.Args[at], env.srcCols, env.srcIdx)
+	name, _ := temporalType(ve.Args[at], env)
+	if typ.Kind == types.String {
+		typ, name = types.Type{Kind: types.Time}, "datetime"
+	}
 	if !isTime || typ.Kind != types.Time {
 		return out, nil
 	}
-	name, _ := temporalType(ve.Args[at], env)
 	spelling, _ := ve.Args[0].Lit.(string)
 	part, _ := sqlvalue.DatePartName(spelling)
 	result, isResult := out.(time.Time)

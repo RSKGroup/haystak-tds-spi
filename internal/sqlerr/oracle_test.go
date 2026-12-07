@@ -1,7 +1,9 @@
 // Copyright 2026 RSKGroup, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-package server
+package sqlerr
+
+import "testing"
 
 // Each row is an error SQL Server 2022 raised, with the class and state it sent.
 var oracleErrors = []struct {
@@ -107,6 +109,8 @@ var oracleErrors = []struct {
 	{536, "Invalid length parameter passed to the left function.", 16, 6},
 	{536, "Invalid length parameter passed to the right function.", 16, 6},
 	{536, "Invalid length parameter passed to the substring function.", 16, 8},
+	{536, "Invalid length parameter passed to the RIGHT function.", 16, 2},
+	{537, "Invalid length parameter passed to the LEFT or SUBSTRING function.", 16, 2},
 	{1001, "Line 1: Length or precision specification 0 is invalid.", 15, 1},
 	{1007, "The number '999999999999999999999999999999999999999' is out of the range for numeric representation (maximum precision 38).", 15, 1},
 	{1011, "The correlation name 'x' is specified multiple times in a FROM clause.", 16, 1},
@@ -273,6 +277,7 @@ var oracleErrors = []struct {
 	{9810, "The datepart year is not supported by date function datetrunc for data type time.", 16, 10},
 	{9818, "The culture parameter '' provided in the function call is not supported.", 16, 1},
 	{9819, "Error converting string value 'abc' into data type bigint using culture ''.", 16, 1},
+	{10702, "The WITH CUBE and WITH ROLLUP options are not permitted with a ROLLUP, CUBE, or GROUPING SETS specification.", 15, 1},
 	{10742, "The offset specified in a OFFSET clause may not be negative.", 15, 1},
 	{10743, "The number of rows provided for a OFFSET clause must be an integer.", 15, 1},
 	{10752, "The function 'ROW_NUMBER' may not have a window frame.", 15, 3},
@@ -280,4 +285,18 @@ var oracleErrors = []struct {
 	{10758, "The function 'PERCENTILE_CONT' may not have ORDER BY in OVER clause.", 15, 1},
 	{10759, "Use of DISTINCT is not allowed with the OVER clause.", 15, 1},
 	{10761, "Invalid data type bit in function PARSE.", 15, 2},
+	{117, "The object name 'a.b.c.d' contains more than the maximum number of prefixes. The maximum is 2.", 15, 1},
+	{166, "'DROP VIEW' does not allow specifying the database name as a prefix to the object name.", 15, 1},
+	{3701, "Cannot drop the table 'nosuchx', because it does not exist or you do not have permission.", 11, 5},
+	{3705, "Cannot use DROP VIEW with 'D' because 'D' is a table. Use DROP TABLE.", 16, 1},
+}
+
+// The class and the state of an error are the ones SQL Server 2022 sent with the same number and text.
+func TestAnErrorGoesOutUnderTheClassAndStateSQLServerGivesIt(t *testing.T) {
+	for _, c := range oracleErrors {
+		class, state := ClassState(nil, c.number, c.msg)
+		if class != c.class || state != c.state {
+			t.Errorf("Msg %d %q: class %d state %d, want class %d state %d", c.number, c.msg, class, state, c.class, c.state)
+		}
+	}
 }

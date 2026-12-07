@@ -171,6 +171,8 @@ func (g *groupCheck) groupBy() {
 	for _, name := range g.q.GroupBy {
 		switch {
 		case synthetic[name]:
+		case unboundQualifier(g.q, g.env, name):
+			g.c.add(4104, "The multi-part identifier \""+name+"\" could not be bound.")
 		case !anySourceColumn(g.env, name):
 			g.c.add(207, "Invalid column name '"+bareName(name)+"'.")
 		case ambiguousColumn(g.env, name):
@@ -288,6 +290,7 @@ func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 	}
 	switch ve.Kind {
 	case tds.ValSubquery:
+		w.subRefs(ve.Sub, inAgg)
 		return
 	case tds.ValCol:
 		w.col(ve.Col, inAgg)
@@ -322,6 +325,16 @@ func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 	w.value(ve.Else, inAgg)
 }
 
+// subRefs reads a column of the grouped statement inside a sub-select as the statement's own column outside an aggregate: it must be grouped (not where the statement groups by an expression, which a sub-select may read whole).
+func (w *itemWalk) subRefs(sub *tds.Query, inAgg bool) {
+	if sub == nil || w.g.env.OuterRefs == nil || len(w.g.q.GroupExprs) > 0 {
+		return
+	}
+	for _, c := range w.g.env.OuterRefs(sub, w.g.env.srcIdx) {
+		w.col(c, inAgg)
+	}
+}
+
 func (w *itemWalk) cond(e *tds.Expr, inAgg bool) {
 	if e == nil {
 		return
@@ -329,6 +342,7 @@ func (w *itemWalk) cond(e *tds.Expr, inAgg bool) {
 	if p := e.Pred; p != nil {
 		n := len(w.pending)
 		named := len(w.g.c.list)
+		w.subRefs(p.Sub, inAgg)
 		if p.LeftExpr != nil {
 			w.value(p.LeftExpr, inAgg)
 		} else if p.Column != "" {
@@ -652,6 +666,9 @@ func unboundQualifier(q *tds.Query, env *Env, name string) bool {
 	qual := bareName(qualifierOf(name))
 	if qual == "" || (q.Table == "" && q.FromAlias == "" && q.FromSub == nil && q.FromFunc == nil && len(q.Joins) == 0) {
 		return false
+	}
+	if schemaUnbound(q, env, name) {
+		return true
 	}
 	if exposedNames(q)[strings.ToLower(qual)] {
 		return false

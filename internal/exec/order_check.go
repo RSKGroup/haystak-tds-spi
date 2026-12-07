@@ -123,6 +123,31 @@ func firstUnknownCol(ve *tds.ValueExpr, known func(string) bool) string {
 	return name
 }
 
+// unboundTerm is whether an ORDER BY column goes by a qualifier no source has: over a set operation, no source of its first SELECT.
+func unboundTerm(q *tds.Query, env *Env, col string) bool {
+	if env.setOp {
+		return env.setFirst != nil && unboundQualifier(env.setFirst, &Env{srcCols: env.setSources}, col)
+	}
+	return unboundQualifier(q, env, col)
+}
+
+// firstUnbound is the error for the first column of ve that goes by a qualifier no source has (Msg 4104) or that no source carries (Msg 207).
+func firstUnbound(q *tds.Query, env *Env, ve *tds.ValueExpr) error {
+	var err error
+	walkCols(ve, func(col string) bool {
+		switch {
+		case unboundQualifier(q, env, col):
+			err = &sqlError{4104, "The multi-part identifier \"" + col + "\" could not be bound."}
+		case !anySourceColumn(env, col):
+			err = nameError(col)
+		default:
+			return false
+		}
+		return true
+	})
+	return err
+}
+
 func selectHasStar(sel []tds.SelectItem) bool {
 	for _, it := range sel {
 		if it.Column == "*" || strings.HasSuffix(it.Column, ".*") {
@@ -170,7 +195,7 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				continue
 			}
 		}
-		if key, at := orderKey(o, q, env, star, idx); key != nil {
+		if key, at := orderKey(o, q, env, star, idx); key != nil && !unboundTerm(q, env, o.Column) {
 			if slices.ContainsFunc(seen, func(k orderKeyed) bool { return sameExpr(k.expr, key) && (k.at < 0 || at < 0 || k.at == at) }) {
 				c.add(169, msgOrderTwice)
 				continue
@@ -198,8 +223,8 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				})
 				c.add(104, msgSetOrder)
 			case agg:
-				if n := firstUnknownCol(o.Expr, func(col string) bool { return anySourceColumn(env, col) }); n != "" {
-					c.addErr(nameError(n))
+				if err := firstUnbound(q, env, o.Expr); err != nil {
+					c.addErr(err)
 					continue
 				}
 				(&groupCheck{q: q, env: env, c: c, grouping: true}).walk(8127, false).value(o.Expr, false)
@@ -212,8 +237,8 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 					}
 				}
 			default:
-				if n := firstUnknownCol(o.Expr, func(col string) bool { return anySourceColumn(env, col) }); n != "" {
-					c.addErr(nameError(n))
+				if err := firstUnbound(q, env, o.Expr); err != nil {
+					c.addErr(err)
 					outside = true
 				} else if n := firstUnknownCol(o.Expr, func(col string) bool { return !ambiguousColumn(env, col) }); n != "" {
 					c.add(209, "Ambiguous column name '"+bareName(n)+"'.")
@@ -225,7 +250,7 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 		case o.Column != "" && o.Ordinal <= 0:
 			switch {
 			case env.setOp:
-				bad := env.setFirst != nil && unboundQualifier(env.setFirst, &Env{srcCols: env.setSources}, o.Column)
+				bad := unboundTerm(q, env, o.Column)
 				if _, ok := resolveCol(idx, o.Column); !bad && (ok || env.setFromFirst(o.Column) >= 0) {
 					break
 				}
@@ -237,6 +262,10 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 				}
 				c.add(104, msgSetOrder)
 			case agg:
+				if unboundQualifier(q, env, o.Column) {
+					c.add(4104, "The multi-part identifier \""+o.Column+"\" could not be bound.")
+					continue
+				}
 				if namedIn(names, o.Column) || groupedColumn(q, o.Column) {
 					continue
 				}

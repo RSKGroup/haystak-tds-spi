@@ -10,16 +10,6 @@ import (
 	"testing"
 )
 
-// The class and the state of an error are the ones SQL Server 2022 sent with the same number and text.
-func TestAnErrorGoesOutUnderTheClassAndStateSQLServerGivesIt(t *testing.T) {
-	for _, c := range oracleErrors {
-		class, state := classState(nil, c.number, c.msg)
-		if class != c.class || state != c.state {
-			t.Errorf("Msg %d %q: class %d state %d, want class %d state %d", c.number, c.msg, class, state, c.class, c.state)
-		}
-	}
-}
-
 type stated struct{ n, s int }
 
 func (e stated) Error() string   { return "stated" }

@@ -173,6 +173,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, -1, err
 	}
+	if handled, err := dropPlain(ctx, b, sql); handled {
+		return nil, -1, err
+	}
 	if handled, affected, err := execSelectInto(ctx, b, sql); handled {
 		return nil, affected, err
 	}
@@ -598,7 +601,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	}
 
 	if q.FromSub != nil && len(q.Joins) == 0 {
-		cols, data, err := sourceRows(ctx, b, q, q.FromSub)
+		cols, data, err := sourceRows(ctx, b, q, q.FromSub, func() sourceFilter { return whereFilter(q) })
 		if err != nil {
 			return nil, err
 		}
@@ -847,6 +850,8 @@ func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec
 	env.Stream = ctx.Value(topKey{}) == q
 	env.Exists = makeExistsFn(ctx, b, q, joined)
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
+	env.GroupSub = makeGroupSubFn(ctx, b, q, joined)
+	env.OuterRefs = makeOuterRefsFn(ctx, b, q, joined)
 	return env
 }
 
@@ -993,6 +998,45 @@ func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals 
 	return nil
 }
 
+// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them (1521).
+func makeOuterRefsFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.OuterRefsFn {
+	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
+	return func(sub *tds.Query, idx map[string]int) []string {
+		width := 0
+		for _, i := range idx {
+			width = max(width, i+1)
+		}
+		var refs []string
+		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr { return call }, seen: func(col string) { refs = append(refs, col) }}.query(sub, nil)
+		return refs
+	}
+}
+
+// makeGroupSubFn binds, in a sub-select of a grouped statement's HAVING or select list, the aggregates over the statement's own columns to the group (1521).
+func makeGroupSubFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.GroupSubFn {
+	quals := sourceQuals(q, false)
+	own := newOwnedColumns(ctx, b).of
+	return func(sub *tds.Query, idx map[string]int, value func(*tds.ValueExpr) (*tds.ValueExpr, error)) (*tds.Query, error) {
+		width := 0
+		for _, i := range idx {
+			width = max(width, i+1)
+		}
+		var first error
+		bound := binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr {
+			v, err := value(call)
+			if err != nil {
+				if first == nil {
+					first = err
+				}
+				return call
+			}
+			return v
+		}}.query(sub, nil)
+		return bound, first
+	}
+}
+
 // makeSubTypeFn types a correlated sub-select by running it for no row, each outer column a NULL of its own type.
 func makeSubTypeFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.SubTypeFn {
 	quals := sourceQuals(q, false)
@@ -1102,13 +1146,13 @@ func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
 }
 
 // cteRows reads a WITH query where a join names it, the rows of its own recursion for a recursive one.
-func cteRows(ctx context.Context, b tds.Backend, outer *tds.Query, name string, cte *tds.Query) ([]catalog.Column, [][]any, error) {
+func cteRows(ctx context.Context, b tds.Backend, outer *tds.Query, name string, cte *tds.Query, f func() sourceFilter) ([]catalog.Column, [][]any, error) {
 	if isRecursiveCTE(cte, name) {
 		return runRecursiveCTE(ctx, b, name, cte)
 	}
 	sub := *cte
 	sub.CTEs = outer.CTEs
-	return sourceRows(ctx, b, outer, &sub)
+	return sourceRows(ctx, b, outer, &sub, f)
 }
 
 // armRefsCTE reports whether an arm self-references the CTE, in its main FROM or in a JOIN.
@@ -1301,12 +1345,15 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	env := subEnv(ctx, b, q, true)
 	qualifyBareWhere(ctx, b, q)
 	fromAlias := effAlias(q.FromAlias, q.Table)
+	joins := withCrossOn(q)
 	var cols []catalog.Column
 	var rows [][]any
 	var err error
 	switch {
 	case q.FromSub != nil:
-		cols, rows, err = sourceRows(ctx, b, q, q.FromSub)
+		cols, rows, err = sourceRows(ctx, b, q, q.FromSub, func() sourceFilter {
+			return joinFilter(q, joins, -1, []string{fromAlias}, nil, nil, env, func(own map[string]bool) []*tds.Expr { return laterKeys(ctx, b, q, joins, -1, own, env) })
+		})
 	case q.FromFunc != nil:
 		cols, rows, err = exec.EvalTableFunc(q.FromFunc.Name, q.FromFunc.Args)
 	default:
@@ -1322,7 +1369,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		return nil, err
 	}
 	cols = qualify(cols, fromAlias)
-	for ji, j := range withCrossOn(q) {
+	for ji, j := range joins {
 		// Each join may scan a whole table, so this is the loop an abandoned query burns in:
 		// 25m24s on one statement with the client long gone, because nothing ever asked.
 		if err := cancelled(ctx, "join "+j.Table); err != nil {
@@ -1333,7 +1380,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 			if err := fromClash(ctx, q, ji+2); err != nil {
 				return nil, err
 			}
-			cols, rows, err = applyJoin(ctx, b, q, cols, rows, j, jAlias)
+			cols, rows, err = applyJoin(ctx, b, q, cols, rows, j, jAlias, ji)
 			if err != nil {
 				return nil, err
 			}
@@ -1344,9 +1391,13 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		switch cte := joinedCTE(q, j); {
 		case cte != nil:
 			noteCTERead(ctx, j.Table)
-			rcols, rrows, err = cteRows(ctx, b, q, j.Table, cte)
+			rcols, rrows, err = cteRows(ctx, b, q, j.Table, cte, func() sourceFilter {
+				return joinFilter(q, joins, ji, []string{jAlias}, cols, rows, env, func(own map[string]bool) []*tds.Expr { return laterKeys(ctx, b, q, joins, ji, own, env) })
+			})
 		case j.FromSub != nil:
-			rcols, rrows, err = sourceRows(ctx, b, q, j.FromSub)
+			rcols, rrows, err = sourceRows(ctx, b, q, j.FromSub, func() sourceFilter {
+				return joinFilter(q, joins, ji, []string{jAlias}, cols, rows, env, func(own map[string]bool) []*tds.Expr { return laterKeys(ctx, b, q, joins, ji, own, env) })
+			})
 		case j.FromFunc != nil:
 			rcols, rrows, err = exec.EvalTableFunc(j.FromFunc.Name, j.FromFunc.Args)
 		case j.FromValues != nil:
@@ -1542,18 +1593,28 @@ func scanJoinSide(ctx context.Context, b tds.Backend, q *tds.Query) ([]catalog.C
 
 // applyJoin evaluates CROSS/OUTER APPLY: the right side is materialized once per left row, bound to that
 // row's columns. CROSS APPLY drops a left row with no right rows; OUTER APPLY keeps it with right NULLs.
-func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog.Column, lrows [][]any, j tds.Join, jAlias string) ([]catalog.Column, [][]any, error) {
+func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog.Column, lrows [][]any, j tds.Join, jAlias string, ji int) ([]catalog.Column, [][]any, error) {
 	leftIdx := leftColIndex(lcols)
 	own := newOwnedColumns(ctx, b).of
 	var rcols []catalog.Column
 	var out [][]any
+	var lean *lateralLean
 	for _, lr := range lrows {
 		// APPLY re-runs its right side once per OUTER row, so an abandoned correlated query keeps
 		// issuing work long after the client is gone.
 		if err := cancelled(ctx, "apply "+j.Table); err != nil {
 			return nil, nil, err
 		}
-		brcols, brrows, err := applyRight(ctx, b, q, j, lr, lcols, leftIdx, own)
+		brcols, brrows, err := applyRight(ctx, b, q, j, lr, lcols, leftIdx, own, nil)
+		if err != nil && isRowError(err) {
+			if lean == nil {
+				lean = lateralFor(ctx, b, q, ji, []string{jAlias})
+			}
+			if lean.rejects(lcols, lr) {
+				continue
+			}
+			brcols, brrows, err = applyRight(ctx, b, q, j, lr, lcols, leftIdx, own, lean)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1568,7 +1629,7 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 		}
 	}
 	if rcols == nil {
-		if brcols, _, err := applyRight(ctx, b, q, j, nil, lcols, leftIdx, own); err == nil {
+		if brcols, _, err := applyRight(ctx, b, q, j, nil, lcols, leftIdx, own, nil); err == nil {
 			rcols = qualify(brcols, jAlias)
 		}
 	}
@@ -1578,7 +1639,7 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 	return append(append([]catalog.Column{}, lcols...), rcols...), out, nil
 }
 
-func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int, own func(*tds.Query) (map[string]bool, bool)) ([]catalog.Column, [][]any, error) {
+func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int, own func(*tds.Query) (map[string]bool, bool), lean *lateralLean) ([]catalog.Column, [][]any, error) {
 	resolve := leftRowResolver(lr, leftIdx)
 	switch {
 	case j.FromValues != nil:
@@ -1586,6 +1647,11 @@ func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr
 	case j.FromSub != nil:
 		runCtx, note := noteOuterColumns(ctx, q, lcols, leftIdx)
 		bound := binder{resolve: resolve, typeOf: leftTyper(lcols, leftIdx), note: note, own: own}.query(j.FromSub, nil)
+		if lean != nil {
+			if l := leanSource(runCtx(), b, lean.outer, bound, lean.filter); l != nil {
+				return runMaterialize(runCtx(), b, l)
+			}
+		}
 		return runMaterialize(runCtx(), b, bound)
 	case j.FromFunc != nil:
 		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve: resolve}.vals(j.FromFunc.Args, nil))

@@ -229,6 +229,9 @@ func nodeClash(ve *tds.ValueExpr, env *Env) error {
 	if err := arithClash(ve, env); err != nil {
 		return err
 	}
+	if err := lengthClash(ve, env); err != nil {
+		return err
+	}
 	return moduloClash(ve, env)
 }
 

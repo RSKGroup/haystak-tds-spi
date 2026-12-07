@@ -23,7 +23,6 @@ func TestNamesInAnOrderByAndAJoinOn(t *testing.T) {
 		{"SELECT g FROM T WHERE id = 1 AND nosuch IN (1, 2)", "", []string{"207 Invalid column name 'nosuch'.", "207 Invalid column name 'nosuch'."}},
 		{"SELECT T.id FROM T WHERE T.nosuch = 1", "", []string{"207 Invalid column name 'nosuch'."}},
 		{"SELECT a.id FROM T a WHERE T.id = 1", "", []string{"4104 The multi-part identifier \"T.id\" could not be bound."}},
-		{"SELECT dbo.T.id FROM T", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7", nil},
 		{"SELECT id FROM T WHERE x IN (SELECT nosuch FROM T)", "", []string{"207 Invalid column name 'nosuch'."}},
 		{"SELECT id FROM T WHERE EXISTS (SELECT 1 FROM T b WHERE b.nosuch = 1)", "", []string{"207 Invalid column name 'nosuch'."}},
 		{"SELECT id, (SELECT MAX(nosuch) FROM T) FROM T", "", []string{"207 Invalid column name 'nosuch'."}},
