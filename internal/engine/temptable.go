@@ -54,18 +54,32 @@ type tempDef struct {
 	err      error
 }
 
-// tempStore holds #temp tables for the life of a batch; it rides in ctx so every statement shares it.
+// tempStore holds the #temp tables of one scope: the root is the session's, and the text of an EXEC or a procedure call gets a child that sees its parents and is let go when the call returns; it rides in ctx so every statement shares it.
 type tempStore struct {
 	mu     sync.Mutex
 	tables map[string]*tempTable
-	made   int64
+	parent *tempStore
+	made   int64 // the table numbers, counted in the root
+}
+
+func newTempStore(parent *tempStore) *tempStore {
+	return &tempStore{tables: map[string]*tempTable{}, parent: parent}
 }
 
 func withTempStore(ctx context.Context) context.Context {
 	if tempStoreFrom(ctx) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, tempStoreKey{}, &tempStore{tables: map[string]*tempTable{}})
+	return context.WithValue(ctx, tempStoreKey{}, newTempStore(nil))
+}
+
+// withScope is ctx for the text of an EXEC, sp_executesql or a procedure: its own #temp tables, the caller's in sight.
+func withScope(ctx context.Context) context.Context {
+	p := tempStoreFrom(ctx)
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, tempStoreKey{}, newTempStore(p))
 }
 
 func tempStoreFrom(ctx context.Context) *tempStore {
@@ -77,11 +91,55 @@ func isTempName(name string) bool { return strings.HasPrefix(strings.Trim(name, 
 
 func normTemp(name string) string { return strings.ToLower(strings.Trim(name, "[]\"")) }
 
+func (s *tempStore) root() *tempStore {
+	for s.parent != nil {
+		s = s.parent
+	}
+	return s
+}
+
+// home is the scope a table of this name is made in: the root for a global (##) table, which outlives the call that made it, the store itself otherwise.
+func (s *tempStore) home(name string) *tempStore {
+	if strings.HasPrefix(normTemp(name), "##") {
+		return s.root()
+	}
+	return s
+}
+
+// owner is the nearest scope that holds the table, nil where none does; the text of an EXEC names no table variable of its caller, as nothing there declares it.
+func (s *tempStore) owner(name string) *tempStore {
+	key := normTemp(name)
+	for o := s; o != nil; o = o.parent {
+		o.mu.Lock()
+		_, ok := o.tables[key]
+		o.mu.Unlock()
+		if ok {
+			return o
+		}
+	}
+	return nil
+}
+
+// exists is whether a CREATE of this name would find one already: in its own scope, as a table of a caller's of the same name is shadowed.
+func (s *tempStore) exists(name string) bool {
+	h := s.home(name)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.tables[normTemp(name)]
+	return ok
+}
+
+func (s *tempStore) number() int64 {
+	r := s.root()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.made++
+	return r.made
+}
+
 func (s *tempStore) create(t *catalog.Table, def *tempDef) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.made++
-	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: s.made, cols: append([]catalog.Column(nil), t.Columns...)}
+	id := s.number()
+	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: id, cols: append([]catalog.Column(nil), t.Columns...)}
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
 		nt.computed = def.computed
@@ -89,20 +147,44 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 		nt.order = keyOrder(nt.keys)
 		nt.nameConstraints()
 	}
-	s.tables[normTemp(t.Name)] = nt
+	h := s.home(t.Name)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tables[normTemp(t.Name)] = nt
 }
 
-func (s *tempStore) drop(name string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.tables, normTemp(name))
+// drop removes the nearest table of the name and reports whether there was one.
+func (s *tempStore) drop(name string) bool {
+	o := s.owner(name)
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.tables, normTemp(name))
+	return true
 }
 
 func (s *tempStore) get(name string) (*tempTable, bool) {
+	o := s.owner(name)
+	if o == nil {
+		return nil, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	t, ok := o.tables[normTemp(name)]
+	return t, ok
+}
+
+// forgetVariables drops the table variables a finished batch left.
+func (s *tempStore) forgetVariables() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.tables[normTemp(name)]
-	return t, ok
+	for k := range s.tables {
+		if strings.HasPrefix(k, "#@") {
+			delete(s.tables, k)
+		}
+	}
 }
 
 func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any) (int64, error) {
@@ -132,11 +214,11 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 			built[i][k] = v
 		}
 	}
-	s.mu.Lock()
-	if _, ok := s.tables[normTemp(name)]; !ok {
-		s.mu.Unlock()
+	if _, ok := s.get(name); !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
+	r := s.root()
+	r.mu.Lock()
 	for i, row := range rows {
 		for k, omitted := range t.omitted(cols, len(row)) {
 			if omitted && t.cols[k].Identity && len(t.next) == len(t.cols) {
@@ -145,13 +227,13 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 			}
 		}
 	}
-	s.mu.Unlock()
+	r.mu.Unlock()
 	adds, err := t.enforceInsert(ctx, b, built)
 	if err != nil {
 		return 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	t.rows = append(t.rows, built...)
 	t.takeKeys(adds)
 	return int64(len(rows)), nil

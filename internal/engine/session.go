@@ -7,6 +7,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
@@ -52,6 +53,9 @@ type Session struct {
 	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
 	noCount     bool // SET NOCOUNT ON: a statement that writes sends no count of its rows
 	rows        rowCounter
+	home        string     // the database the session was made with, which a reset returns it to
+	temp        *tempStore // the #temp tables of the connection, made with the first batch
+	mu          sync.Mutex // one batch at a time runs on a session
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -59,7 +63,7 @@ func NewSession(b tds.Backend, db string) *Session {
 	if db == "" {
 		db = "master"
 	}
-	return &Session{b: b, db: db}
+	return &Session{b: b, db: db, home: db}
 }
 
 // StreamRows makes the session answer a statement that fails on a row with the rows before it and then the error, as SQL Server sends them; a caller that reads the rows without asking for their error must not set it.
@@ -67,6 +71,26 @@ func (s *Session) StreamRows() { s.stream = true }
 
 // Database is the session's current database.
 func (s *Session) Database() string { return s.db }
+
+// Close ends the session: the #temp tables of the connection go with it.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.temp = nil
+}
+
+// batchContext puts the connection's #temp tables in ctx for the batch that is about to run, and clears the table variables the last batch left; a batch nested in another finds its caller's already there.
+func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
+	if tempStoreFrom(ctx) != nil {
+		return ctx, false
+	}
+	s.mu.Lock()
+	if s.temp == nil {
+		s.temp = newTempStore(nil)
+	}
+	s.temp.forgetVariables()
+	return context.WithValue(ctx, tempStoreKey{}, s.temp), true
+}
 
 type Result struct {
 	Rows     tds.Rows
@@ -83,7 +107,11 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 }
 
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
-	ctx = routines.WithBatch(withRowCounter(withTempStore(ctx), &s.rows), sql)
+	ctx, top := s.batchContext(ctx)
+	if top {
+		defer s.mu.Unlock()
+	}
+	ctx = routines.WithBatch(withRowCounter(ctx, &s.rows), sql)
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})

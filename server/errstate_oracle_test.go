@@ -38,6 +38,8 @@ var oracleErrors = []struct {
 	{547, "The INSERT statement conflicted with the CHECK constraint \"CK__#t_____________a__B7F11E6F\". The conflict occurred in database \"tempdb\", table \"#t\", column 'a'.", 16, 0},
 	{515, "Cannot insert the value NULL into column 'a', table 'tempdb.dbo.#t'; column does not allow nulls. INSERT fails.", 16, 2},
 	{1046, "Subqueries are not allowed in this context. Only scalar expressions are allowed.", 15, 1},
+	{3701, "Cannot drop the table '#t', because it does not exist or you do not have permission.", 11, 5},
+	{1087, "Must declare the table variable \"@t\".", 15, 2},
 	{8110, "Cannot add multiple PRIMARY KEY constraints to table '#t'.", 16, 0},
 	{8111, "Cannot define PRIMARY KEY constraint on nullable column in table '#t'.", 16, 1},
 	{1911, "Column name 'z' does not exist in the target table or view.", 16, 1},

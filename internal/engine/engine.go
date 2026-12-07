@@ -36,7 +36,34 @@ func Exec(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, erro
 	return rs, aff, err
 }
 
+// undeclaredVariable is the table variable a statement writes to that no DECLARE made: SQL Server says so before it looks for a table of that name.
+func undeclaredVariable(stmt *tds.WriteStmt) string {
+	switch {
+	case stmt.Insert != nil && strings.HasPrefix(stmt.Insert.Table, "@"):
+		return stmt.Insert.Table
+	case stmt.Update != nil && strings.HasPrefix(stmt.Update.Table, "@"):
+		return stmt.Update.Table
+	case stmt.Delete != nil && strings.HasPrefix(stmt.Delete.Table, "@"):
+		return stmt.Delete.Table
+	}
+	return ""
+}
+
+// dropEach is DROP TABLE a, b, c: each name goes in order through the one-table DROP, and a name that is not there does not stop the ones after it; the first error is the statement's.
+func dropEach(ctx context.Context, b tds.Backend, names []string) (int64, bool, error) {
+	var first error
+	for _, n := range names {
+		if _, _, err := execWrite(ctx, b, "DROP TABLE "+n); err != nil && first == nil {
+			first = err
+		}
+	}
+	return 0, true, first
+}
+
 func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, error) {
+	if names, ok := tsql.DropTableList(sql); ok && len(names) > 1 {
+		return dropEach(ctx, b, names)
+	}
 	stmt, isWrite, err := tsql.ParseWrite(sql)
 	if !isWrite {
 		return 0, false, nil
@@ -44,10 +71,19 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 	if err != nil {
 		return 0, true, err
 	}
+	if name := undeclaredVariable(stmt); name != "" {
+		return 0, true, exec.UndeclaredVariableError(name)
+	}
 	if s := tempStoreFrom(ctx); s != nil {
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
 			t := stmt.CreateTable
+			if name := strings.Trim(t.Name, "[]\""); s.exists(name) {
+				if strings.HasPrefix(name, "#@") {
+					return 0, true, nil // a table variable declared in a loop is the one table
+				}
+				return 0, true, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
+			}
 			def, ok := tempColumns(sql)
 			if ok {
 				if def.err != nil {
@@ -64,7 +100,10 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 			s.create(t, def)
 			return 0, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
-			s.drop(stmt.DropTable)
+			if !s.drop(stmt.DropTable) {
+				name := strings.Trim(stmt.DropTable, "[]\"")
+				return 0, true, &numberedError{3701, "Cannot drop the table '" + name + "', because it does not exist or you do not have permission."}
+			}
 			return 0, true, nil
 		case stmt.Insert != nil && isTempName(stmt.Insert.Table):
 			n, err := s.insertRows(ctx, b, stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)

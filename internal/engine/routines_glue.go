@@ -195,7 +195,7 @@ func execStoredProc(ctx context.Context, b tds.Backend, name string, args []proc
 	for i, a := range args {
 		ra[i] = routines.Arg{Name: a.name, Val: a.val}
 	}
-	return procedures.ExecProc(ctx, store, engineRunner{b: b}, name, ra)
+	return procedures.ExecProc(withScope(ctx), store, engineRunner{b: b}, name, ra)
 }
 
 // multiRows is the several result sets one statement sends (a stored procedure's); the cursor it carries is the last set, as a batch's last result is the one Exec answers.

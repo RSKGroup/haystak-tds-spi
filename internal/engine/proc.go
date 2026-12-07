@@ -265,7 +265,7 @@ func execDynamic(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool
 func runDynamic(ctx context.Context, b tds.Backend, text string) (tds.Rows, error) {
 	ns := NewSession(b, currentDB(ctx))
 	inheritArith(ns, ctx)
-	res, _, err := ns.ExecBatch(ctx, text)
+	res, _, err := ns.ExecBatch(withScope(ctx), text)
 	if err != nil {
 		return nil, err
 	}

@@ -43,7 +43,7 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	case !isTempName(name):
 		return false, 0, nil
 	}
-	if _, exists := s.get(name); exists {
+	if s.exists(name) {
 		return true, 0, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
 	}
 	rs, err := selectQuery(ctx, b, rest)

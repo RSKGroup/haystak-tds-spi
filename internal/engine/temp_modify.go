@@ -140,7 +140,8 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 			}
 		}
 	}
-	s.mu.Lock()
+	r := s.root()
+	r.mu.Lock()
 	hit := map[int]bool{}
 	var order []int
 	var news [][]any
@@ -159,18 +160,18 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 			news = append(news, changed)
 		}
 	}
-	s.mu.Unlock()
+	r.mu.Unlock()
 	if m.Update {
 		if err := t.enforceUpdate(ctx, b, order, news, targets); err != nil {
 			return true, 0, err
 		}
 	}
-	s.mu.Lock()
+	r.mu.Lock()
 	if m.Update {
 		for i, at := range order {
 			t.rows[at] = news[i]
 		}
-		s.mu.Unlock()
+		r.mu.Unlock()
 		return true, int64(len(hit)), nil
 	}
 	kept := make([][]any, 0, len(t.rows))
@@ -183,7 +184,7 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		kept = append(kept, r)
 	}
 	t.rows = kept
-	s.mu.Unlock()
+	r.mu.Unlock()
 	t.forgetKeys(ctx, b, gone)
 	return true, int64(len(hit)), nil
 }

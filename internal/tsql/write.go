@@ -31,6 +31,36 @@ func ParseWrite(sql string) (*tds.WriteStmt, bool, error) {
 	return st, ok, perr
 }
 
+// DropTableList reads DROP TABLE name [, name ...] and answers the table part of each name; ok is false where the statement is not one.
+func DropTableList(sql string) ([]string, bool) {
+	toks, tail := lex(sql)
+	p := &parser{toks: toks, tail: tail}
+	if !p.isKeyword("DROP") {
+		return nil, false
+	}
+	p.next()
+	if !p.isKeyword("TABLE") {
+		return nil, false
+	}
+	p.next()
+	var names []string
+	for {
+		_, _, tbl, err := p.tableName()
+		if err != nil {
+			return nil, false
+		}
+		names = append(names, tbl)
+		if p.peek().kind != tComma {
+			break
+		}
+		p.next()
+	}
+	if p.peek().kind != tEOF {
+		return nil, false
+	}
+	return names, true
+}
+
 func (p *parser) parseWrite() (*tds.WriteStmt, bool, error) {
 	switch {
 	case p.isKeyword("INSERT"):
