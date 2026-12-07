@@ -115,6 +115,9 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 	if ve == nil || ve.Kind == tds.ValSubquery {
 		return ve, nil
 	}
+	if lit, ok := env.groupSet().bind(ve); ok {
+		return lit, nil
+	}
 	if ve.Kind == tds.ValFunc {
 		if fn := aggFuncFromName(ve.Func); fn != tds.AggNone {
 			if len(ve.AggOrder) > 0 {
@@ -202,7 +205,7 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 }
 
 func bindAggExpr(e *tds.Expr, idx map[string]int, group [][]any, env *Env) (*tds.Expr, error) {
-	if e == nil || !exprHasAggCall(e) {
+	if e == nil || !exprHasAggCall(e) && env.groupSet() == nil {
 		return e, nil
 	}
 	out := *e
@@ -306,6 +309,7 @@ func aggExprType(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) t
 type aggregated struct {
 	row   []any
 	group [][]any
+	env   *Env // the evaluator with the grouping set of the group, for its HAVING and ORDER BY
 }
 
 func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
@@ -326,7 +330,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	classes := aggClasses(cols, idx, q.Select)
 	var rowsOut []aggregated
 	for _, set := range sets {
-		setRows, err := groupOneSet(idx, rows, q.Select, set, universe, q.GroupByCaseSensitive, classes, env)
+		setRows, err := groupOneSet(idx, rows, q.Select, set, universe, q.GroupExprs, q.GroupByCaseSensitive, classes, env)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +345,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		var kept []aggregated
 		having := groupKeysFirst(q.Having)
 		for _, ar := range rowsOut {
-			ok, err := evalAggExpr(idx, ar.group, outIdx, ar.row, having, env)
+			ok, err := evalAggExpr(idx, ar.group, outIdx, ar.row, having, ar.env)
 			if err != nil {
 				return nil, err
 			}
@@ -375,7 +379,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		for i, ar := range rowsOut {
 			k := make([]any, len(q.OrderBy))
 			for j, o := range q.OrderBy {
-				kv, err := aggOrderKey(idx, outIdx, ar.group, ar.row, o, env)
+				kv, err := aggOrderKey(idx, outIdx, ar.group, ar.row, o, ar.env)
 				if err != nil {
 					return nil, err
 				}
@@ -714,7 +718,7 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 }
 
 // groupOneSet aggregates rows over one grouping set; universe columns not in the set roll up to NULL.
-func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, caseSensitive []string, classes map[string]wholeClass, env *Env) ([]aggregated, error) {
+func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, exprs []tds.GroupExpr, caseSensitive []string, classes map[string]wholeClass, env *Env) ([]aggregated, error) {
 	setIdx := make([]int, 0, len(set))
 	setCols := make(map[string]bool, len(set))
 	exact := make([]bool, len(set))
@@ -751,12 +755,13 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 		order = []string{"__all__"}
 	}
 	out := make([]aggregated, 0, len(order))
+	setEnv := env.forSet(&groupSet{cols: setCols, universe: universe, exprs: exprs})
 	for _, k := range order {
-		row, err := aggRowSet(idx, sel, groups[k], setCols, universe, classes, env)
+		row, err := aggRowSet(idx, sel, groups[k], setCols, universe, classes, setEnv)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, aggregated{row: row, group: groups[k]})
+		out = append(out, aggregated{row: row, group: groups[k], env: setEnv})
 	}
 	return out, nil
 }
@@ -764,8 +769,9 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, universe map[string]bool, classes map[string]wholeClass, env *Env) ([]any, error) {
 	out := make([]any, len(sel))
 	for j, it := range sel {
-		if gcols, isID, ok := groupingFn(it); ok {
-			out[j] = groupingValue(gcols, isID, setCols)
+		if _, _, ok := groupingFn(it); ok {
+			lit, _ := env.gset.bind(it.Expr)
+			out[j] = lit.Lit
 			continue
 		}
 		if it.Agg == tds.AggNone && it.Expr != nil {

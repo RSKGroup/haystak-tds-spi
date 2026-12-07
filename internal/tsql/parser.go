@@ -2813,35 +2813,93 @@ func (p *parser) inValueList() ([]string, error) {
 	return list, nil
 }
 
-// groupByClause parses a plain column list or ROLLUP/CUBE/GROUPING SETS into q.GroupingSets + q.GroupBy.
+// groupByClause reads the GROUP BY list: terms and ROLLUP, CUBE and GROUPING SETS elements that cross with one another, then the legacy WITH ROLLUP or WITH CUBE of a list of plain terms.
 func (p *parser) groupByClause(q *tds.Query) error {
-	switch {
-	case p.peekIs("ROLLUP") && p.peekN(1).kind == tLParen:
-		cols, err := p.parenIdentList(q)
-		if err != nil {
-			return err
+	sets := [][]string{nil}
+	var universe, plain []string
+	special := false
+	for {
+		var elem [][]string
+		switch {
+		case p.peekIs("ROLLUP") && p.peekN(1).kind == tLParen:
+			cols, err := p.parenIdentList(q)
+			if err != nil {
+				return err
+			}
+			elem, special = rollupSets(cols), true
+		case p.peekIs("CUBE") && p.peekN(1).kind == tLParen:
+			cols, err := p.parenIdentList(q)
+			if err != nil {
+				return err
+			}
+			elem, special = cubeSets(cols), true
+		case p.peekIs("GROUPING") && p.peekN(1).kind == tIdent && strings.EqualFold(p.peekN(1).text, "SETS"):
+			listed, err := p.groupingSetsClause(q)
+			if err != nil {
+				return err
+			}
+			elem, special = listed, true
+		default:
+			name, err := p.groupTerm(q)
+			if err != nil {
+				return err
+			}
+			plain = append(plain, name)
+			elem = [][]string{{name}}
 		}
-		q.GroupBy, q.GroupingSets = cols, rollupSets(cols)
-	case p.peekIs("CUBE") && p.peekN(1).kind == tLParen:
-		cols, err := p.parenIdentList(q)
-		if err != nil {
-			return err
+		for _, set := range elem {
+			for _, c := range set {
+				if !slices.Contains(universe, c) {
+					universe = append(universe, c)
+				}
+			}
 		}
-		q.GroupBy, q.GroupingSets = cols, cubeSets(cols)
-	case p.peekIs("GROUPING") && p.peekN(1).kind == tIdent && strings.EqualFold(p.peekN(1).text, "SETS"):
-		sets, universe, err := p.groupingSetsClause(q)
-		if err != nil {
-			return err
+		sets = crossSets(sets, elem)
+		if p.peek().kind != tComma {
+			break
 		}
-		q.GroupBy, q.GroupingSets = universe, sets
-	default:
-		cols, err := p.groupTermList(q)
-		if err != nil {
-			return err
-		}
-		q.GroupBy = cols
+		p.next()
 	}
+	if p.peekIs("WITH") && p.peekN(1).kind == tIdent {
+		legacy := strings.ToUpper(p.peekN(1).text)
+		if legacy == "ROLLUP" || legacy == "CUBE" {
+			if special {
+				return &sqlError{10702, "The WITH CUBE and WITH ROLLUP options are not permitted with a ROLLUP, CUBE, or GROUPING SETS specification."}
+			}
+			p.next()
+			p.next()
+			q.GroupBy = plain
+			if legacy == "ROLLUP" {
+				q.GroupingSets = rollupSets(plain)
+			} else {
+				q.GroupingSets = cubeSets(plain)
+			}
+			return nil
+		}
+	}
+	if !special {
+		q.GroupBy = plain
+		return nil
+	}
+	q.GroupBy, q.GroupingSets = universe, sets
 	return nil
+}
+
+// crossSets is the grouping sets of two GROUP BY elements side by side: each set of a with each set of b, a column once.
+func crossSets(a, b [][]string) [][]string {
+	out := make([][]string, 0, len(a)*len(b))
+	for _, x := range a {
+		for _, y := range b {
+			set := slices.Clone(x)
+			for _, c := range y {
+				if !slices.Contains(set, c) {
+					set = append(set, c)
+				}
+			}
+			out = append(out, set)
+		}
+	}
+	return out
 }
 
 // groupTermList is the plain GROUP BY list: each term is a column, or an expression that q names by a synthetic column in GroupExprs.
@@ -2887,28 +2945,6 @@ func (p *parser) groupTerm(q *tds.Query) (string, error) {
 	return name, nil
 }
 
-// groupIdentList is identList that also accepts `col COLLATE name`, recording _CS_ columns on q.
-func (p *parser) groupIdentList(q *tds.Query) ([]string, error) {
-	var out []string
-	for {
-		p.collateCS = false
-		name, ok := p.qualifiedName()
-		if !ok {
-			return nil, p.syntaxNear()
-		}
-		if err := p.groupColumn(q, name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-		if p.peek().kind == tComma {
-			p.next()
-			continue
-		}
-		break
-	}
-	return out, nil
-}
-
 // groupColumn reads the COLLATE after a column of GROUP BY.
 func (p *parser) groupColumn(q *tds.Query, name string) error {
 	if err := p.collateOperand(&tds.ValueExpr{Kind: tds.ValCol, Col: name}); err != nil {
@@ -2940,11 +2976,11 @@ func (p *parser) optCollate() (bool, error) {
 	return fold.CaseSensitive(t.text), nil
 }
 
-// parenIdentList consumes a ROLLUP/CUBE name then a parenthesized column list.
+// parenIdentList consumes a ROLLUP/CUBE name then a parenthesized list of terms.
 func (p *parser) parenIdentList(q *tds.Query) ([]string, error) {
 	p.next() // ROLLUP / CUBE
 	p.next() // (
-	cols, err := p.groupIdentList(q)
+	cols, err := p.groupTermList(q)
 	if err != nil {
 		return nil, err
 	}
@@ -2955,50 +2991,38 @@ func (p *parser) parenIdentList(q *tds.Query) ([]string, error) {
 	return cols, nil
 }
 
-// groupingSetsClause parses GROUPING SETS ( set, … ) where each set is ( cols ), (), or a bare column.
-func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) {
+// groupingSetsClause parses GROUPING SETS ( set, ... ) where each set is ( terms ), (), or a bare term.
+func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, error) {
 	p.next() // GROUPING
 	p.next() // SETS
 	if p.peek().kind != tLParen {
-		return nil, nil, p.syntaxNear()
+		return nil, p.syntaxNear()
 	}
 	p.next()
 	var sets [][]string
-	var universe []string
-	seen := map[string]bool{}
 	for {
 		var set []string
 		if p.peek().kind == tLParen {
 			p.next()
 			if p.peek().kind != tRParen {
-				cols, err := p.groupIdentList(q)
+				cols, err := p.groupTermList(q)
 				if err != nil {
-					return nil, nil, err
+					return nil, err
 				}
 				set = cols
 			}
 			if p.peek().kind != tRParen {
-				return nil, nil, p.syntaxNear()
+				return nil, p.syntaxNear()
 			}
 			p.next()
 		} else {
-			p.collateCS = false
-			name, ok := p.qualifiedName()
-			if !ok {
-				return nil, nil, p.syntaxNear()
-			}
-			if err := p.groupColumn(q, name); err != nil {
-				return nil, nil, err
+			name, err := p.groupTerm(q)
+			if err != nil {
+				return nil, err
 			}
 			set = []string{name}
 		}
 		sets = append(sets, set)
-		for _, c := range set {
-			if !seen[c] {
-				seen[c] = true
-				universe = append(universe, c)
-			}
-		}
 		if p.peek().kind == tComma {
 			p.next()
 			continue
@@ -3006,10 +3030,10 @@ func (p *parser) groupingSetsClause(q *tds.Query) ([][]string, []string, error) 
 		break
 	}
 	if p.peek().kind != tRParen {
-		return nil, nil, p.syntaxNear()
+		return nil, p.syntaxNear()
 	}
 	p.next()
-	return sets, universe, nil
+	return sets, nil
 }
 
 // rollupSets expands ROLLUP(a,b,c) to the grouping sets (a,b,c),(a,b),(a),().
