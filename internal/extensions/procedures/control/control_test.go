@@ -93,3 +93,28 @@ func TestUpdateKeepsItsSetInABlock(t *testing.T) {
 		}
 	}
 }
+
+func TestAVariableThatTakesTheRowCountIsRunInOrder(t *testing.T) {
+	for _, c := range []struct {
+		sql  string
+		want bool
+	}{
+		{"UPDATE #t SET a = 1; SET @n = @@ROWCOUNT; SELECT @n", true},
+		{"DECLARE @n int; DELETE FROM #t; SET @n = @@rowcount", true},
+		{"DELETE FROM #t; DECLARE @n int = @@ROWCOUNT; SELECT @n", true},
+		{"DELETE FROM #t DECLARE @a int = 1, @n int = @@ROWCOUNT SELECT @n", true},
+		{"UPDATE #t SET a = 1 SET @n = @@ROWCOUNT SELECT @n", true},
+		{"SELECT @@ROWCOUNT", false},
+		{"DECLARE @n int = 5; SET @n = 6; SELECT @n, @@ROWCOUNT", false},
+		{"UPDATE #t SET a = @@ROWCOUNT", false},
+		{"SET NOCOUNT ON; SELECT @@ROWCOUNT", false},
+		{"DECLARE @n int; SELECT @@ROWCOUNT; SET @n = 1", false},
+		{"DECLARE @n int; UPDATE #t SET a = @@ROWCOUNT", false},
+		{"DECLARE @n int SELECT @@ROWCOUNT", false},
+		{"SET @n = 1 SELECT @@ROWCOUNT", false},
+	} {
+		if got := HasControlFlow(c.sql); got != c.want {
+			t.Errorf("HasControlFlow(%q) = %v, want %v", c.sql, got, c.want)
+		}
+	}
+}

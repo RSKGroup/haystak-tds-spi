@@ -115,17 +115,10 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 		if db, ok := parseUse(stmt); ok {
 			s.db, envDB = db, db
+			resetRowCount(ctx)
 			continue
 		}
-		if n, ok := parseRowcount(stmt); ok {
-			s.rowCount = n
-			continue
-		}
-		if on, ok := parseFmtOnly(stmt); ok {
-			s.fmtOnly = on
-			continue
-		}
-		if s.setArith(stmt) {
+		if s.setOption(ctx, stmt) {
 			continue
 		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
@@ -161,6 +154,19 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 	}
 	return res, envDB, nil
+}
+
+// setOption applies a session setting that is not a variable (`SET ROWCOUNT n`, `SET FMTONLY`, `SET ARITHABORT`, `SET ANSI_WARNINGS`, `SET NOCOUNT`) and reports whether the statement was one; SQL Server leaves @@ROWCOUNT 0 after each, and after USE.
+func (s *Session) setOption(ctx context.Context, sql string) bool {
+	if n, ok := parseRowcount(sql); ok {
+		s.rowCount = n
+	} else if on, ok := parseFmtOnly(sql); ok {
+		s.fmtOnly = on
+	} else if !s.setArith(sql) {
+		return false
+	}
+	resetRowCount(ctx)
+	return true
 }
 
 type arithKey struct{}

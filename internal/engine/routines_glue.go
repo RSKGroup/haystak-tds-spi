@@ -25,42 +25,30 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 	if r.sess != nil {
 		if db, ok := parseUse(sql); ok {
 			r.sess.db = db
+			resetRowCount(ctx)
 			return nil, nil
 		}
-		if n, ok := parseRowcount(sql); ok {
-			r.sess.rowCount = n
-			return nil, nil
-		}
-		if on, ok := parseFmtOnly(sql); ok {
-			r.sess.fmtOnly = on
-			return nil, nil
-		}
-		if r.sess.setArith(sql) {
+		if r.sess.setOption(ctx, sql) {
 			return nil, nil
 		}
 		ctx = WithDatabase(ctx, r.sess.db) // run against the live session db, not the batch-entry snapshot
 		ctx = context.WithValue(ctx, arithKey{}, r.sess.arithNull())
 	}
 	rows, _, err := Exec(ctx, r.b, sql)
-	resetRowCount(ctx)
 	return rows, err
 }
+
+// ReadDone is what the control package calls once an IF or WHILE condition or a PRINT has read its expression: SQL Server leaves @@ROWCOUNT 0.
+func (r engineRunner) ReadDone(ctx context.Context) { resetRowCount(ctx) }
 
 func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, error) {
 	if r.sess != nil {
 		if db, ok := parseUse(sql); ok {
 			r.sess.db = db
+			resetRowCount(ctx)
 			return nil, nil
 		}
-		if n, ok := parseRowcount(sql); ok {
-			r.sess.rowCount = n
-			return nil, nil
-		}
-		if on, ok := parseFmtOnly(sql); ok {
-			r.sess.fmtOnly = on
-			return nil, nil
-		}
-		if r.sess.setArith(sql) {
+		if r.sess.setOption(ctx, sql) {
 			return nil, nil
 		}
 		ctx = WithDatabase(ctx, r.sess.db)
