@@ -103,7 +103,7 @@ func dropIfExistsAt(ws []word, k int) bool {
 }
 
 func queryStatementEnd(s string, ws []word, lead string) int {
-	values, ownSet := false, false
+	values, ownSet, execed := false, false, false
 	for k := 1; k < len(ws); k++ {
 		w := ws[k]
 		if w.depth != 0 {
@@ -159,8 +159,11 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 		case "INSERT":
 			values = values || u == "VALUES"
 			switch {
-			case u == "SELECT" && !values: // INSERT ... SELECT is one statement, INSERT ... VALUES (...) then SELECT two
-			case u == "EXEC" || u == "EXECUTE" || hint:
+			case u == "SELECT" && !values && !execed:
+				lead = "SELECT" // INSERT ... SELECT is one statement, INSERT ... VALUES (...) then SELECT two; the rest of it reads as a SELECT
+			case u == "EXEC" || u == "EXECUTE":
+				execed = true
+			case hint:
 			case leadWords[u]:
 				return w.at
 			}
