@@ -390,8 +390,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 				if ov, mv, err = timeNumberValues(env, ve.Operand, w.Match, ov, mv); err != nil {
 					return nil, err
 				}
-				ov, mv = binaryNationalValues(ov, mv, isNationalType(env.typeOf(ve.Operand)), isNationalType(env.typeOf(w.Match)))
-				if c, ok := compare(ov, mv); ok && c == 0 {
+				opNational, matchNational := isNationalType(env.typeOf(ve.Operand)), isNationalType(env.typeOf(w.Match))
+				ov, mv = binaryNationalValues(ov, mv, opNational, matchNational)
+				if c, ok := compareCS(ov, mv, false, opNational || matchNational); ok && c == 0 {
 					matched = true
 				}
 			}

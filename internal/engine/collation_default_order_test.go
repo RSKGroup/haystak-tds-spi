@@ -51,3 +51,13 @@ func TestTheDefaultCollationOrdersAVarcharAsSQLServerDoes(t *testing.T) {
 		}
 	}
 }
+
+// The same texts in an nvarchar column u: the Windows rules of the same locale (1533), under which a hyphen, an apostrophe and a control character count only to break a tie by their place, Æ equals ae and ß equals ss, and a text beside an N'..' operand is read as an nvarchar. Each answer is SQL Server 2022's (gen_cases.py).
+func TestTheDefaultCollationOrdersAnNvarcharAsSQLServerDoes(t *testing.T) {
+	b := defaultOrderBackend(t)
+	for _, c := range nationalCases {
+		if got := answerText(t, b, c.sql); got != c.want {
+			t.Errorf("%s\n got  %s\n want %s", c.sql, got, c.want)
+		}
+	}
+}

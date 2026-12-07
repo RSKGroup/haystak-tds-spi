@@ -59,6 +59,7 @@ func peerRuns(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int
 	n := len(members)
 	first, last = make([]int, n), make([]int, n)
 	keys := make([][]any, n)
+	nat := orderNationals(w.OrderBy, env)
 	for i, m := range members {
 		if keys[i], err = windowOrderKey(rows[m], idx, w.OrderBy, env); err != nil {
 			return nil, nil, err
@@ -66,7 +67,7 @@ func peerRuns(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]int
 	}
 	for i := 0; i < n; {
 		j := i
-		for j+1 < n && keysEqual(keys[j+1], keys[i], w.OrderBy) {
+		for j+1 < n && keysEqual(keys[j+1], keys[i], w.OrderBy, nat) {
 			j++
 		}
 		for t := i; t <= j; t++ {
@@ -206,8 +207,9 @@ func (a *varFrame) result() (any, error) { return a.acc.result(a.fn) }
 
 // extremeFrame is MIN and MAX.
 type extremeFrame struct {
-	min  bool
-	best any
+	min      bool
+	national bool
+	best     any
 }
 
 func (a *extremeFrame) add(v any) error {
@@ -218,7 +220,7 @@ func (a *extremeFrame) add(v any) error {
 		a.best = v
 		return nil
 	}
-	if c, ok := compare(v, a.best); ok && ((a.min && c < 0) || (!a.min && c > 0)) {
+	if c, ok := compareCS(v, a.best, false, a.national); ok && ((a.min && c < 0) || (!a.min && c > 0)) {
 		a.best = v
 	}
 	return nil

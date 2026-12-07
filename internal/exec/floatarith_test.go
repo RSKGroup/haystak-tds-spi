@@ -127,14 +127,14 @@ func TestAFloatFunctionWithANonFiniteArgumentIsLeftAlone(t *testing.T) {
 func TestAFloatSumOfANonFiniteCellIsLeftAlone(t *testing.T) {
 	idx := map[string]int{"x": 0}
 	rows := [][]any{{math.Inf(1)}, {1.0}}
-	out, err := computeAgg(tds.AggSum, "x", "", idx, rows, false, false, 0)
+	out, err := computeAgg(tds.AggSum, "x", "", idx, rows, false, false, false, 0)
 	if err != nil {
 		t.Fatalf("sum with an infinity: %v", err)
 	}
 	if f, ok := out.(float64); !ok || !math.IsInf(f, 1) {
 		t.Errorf("sum with an infinity = %v, want +Inf", out)
 	}
-	_, err = computeAgg(tds.AggSum, "x", "", idx, [][]any{{math.MaxFloat64}, {math.MaxFloat64}}, false, false, 0)
+	_, err = computeAgg(tds.AggSum, "x", "", idx, [][]any{{math.MaxFloat64}, {math.MaxFloat64}}, false, false, false, 0)
 	var num interface{ SQLNumber() int }
 	if err == nil || !errors.As(err, &num) || num.SQLNumber() != 8115 {
 		t.Errorf("sum past a double: %v, want Msg 8115", err)

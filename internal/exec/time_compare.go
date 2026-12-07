@@ -107,7 +107,7 @@ func timeTextList(env *Env, p *tds.Predicate, v any, list []any) ([]any, error) 
 			out = append([]any(nil), list...)
 		}
 		out[i] = c
-		if cmpTruth(tds.OpEq, v, c, false) == truthTrue {
+		if cmpTruth(tds.OpEq, v, c, false, false) == truthTrue {
 			return out[:i+1], nil
 		}
 	}

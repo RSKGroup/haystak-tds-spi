@@ -220,5 +220,5 @@ func guidIn(v any, list []any) (truth, error) {
 			v = g
 		}
 	}
-	return inTruth(v, conv, false), nil
+	return inTruth(v, conv, false, nil), nil
 }

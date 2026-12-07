@@ -720,7 +720,7 @@ func binaryFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 			a, b = binaryWholeBy(a, b, env.wholeSide(ve.Args[0], ""), env.wholeSide(ve.Args[1], ""))
 			a, b = binaryNationalValues(a, b, isNationalType(env.typeOf(ve.Args[0])), isNationalType(env.typeOf(ve.Args[1])))
 		}
-		if c, ok := compareCS(a, b, false); ok && c == 0 {
+		if c, ok := compareCS(a, b, false, false); ok && c == 0 {
 			return nil, true, nil
 		}
 		return args[0], true, nil

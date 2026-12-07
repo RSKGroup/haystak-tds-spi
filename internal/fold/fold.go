@@ -37,7 +37,7 @@ func Compare(a, b string) int {
 		return c
 	}
 	var ba, bb [32]elem
-	return compareElems(elemsOf(a, ba[:0]), elemsOf(b, bb[:0]))
+	return compareElems(elemsOf(a, ba[:0]), elemsOf(b, bb[:0]), space)
 }
 
 func Equal(a, b string) bool { return Compare(a, b) == 0 }
@@ -54,7 +54,10 @@ func Value(v any) any {
 }
 
 // RowKey is a grouping key for vals with string parts folded; exact[i] true keeps part i unfolded.
-func RowKey(vals []any, exact []bool) string {
+func RowKey(vals []any, exact []bool) string { return RowKeyKinds(vals, exact, nil) }
+
+// RowKeyKinds is RowKey where national[i] true folds part i as an nvarchar.
+func RowKeyKinds(vals []any, exact, national []bool) string {
 	parts := make([]any, len(vals))
 	for i, v := range vals {
 		if i < len(exact) && exact[i] {
@@ -62,6 +65,10 @@ func RowKey(vals []any, exact []bool) string {
 				v = Pad(s)
 			}
 			parts[i] = v
+			continue
+		}
+		if i < len(national) && national[i] {
+			parts[i] = ValueKind(v, National)
 			continue
 		}
 		parts[i] = Value(v)

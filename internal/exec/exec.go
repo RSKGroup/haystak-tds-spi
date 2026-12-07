@@ -161,7 +161,7 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	picked := filtered
 	if q.Distinct {
-		out, picked = dedupePaired(out, filtered)
+		out, picked = dedupePaired(out, filtered, nationalCols(outCols))
 	}
 	limit := effLimit(q, len(out))
 	if q.WithTies && len(tieOrder) > 0 {
@@ -228,11 +228,11 @@ func paginate(out [][]any, offset, limit int) [][]any {
 }
 
 // dedupePaired is dedupe that keeps beside each row the one it was picked from.
-func dedupePaired(rows, src [][]any) ([][]any, [][]any) {
+func dedupePaired(rows, src [][]any, national []bool) ([][]any, [][]any) {
 	seen := make(map[string]bool, len(rows))
 	var out, from [][]any
 	for i, row := range rows {
-		k := fold.RowKey(row, nil)
+		k := fold.RowKeyKinds(row, nil, national)
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, row)
@@ -642,7 +642,8 @@ func inListTruth(env *Env, p *tds.Predicate, v any, list []any) (truth, error) {
 		return t, nil
 	}
 	v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
-	return inTruth(v, list, p.CaseSensitive), nil
+	left := env.predNational(p)
+	return inTruth(v, list, p.CaseSensitive, func(i int) bool { return left || memberNational(env, p, i) }), nil
 }
 
 // compareOperands is `v op rhs` for the left side and the right side of p once both are values, read as SQL Server reads their types.
@@ -676,7 +677,7 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	if t, ok := env.orderedTruth(p, op, v, rhs); ok {
 		return t, nil
 	}
-	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
+	return cmpTruth(op, v, rhs, p.CaseSensitive, env.predNational(p)), nil
 }
 
 // quantifiedTruth is `v op ANY (set)` or `v op ALL (set)` in three-valued logic; an empty set is false for ANY and true for ALL.
@@ -844,7 +845,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 		if !ok {
 			continue
 		}
-		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
+		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o), env.orderNational(o))
 		if c == 0 {
 			continue
 		}
@@ -857,7 +858,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 }
 
 // orderCompare orders two sort keys as SQL Server does: NULL before every value, a uniqueidentifier by its bytes as they lie in memory, a pair it cannot compare as equal.
-func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
+func orderCompare(a, b any, exact, uuid bool, kind collKind, national bool) int {
 	switch {
 	case a == nil && b == nil:
 		return 0
@@ -875,17 +876,25 @@ func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
 			return textCompare(as, bs, kind)
 		}
 	}
-	c, ok := compareCS(a, b, exact)
+	c, ok := compareCS(a, b, exact, national)
 	if !ok {
 		return 0
 	}
 	return c
 }
 
-func compare(a, b any) (int, bool) { return compareCS(a, b, false) }
+func compare(a, b any) (int, bool) { return compareCS(a, b, false, false) }
 
-// compareCS orders two values; strings compare ASCII case-insensitively unless exact.
-func compareCS(a, b any, exact bool) (int, bool) {
+// kindOf is the order rules of a text that is an nvarchar (national) or not.
+func kindOf(national bool) fold.Kind {
+	if national {
+		return fold.National
+	}
+	return fold.Varchar
+}
+
+// compareCS orders two values; strings compare in SQL Server's default order, as an nvarchar's where national, unless exact.
+func compareCS(a, b any, exact, national bool) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false
 	}
@@ -893,7 +902,7 @@ func compareCS(a, b any, exact bool) (int, bool) {
 		return c, ok
 	}
 	if x, y, ok := bitBesideNumber(a, b); ok {
-		return compareCS(x, y, exact)
+		return compareCS(x, y, exact, national)
 	}
 	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a string coerces both to bit
 		ab, aok := boolish(a)
@@ -925,7 +934,7 @@ func compareCS(a, b any, exact bool) (int, bool) {
 			if exact {
 				return strings.Compare(fold.Pad(av), fold.Pad(bv)), true
 			}
-			return fold.Compare(av, bv), true
+			return fold.CompareKind(av, bv, kindOf(national)), true
 		}
 	case bool:
 		if bv, ok := b.(bool); ok {

@@ -65,7 +65,7 @@ func binaryNationalIn(env *Env, p *tds.Predicate, v any, list []any) (truth, boo
 	out := truthFalse
 	for i, item := range list {
 		l, r := binaryNationalValues(v, item, lNational, memberNational(env, p, i))
-		switch cmpTruth(tds.OpEq, l, r, p.CaseSensitive) {
+		switch cmpTruth(tds.OpEq, l, r, p.CaseSensitive, lNational || memberNational(env, p, i)) {
 		case truthTrue:
 			return truthTrue, true
 		case truthUnknown:

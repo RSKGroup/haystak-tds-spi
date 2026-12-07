@@ -213,16 +213,16 @@ func foldPair(p *tds.Predicate) (truth, bool) {
 	l := p.LeftExpr.Lit
 	if list, ok := p.Value.([]any); ok && p.Op == tds.OpIn {
 		if !slices.ContainsFunc(list, func(m any) bool { return !sameFamily(l, m) }) {
-			return inTruth(l, list, p.CaseSensitive), true
+			return inTruth(l, list, p.CaseSensitive, func(i int) bool { return p.LeftExpr.National || listNational(p, i) }), true
 		}
 		return truthTrue, false
 	}
-	r := p.Value
+	r, national := p.Value, p.LeftExpr.National
 	if ve, ok := r.(*tds.ValueExpr); ok {
 		if ve.Kind != tds.ValLit {
 			return truthTrue, false
 		}
-		r = ve.Lit
+		r, national = ve.Lit, national || ve.National
 	}
 	if !sameFamily(l, r) {
 		return truthTrue, false
@@ -231,7 +231,7 @@ func foldPair(p *tds.Predicate) (truth, bool) {
 	case p.Op == tds.OpLike:
 		return likeTruth(l, r, p.CaseSensitive, p.Escape), true
 	case compareVerb(p.Op) != "":
-		return cmpTruth(p.Op, l, r, p.CaseSensitive), true
+		return cmpTruth(p.Op, l, r, p.CaseSensitive, national), true
 	}
 	return truthTrue, false
 }

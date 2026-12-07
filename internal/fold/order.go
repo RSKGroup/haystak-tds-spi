@@ -9,10 +9,18 @@ import (
 	"unicode/utf8"
 )
 
-// elem is one weight of a text: a primary one (the letter, whatever its case or accent) and a secondary one (the accent).
+// elem is one weight of a text: a primary one (the letter, whatever its case or accent), a secondary one (the accent) and the case (1 for a capital), which only a case-sensitive order reads.
 type elem struct {
 	p uint32
 	s uint16
+	t uint8
+}
+
+func capital(r rune) uint8 {
+	if unicode.IsUpper(r) {
+		return 1
+	}
+	return 0
 }
 
 // foreign is the primary weight of a character no code page 1252 byte stands for, above every character that does.
@@ -20,11 +28,11 @@ const foreign = 1000
 
 var space = elem{p: uint32(varWeight[' '][0])}
 
-func at(e []elem, i int) elem {
+func at(e []elem, i int, pad elem) elem {
 	if i < len(e) {
 		return e[i]
 	}
-	return space
+	return pad
 }
 
 func cmpUint(a, b uint32) int {
@@ -75,32 +83,33 @@ func elemsOf(s string, dst []elem) []elem {
 func appendRune(dst []elem, r rune) []elem {
 	b, ok := toByte(r)
 	if !ok {
-		return append(dst, elem{p: foreign + uint32(foldRune(r))})
+		return append(dst, elem{p: foreign + uint32(foldRune(r)), t: capital(r)})
 	}
+	t := capital(fromByte(b))
 	if x, ok := varExpand[b]; ok {
 		return append(dst,
-			elem{p: uint32(varWeight[x[0]][0]), s: uint16(x[2])},
-			elem{p: uint32(varWeight[x[1]][0])})
+			elem{p: uint32(varWeight[x[0]][0]), s: uint16(x[2]), t: t},
+			elem{p: uint32(varWeight[x[1]][0]), t: t})
 	}
 	w := varWeight[b]
-	return append(dst, elem{p: uint32(w[0]), s: uint16(w[1])})
+	return append(dst, elem{p: uint32(w[0]), s: uint16(w[1]), t: t})
 }
 
 // CompareRune orders two characters as Compare orders the texts that hold them alone.
 func CompareRune(a, b rune) int {
 	var ba, bb [2]elem
-	return compareElems(appendRune(ba[:0], a), appendRune(bb[:0], b))
+	return compareElems(appendRune(ba[:0], a), appendRune(bb[:0], b), space)
 }
 
-func compareElems(ea, eb []elem) int {
+func compareElems(ea, eb []elem, pad elem) int {
 	n := max(len(ea), len(eb))
 	for i := 0; i < n; i++ {
-		if c := cmpUint(at(ea, i).p, at(eb, i).p); c != 0 {
+		if c := cmpUint(at(ea, i, pad).p, at(eb, i, pad).p); c != 0 {
 			return c
 		}
 	}
 	for i := 0; i < n; i++ {
-		if c := cmpUint(uint32(at(ea, i).s), uint32(at(eb, i).s)); c != 0 {
+		if c := cmpUint(uint32(at(ea, i, pad).s), uint32(at(eb, i, pad).s)); c != 0 {
 			return c
 		}
 	}

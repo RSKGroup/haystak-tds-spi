@@ -8,6 +8,7 @@ import (
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 )
 
 // collKind is how a COLLATE in the statement orders the texts it labels.
@@ -44,19 +45,12 @@ func settled(k collKind, national bool) collKind {
 	return collDictUpper
 }
 
-// textCompare orders two texts under a COLLATE: by code point for collCode, otherwise by the letters regardless of case and then by the case of the first letter that differs.
+// textCompare orders two texts under a COLLATE: by code point for collCode, otherwise by the letters regardless of case (by a varchar's rules under a SQL_ collation, by the Windows ones under any other) and then by the case of each letter, a small letter first except under collDictUpper.
 func textCompare(a, b string, kind collKind) int {
 	if kind == collCode {
 		return strings.Compare(fold.Pad(a), fold.Pad(b))
 	}
-	if c := fold.Compare(a, b); c != 0 {
-		return c
-	}
-	c := strings.Compare(fold.Pad(a), fold.Pad(b))
-	if kind == collDict {
-		return -c
-	}
-	return c
+	return fold.CompareCS(a, b, kindOf(kind != collDictUpper), kind == collDictUpper)
 }
 
 // collatedOrder is the order the COLLATE operands of the statement name for the column called col ("" for an operand that is no column): that of the operands that are it where there are any, else that of all of them; collNone where none orders or the ones that count disagree.
@@ -129,4 +123,48 @@ func (e *Env) orderedTruth(p *tds.Predicate, op tds.Op, v, rhs any) (truth, bool
 		return truthTrue, false
 	}
 	return truthOf(satisfies(op, textCompare(a, b, kind))), true
+}
+
+// orderNational is whether an ORDER BY term sorts an nvarchar, which the Windows rules order.
+func (e *Env) orderNational(o tds.OrderItem) bool {
+	if e == nil {
+		return false
+	}
+	if o.Expr != nil {
+		return isNationalType(e.typeOf(o.Expr))
+	}
+	if e.colType == nil {
+		return false
+	}
+	t, ok := e.colType(o.Column)
+	return ok && isNationalType(t)
+}
+
+// predNational is whether a comparison is made as nvarchar texts: either side is an nvarchar (a text beside one is read as one).
+func (e *Env) predNational(p *tds.Predicate) bool {
+	if e == nil {
+		return false
+	}
+	return isNationalType(e.predType(p.LeftExpr, p.Column)) || isNationalType(rightTypeOf(e, p))
+}
+
+// nationalOperand is whether an operand, an expression or a column, is an nvarchar.
+func nationalOperand(e *Env, ve *tds.ValueExpr, col string) bool {
+	return e != nil && isNationalType(e.predType(ve, col))
+}
+
+// NationalCols is for each column whether it is an nvarchar; nil where none is.
+func NationalCols(cols []catalog.Column) []bool { return nationalCols(cols) }
+
+func nationalCols(cols []catalog.Column) []bool {
+	var out []bool
+	for i, c := range cols {
+		if isNationalType(c.Type) {
+			if out == nil {
+				out = make([]bool, len(cols))
+			}
+			out[i] = true
+		}
+	}
+	return out
 }

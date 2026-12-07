@@ -44,16 +44,25 @@ func readRanked(t *testing.T, name string) []ranked {
 }
 
 func TestAVarcharOrdersAsSQLServerDoes(t *testing.T) {
-	rows := readRanked(t, "testdata/varchar_order.tsv")
-	if len(rows) < 5000 {
+	checkOrder(t, "testdata/varchar_order.tsv", Varchar, 5000)
+}
+
+func TestANationalOrdersAsSQLServerDoes(t *testing.T) {
+	checkOrder(t, "testdata/national_order.tsv", National, 6000)
+}
+
+func checkOrder(t *testing.T, file string, k Kind, least int) {
+	t.Helper()
+	rows := readRanked(t, file)
+	if len(rows) < least {
 		t.Fatalf("%d strings", len(rows))
 	}
 	sorted := append([]ranked{}, rows...)
-	sort.SliceStable(sorted, func(i, j int) bool { return Compare(sorted[i].text, sorted[j].text) < 0 })
+	sort.SliceStable(sorted, func(i, j int) bool { return CompareKind(sorted[i].text, sorted[j].text, k) < 0 })
 	bad := 0
 	for i := 1; i < len(sorted); i++ {
 		a, b := sorted[i-1], sorted[i]
-		c := Compare(a.text, b.text)
+		c := CompareKind(a.text, b.text, k)
 		switch {
 		case a.rank == b.rank && c != 0, a.rank < b.rank && c >= 0, a.rank > b.rank:
 			bad++
@@ -68,10 +77,19 @@ func TestAVarcharOrdersAsSQLServerDoes(t *testing.T) {
 }
 
 func TestAVarcharEqualsAsSQLServerDoes(t *testing.T) {
-	rows := readRanked(t, "testdata/varchar_order.tsv")
+	checkEquals(t, "testdata/varchar_order.tsv", Varchar)
+}
+
+func TestANationalEqualsAsSQLServerDoes(t *testing.T) {
+	checkEquals(t, "testdata/national_order.tsv", National)
+}
+
+func checkEquals(t *testing.T, file string, kind Kind) {
+	t.Helper()
+	rows := readRanked(t, file)
 	byKey := map[string]int{}
 	for _, r := range rows {
-		k := Key(Pad(r.text))
+		k := KeyKind(Pad(r.text), kind)
 		if rank, seen := byKey[k]; seen && rank != r.rank {
 			t.Errorf("%q shares its key with a string of rank %d, SQL Server ranks it %d", r.text, rank, r.rank)
 		}
@@ -79,7 +97,7 @@ func TestAVarcharEqualsAsSQLServerDoes(t *testing.T) {
 	}
 	byRank := map[int]string{}
 	for _, r := range rows {
-		k := Key(Pad(r.text))
+		k := KeyKind(Pad(r.text), kind)
 		if prev, seen := byRank[r.rank]; seen && prev != k {
 			t.Errorf("%q has another key than a string SQL Server finds equal to it", r.text)
 		}

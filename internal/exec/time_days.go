@@ -82,7 +82,7 @@ func timeNumberList(env *Env, p *tds.Predicate, v any, list []any) ([]any, error
 			continue
 		}
 		out[i] = c
-		if cmpTruth(tds.OpEq, v, c, false) == truthTrue {
+		if cmpTruth(tds.OpEq, v, c, false, false) == truthTrue {
 			return out[:i+1], nil
 		}
 	}
@@ -157,7 +157,7 @@ func timeNullif(ve *tds.ValueExpr, args []any, env *Env) (any, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
-	if cmpTruth(tds.OpEq, a, b, false) == truthTrue {
+	if cmpTruth(tds.OpEq, a, b, false, false) == truthTrue {
 		return nil, true, nil
 	}
 	return args[0], true, nil
