@@ -269,10 +269,15 @@ func withoutEra(rs []rune, c *culture.Culture) []rune {
 			words = append(words, "AD")
 		}
 	}
-	if n.EraAlt != "" {
-		words = append(words, n.EraAlt)
+	words = append(words, n.EraAlt...)
+	clock := strings.ContainsAny(string(rs), ":"+n.TimeSep)
+	kept := words[:0]
+	for _, w := range words {
+		if !clock || !strings.EqualFold(w, n.AM) && !strings.EqualFold(w, n.PM) {
+			kept = append(kept, w)
+		}
 	}
-	return replaceNames(rs, longestFirst(refsOf(0, 1, words)))
+	return replaceNames(rs, longestFirst(refsOf(0, 1, kept)))
 }
 
 // parseCivil reads a date and a time as .NET reads them under a culture: the numbers in the order of the culture, the names of its months and days, the words its patterns put between them, the clock before or after the date with an AM or a PM, a Z or an offset.

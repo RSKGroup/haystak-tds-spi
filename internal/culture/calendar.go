@@ -42,6 +42,8 @@ func (k Calendar) Fields(t time.Time) (y, m, d int, ok bool) {
 		return gy + buddhistOffset, int(gm), gd, true
 	case Persian:
 		return persianFields(unixDay(gy, int(gm), gd) - persianEpoch)
+	case UmAlQura:
+		return umAlQuraFields(unixDay(gy, int(gm), gd) - umAlQuraEpoch)
 	}
 	return gy, int(gm), gd, true
 }
@@ -51,6 +53,8 @@ func (k Calendar) Date(y, m, d int) (time.Time, bool) {
 	switch k {
 	case Persian:
 		return persianDate(y, m, d)
+	case UmAlQura:
+		return umAlQuraDate(y, m, d)
 	case Buddhist:
 		y -= buddhistOffset
 	}
@@ -67,6 +71,8 @@ func (k Calendar) Pivot() int {
 		return 2572
 	case Persian:
 		return 1409
+	case UmAlQura:
+		return 1451
 	}
 	return 2029
 }

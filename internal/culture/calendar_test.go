@@ -99,3 +99,42 @@ func TestPersianTableHoldsEveryYear(t *testing.T) {
 		t.Errorf("%d leap years, SQL Server has 2270", n)
 	}
 }
+
+func TestUmAlQuraCalendarIsTheSqlServerTable(t *testing.T) {
+	if len(umAlQuraMonths) != 3*umAlQuraYears {
+		t.Fatalf("the table is %d hex digits", len(umAlQuraMonths))
+	}
+	if n := umAlQuraStarts()[umAlQuraYears]; n != 64850 {
+		t.Errorf("the table holds %d days, SQL Server's range has 64850", n)
+	}
+	for _, c := range []struct {
+		g       time.Time
+		y, m, d int
+	}{
+		{time.Date(1900, 4, 30, 0, 0, 0, 0, time.UTC), 1318, 1, 1},
+		{time.Date(2026, 3, 6, 14, 5, 9, 0, time.UTC), 1447, 9, 17},
+		{time.Date(2077, 11, 16, 0, 0, 0, 0, time.UTC), 1500, 12, 30},
+	} {
+		y, m, d, ok := UmAlQura.Fields(c.g)
+		if !ok || y != c.y || m != c.m || d != c.d {
+			t.Errorf("%s is %d/%d/%d (%v), want %d/%d/%d", c.g.Format("2006-01-02"), y, m, d, ok, c.y, c.m, c.d)
+		}
+		back, found := UmAlQura.Date(c.y, c.m, c.d)
+		if !found || back.Format("2006-01-02") != c.g.Format("2006-01-02") {
+			t.Errorf("%d/%d/%d reads back as %s (%v)", c.y, c.m, c.d, back.Format("2006-01-02"), found)
+		}
+	}
+	for _, g := range []time.Time{time.Date(1900, 4, 29, 0, 0, 0, 0, time.UTC), time.Date(2077, 11, 17, 0, 0, 0, 0, time.UTC), time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)} {
+		if _, _, _, ok := UmAlQura.Fields(g); ok {
+			t.Errorf("%s is outside the calendar", g.Format("2006-01-02"))
+		}
+	}
+	for _, c := range [][3]int{{1317, 12, 29}, {1501, 1, 1}, {1318, 0, 1}, {1318, 13, 1}, {1318, 1, 0}, {1318, 1, 31}, {1500, 12, 31}} {
+		if day, ok := UmAlQura.Date(c[0], c[1], c[2]); ok {
+			t.Errorf("%d/%d/%d is no Hijri day, read as %s", c[2], c[1], c[0], day.Format("2006-01-02"))
+		}
+	}
+	if UmAlQura.Pivot() != 1451 {
+		t.Errorf("pivot %d", UmAlQura.Pivot())
+	}
+}
