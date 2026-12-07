@@ -63,13 +63,19 @@ func oracleKeys(raw []byte, section string, skip ...string) []string {
 			break
 		}
 	}
-	dec.Token() // [
-	dec.Token() // {
+	if _, err := dec.Token(); err != nil { // [
+		return nil
+	}
+	if _, err := dec.Token(); err != nil { // {
+		return nil
+	}
 	var keys []string
 	for dec.More() {
 		k, _ := dec.Token()
 		var v any
-		dec.Decode(&v)
+		if err := dec.Decode(&v); err != nil {
+			return nil
+		}
 		name := k.(string)
 		drop := false
 		for _, s := range skip {
@@ -95,13 +101,6 @@ func TestLegacyViewsOfTheExampleSchemaAnswerAsSQLServerDoes(t *testing.T) {
 	ids := map[float64]string{}
 	for _, o := range want.O {
 		ids[o["id"].(float64)] = o["name"].(string)
-	}
-	type view struct {
-		section, from string
-		key           func(map[string]any) string
-		skip          []string
-		cols          []string
-		got           [][]any
 	}
 	check := func(label string, w []map[string]any, keys []string, lead []string, rows [][]any, key func(map[string]any) string, special func(k string, wv, gv any) (bool, bool)) {
 		t.Helper()

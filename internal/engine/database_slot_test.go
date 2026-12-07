@@ -52,7 +52,7 @@ func (p perDatabase) DescribeDatabase(ctx context.Context, db string) (catalog.S
 	if b, ok := p.dbs[db]; ok { // the backend is case-sensitive: the name must be as it lists it
 		return b.Describe(ctx)
 	}
-	return p.Backend.Describe(ctx)
+	return p.Describe(ctx)
 }
 
 func (p perDatabase) Scan(ctx context.Context, q *tds.Query) (tds.Rows, error) {
