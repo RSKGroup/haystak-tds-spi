@@ -606,7 +606,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {
@@ -739,10 +739,10 @@ func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Pred
 }
 
 // Like is T-SQL's LIKE under the default case-insensitive collation, as a catalog procedure reads a name pattern.
-func Like(s, pattern string) bool { return likeMatch(s, pattern, false, 0) }
+func Like(s, pattern string) bool { return likeMatch(s, pattern, false, collNone, 0) }
 
-// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none).
-func likeMatch(s, pattern string, exact bool, esc rune) bool {
+// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none); a range of an exact collation follows the order kind says.
+func likeMatch(s, pattern string, exact bool, kind collKind, esc rune) bool {
 	if !exact {
 		s, pattern = fold.Key(s), fold.Key(pattern)
 		if esc >= 'A' && esc <= 'Z' {
@@ -767,7 +767,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 			case c == '_':
 				matched, pi = true, pi+1
 			case c == '[':
-				if in, n := likeClass(pat[pi:], str[si], esc, exact); n > 0 {
+				if in, n := likeClass(pat[pi:], str[si], esc, exact, kind); n > 0 {
 					matched, pi = in, pi+n
 				} else {
 					matched, pi = str[si] == '[', pi+1
@@ -793,7 +793,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 }
 
 // likeClass matches c against the [set] opening p (n its length, 0 if unclosed); esc makes ^ - ] plain members.
-func likeClass(p []rune, c rune, esc rune, exact bool) (in bool, n int) {
+func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind) (in bool, n int) {
 	i := 1
 	neg := i < len(p) && p[i] == '^'
 	if neg {
@@ -816,7 +816,7 @@ func likeClass(p []rune, c rune, esc rune, exact bool) (in bool, n int) {
 	}
 	for k := 0; k < len(set); k++ {
 		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] {
-			in = in || inRange(c, set[k], set[k+2], exact)
+			in = in || inRange(c, set[k], set[k+2], exact, kind)
 			k += 2
 			continue
 		}
@@ -825,12 +825,23 @@ func likeClass(p []rune, c rune, esc rune, exact bool) (in bool, n int) {
 	return in != neg, i + 1
 }
 
-// inRange is whether c lies from lo to hi: by code point for an exact collation, otherwise in the order of the default collation.
-func inRange(c, lo, hi rune, exact bool) bool {
-	if exact {
+// inRange is whether c lies from lo to hi: in the order of the default collation, by the order of the COLLATE where kind is one, otherwise by code point.
+func inRange(c, lo, hi rune, exact bool, kind collKind) bool {
+	switch {
+	case !exact:
+		return fold.CompareRune(c, lo) >= 0 && fold.CompareRune(c, hi) <= 0
+	case kind == collNone:
 		return c >= lo && c <= hi
 	}
-	return fold.CompareRune(c, lo) >= 0 && fold.CompareRune(c, hi) <= 0
+	return charCompare(c, lo, kind) >= 0 && charCompare(c, hi, kind) <= 0
+}
+
+// charCompare orders two characters of a range under the COLLATE kind: as the Windows rules do for a range, otherwise as texts.
+func charCompare(a, b rune, kind collKind) int {
+	if kind == collDict {
+		return fold.CompareChar(a, b)
+	}
+	return textCompare(string(a), string(b), kind)
 }
 
 func satisfies(op tds.Op, c int) bool {

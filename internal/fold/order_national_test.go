@@ -4,7 +4,10 @@
 package fold
 
 import (
+	"bufio"
 	"math/rand"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -130,5 +133,32 @@ func TestANationalKeysDoNotCollide(t *testing.T) {
 	long := strings.Repeat("a", 70000)
 	if KeyKind(long+"\x01", National) == KeyKind(strings.Repeat("a", 4464)+"\x01"+strings.Repeat("a", 65536), National) {
 		t.Errorf("two places 65536 apart share a key")
+	}
+}
+
+// The answers are SQL Server 2022's for a character beside the bound of a LIKE range under Latin1_General_CS_AS (gen_likechar.py): a ligature lies between its first letter and the capital of it.
+func TestACharacterOfARangeIsOrderedAsSQLServerDoes(t *testing.T) {
+	f, err := os.Open("testdata/like_range.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	n := 0
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		a, rest, _ := strings.Cut(sc.Text(), "\t")
+		b, w, _ := strings.Cut(rest, "\t")
+		want, err := strconv.Atoi(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ra, rb := []rune(a)[0], []rune(b)[0]
+		if got := CompareChar(ra, rb); got != want {
+			t.Errorf("CompareChar(%q, %q) = %d, SQL Server answers %d", a, b, got, want)
+		}
+		n++
+	}
+	if n != 4096 {
+		t.Errorf("read %d pairs", n)
 	}
 }

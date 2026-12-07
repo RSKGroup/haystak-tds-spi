@@ -67,6 +67,9 @@ func compareKind(a, b any, kind collKind, national bool) (int, bool) {
 
 // collatedOrder is the order the COLLATE operands of the statement name for the column called col ("" for an operand that is no column): that of the operands that are it where there are any, else that of all of them; collNone where none orders or the ones that count disagree.
 func (e *Env) collatedOrder(col string) collKind {
+	if e == nil {
+		return collNone
+	}
 	var by, all collKind
 	byBad, allBad := false, false
 	for _, ve := range e.collated {
@@ -119,7 +122,7 @@ func (e *Env) predicateKind(p *tds.Predicate) collKind {
 	if k != collDictSQL {
 		return k
 	}
-	return settled(k, isNationalType(e.typeOf(left)) || right != nil && isNationalType(e.typeOf(right)))
+	return settled(k, isNationalType(e.collatedType(left)) || right != nil && isNationalType(e.collatedType(right)))
 }
 
 // orderedTruth is the truth of `v op rhs` for two texts a COLLATE orders; false in the second result where they are no two texts or no COLLATE orders them.

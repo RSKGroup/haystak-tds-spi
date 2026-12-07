@@ -22,7 +22,7 @@ func (e *Env) operandKind(ve *tds.ValueExpr) collKind {
 
 // collatedType is the type of an operand a COLLATE labels; an expression over an aggregate is typed by its aggregates.
 func (e *Env) collatedType(ve *tds.ValueExpr) types.Type {
-	if hasAggCall(ve) {
+	if e != nil && hasAggCall(ve) {
 		return aggExprType(ve, e.srcCols, e.srcIdx)
 	}
 	return e.typeOf(ve)

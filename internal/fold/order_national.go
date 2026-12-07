@@ -174,6 +174,24 @@ func CompareCS(a, b string, k Kind, upperFirst bool) int {
 	return compareSpecials(spa, spb)
 }
 
+// CompareChar orders two characters as a range of LIKE does under a case-sensitive Windows collation: by the first letter of each and its case, a character of two letters (a ligature) after the one letter it begins with and two ligatures by code point.
+func CompareChar(a, b rune) int {
+	var ba, bb [2]elem
+	ea, _ := natElems(string(a), ba[:0], nil)
+	eb, _ := natElems(string(b), bb[:0], nil)
+	if len(ea) > 1 && len(eb) > 1 {
+		return cmpUint(uint32(a), uint32(b))
+	}
+	fa, fb := ea[:min(1, len(ea))], eb[:min(1, len(eb))]
+	if c := compareElems(fa, fb, natSpace); c != 0 {
+		return c
+	}
+	if ta, tb := at(fa, 0, natSpace).t, at(fb, 0, natSpace).t; ta != tb {
+		return cmpUint(uint32(ta), uint32(tb))
+	}
+	return compareElems(ea[len(fa):], eb[len(fb):], natSpace)
+}
+
 func keyNational(s string) string {
 	var ba [32]elem
 	var sa [4]special

@@ -229,11 +229,20 @@ func foldPair(p *tds.Predicate) (truth, bool) {
 	}
 	switch {
 	case p.Op == tds.OpLike:
-		return likeTruth(l, r, p.CaseSensitive, p.Escape), true
+		return likeTruth(l, r, p.CaseSensitive, foldKind(p, national), p.Escape), true
 	case compareVerb(p.Op) != "":
 		return cmpTruth(p.Op, l, r, p.CaseSensitive, national), true
 	}
 	return truthTrue, false
+}
+
+// foldKind is the order of the COLLATE a comparison of two literals is written with.
+func foldKind(p *tds.Predicate, national bool) collKind {
+	k := collationOrder(p.LeftExpr.Collate)
+	if ve, ok := p.Value.(*tds.ValueExpr); ok && k == collNone {
+		k = collationOrder(ve.Collate)
+	}
+	return settled(k, national)
 }
 
 // sameFamily says two literals are both numbers or both texts.
