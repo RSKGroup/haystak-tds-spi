@@ -29,7 +29,6 @@ var procDispatch = map[string]procFunc{
 	"sp_pkeys":             spPkeys,
 	"sp_fkeys":             spFkeys,
 	"sp_helpindex":         spHelpindex,
-	"sp_helpconstraint":    spHelpconstraint,
 	"sp_helpdb":            spHelpdb,
 	"sp_configure":         spConfigure,
 	"sp_lock":              spLock,
@@ -61,6 +60,7 @@ func spWho(ctx context.Context, _ tds.Backend, _ []procArg) (tds.Rows, bool, err
 // Registered in init, not the literal, to break the cycle spExecuteSQL -> queryOne -> execProc -> procDispatch.
 func init() {
 	procDispatch["sp_executesql"] = spExecuteSQL
+	procDispatch["sp_helpconstraint"] = spHelpconstraint
 	procDispatch["sp_columns"] = spColumns
 	procDispatch["sp_statistics"] = spStatistics
 	procDispatch["sp_columns_90"] = spColumns90
@@ -567,35 +567,6 @@ func spHelpindex(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, 
 	} else if ok {
 		for _, ix := range sysviews.TableIndexes(t) {
 			data = append(data, []any{ix.Name, indexDesc(ix), strings.Join(ix.Columns, ", ")})
-		}
-	}
-	rs, err := exec.Apply(cols, data, &tds.Query{})
-	return rs, true, err
-}
-
-// spHelpconstraint is the SSMS constraint summary: PK / FK / CHECK / DEFAULT on a table.
-func spHelpconstraint(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	table := unqualifyProc(arg(args, "@objname", 0))
-	qualifier := currentDB(ctx)
-	cols := []catalog.Column{sn("constraint_type"), sn("constraint_name"), nstr("constraint_keys")}
-	var data [][]any
-	if t, ok, err := findTable(ctx, b, qualifier, table); err != nil {
-		return nil, true, err
-	} else if ok {
-		if len(t.PrimaryKey) > 0 {
-			data = append(data, []any{"PRIMARY KEY (clustered)", "PK_" + t.Name, strings.Join(t.PrimaryKey, ", ")})
-		}
-		for _, fk := range t.ForeignKeys {
-			keys := strings.Join(fk.Columns, ", ") + " REFERENCES " + fk.RefTable + " (" + strings.Join(fk.RefColumns, ", ") + ")"
-			data = append(data, []any{"FOREIGN KEY", exec.ForeignKeyName(t.Name, fk), keys})
-		}
-		for _, ck := range t.Checks {
-			data = append(data, []any{"CHECK", ck.Name, ck.Expression})
-		}
-		for _, c := range t.Columns {
-			if c.Default != "" {
-				data = append(data, []any{"DEFAULT on column " + c.Name, "DF_" + t.Name + "_" + c.Name, c.Default})
-			}
 		}
 	}
 	rs, err := exec.Apply(cols, data, &tds.Query{})

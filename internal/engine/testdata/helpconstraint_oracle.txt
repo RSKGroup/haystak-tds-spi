@@ -1,0 +1,248 @@
+>>> EXEC sp_helpconstraint 'products'
+products
+
+ 
+CHECK on column price|CK_products_price|(n/a)|(n/a)|Enabled|Is_For_Replication|([price]>=(0))
+DEFAULT on column created|DF_products_created|(n/a)|(n/a)|(n/a)|(n/a)|(getdate())
+PRIMARY KEY (clustered)|PK_products|(n/a)|(n/a)|(n/a)|(n/a)|product_id
+UNIQUE (non-clustered)|UX_products_sku|(n/a)|(n/a)|(n/a)|(n/a)|sku
+
+ 
+testdb.dbo.product_tags: FK_product_tags_products
+<<<
+>>> EXEC sp_helpconstraint 'product_tags'
+product_tags
+
+ 
+FOREIGN KEY|FK_product_tags_products|No Action|No Action|Enabled|Is_For_Replication|product_id
+ | | | | | |REFERENCES testdb.dbo.products (product_id)
+PRIMARY KEY (clustered)|PK_product_tags|(n/a)|(n/a)|(n/a)|(n/a)|product_id, tag
+
+ 
+No foreign keys reference table 'product_tags', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'categories'
+categories
+
+ 
+FOREIGN KEY|FK_categories_categories|No Action|No Action|Enabled|Is_For_Replication|parent_id
+ | | | | | |REFERENCES testdb.dbo.categories (category_id)
+PRIMARY KEY (clustered)|PK_categories|(n/a)|(n/a)|(n/a)|(n/a)|category_id
+
+ 
+testdb.dbo.categories: FK_categories_categories
+<<<
+>>> EXEC sp_helpconstraint 'sales'
+sales
+
+ 
+No constraints are defined on object 'sales', or you do not have permissions.
+ 
+No foreign keys reference table 'sales', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'hc_child'
+hc_child
+
+ 
+CHECK on column r|CK_hc_child_r|(n/a)|(n/a)|Enabled|Is_For_Replication|([r]>(0))
+CHECK Table Level |CK_hc_child_tbl|(n/a)|(n/a)|Enabled|Is_For_Replication|([pa] IS NULL OR [q]>(0))
+DEFAULT on column pa|DF_hc_child_pa|(n/a)|(n/a)|(n/a)|(n/a)|((1))
+DEFAULT on column pb|DF_hc_child_pb|(n/a)|(n/a)|(n/a)|(n/a)|((2))
+DEFAULT on column q|DF_hc_child_q|(n/a)|(n/a)|(n/a)|(n/a)|((7))
+FOREIGN KEY|FK_hc_cascade|Cascade|No Action|Enabled|Is_For_Replication|pa, pb
+ | | | | | |REFERENCES testdb.dbo.hc_parent (a, b)
+FOREIGN KEY|FK_hc_default|Set Default|Set Default|Enabled|Is_For_Replication|q
+ | | | | | |REFERENCES testdb.dbo.hc_parent3 (a)
+FOREIGN KEY|FK_hc_self|No Action|No Action|Enabled|Is_For_Replication|id
+ | | | | | |REFERENCES testdb.dbo.hc_child (id)
+FOREIGN KEY|FK_hc_setnull|Set Null|Cascade|Enabled|Is_For_Replication|r
+ | | | | | |REFERENCES testdb.dbo.hc_parent2 (a)
+PRIMARY KEY (clustered)|PK_hc_child|(n/a)|(n/a)|(n/a)|(n/a)|id
+UNIQUE (non-clustered)|UQ_hc_child|(n/a)|(n/a)|(n/a)|(n/a)|q, r
+
+ 
+testdb.dbo.hc_child: FK_hc_self
+<<<
+>>> EXEC sp_helpconstraint 'hc_parent'
+hc_parent
+
+ 
+PRIMARY KEY (clustered)|PK_hc_parent|(n/a)|(n/a)|(n/a)|(n/a)|a, b
+
+ 
+testdb.dbo.hc_child: FK_hc_cascade
+<<<
+>>> EXEC sp_helpconstraint 'hc_parent2'
+hc_parent2
+
+ 
+PRIMARY KEY (clustered)|PK_hc_parent2|(n/a)|(n/a)|(n/a)|(n/a)|a
+
+ 
+testdb.dbo.hc_child: FK_hc_setnull
+<<<
+>>> EXEC sp_helpconstraint 'hc_parent3'
+hc_parent3
+
+ 
+PRIMARY KEY (clustered)|PK_hc_parent3|(n/a)|(n/a)|(n/a)|(n/a)|a
+
+ 
+testdb.dbo.hc_child: FK_hc_default
+<<<
+>>> EXEC sp_helpconstraint 'hc_ord'
+hc_ord
+
+ 
+CHECK on column y|CK_A|(n/a)|(n/a)|Enabled|Is_For_Replication|([y]>(0))
+CHECK on column x|ck_b|(n/a)|(n/a)|Enabled|Is_For_Replication|([x]>(0))
+DEFAULT on column w|DF_hc_ord_w|(n/a)|(n/a)|(n/a)|(n/a)|((2))
+DEFAULT on column z|DF_hc_ord_z|(n/a)|(n/a)|(n/a)|(n/a)|((1))
+PRIMARY KEY (clustered)|pk_x|(n/a)|(n/a)|(n/a)|(n/a)|id
+UNIQUE (non-clustered)|UQ_1|(n/a)|(n/a)|(n/a)|(n/a)|v
+UNIQUE (non-clustered)|UQ_z|(n/a)|(n/a)|(n/a)|(n/a)|u
+
+ 
+No foreign keys reference table 'hc_ord', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'dbo.hc_parent', 'nomsg'
+PRIMARY KEY (clustered)|PK_hc_parent|(n/a)|(n/a)|(n/a)|(n/a)|a, b
+
+ 
+testdb.dbo.hc_child: FK_hc_cascade
+<<<
+>>> EXEC sp_helpconstraint @objname = N'[dbo].[hc_parent]', @nomsg = 'NOMSG'
+PRIMARY KEY (clustered)|PK_hc_parent|(n/a)|(n/a)|(n/a)|(n/a)|a, b
+
+ 
+testdb.dbo.hc_child: FK_hc_cascade
+<<<
+>>> EXEC sp_helpconstraint 'hc_child', 'msg'
+hc_child
+
+ 
+CHECK on column r|CK_hc_child_r|(n/a)|(n/a)|Enabled|Is_For_Replication|([r]>(0))
+CHECK Table Level |CK_hc_child_tbl|(n/a)|(n/a)|Enabled|Is_For_Replication|([pa] IS NULL OR [q]>(0))
+DEFAULT on column pa|DF_hc_child_pa|(n/a)|(n/a)|(n/a)|(n/a)|((1))
+DEFAULT on column pb|DF_hc_child_pb|(n/a)|(n/a)|(n/a)|(n/a)|((2))
+DEFAULT on column q|DF_hc_child_q|(n/a)|(n/a)|(n/a)|(n/a)|((7))
+FOREIGN KEY|FK_hc_cascade|Cascade|No Action|Enabled|Is_For_Replication|pa, pb
+ | | | | | |REFERENCES testdb.dbo.hc_parent (a, b)
+FOREIGN KEY|FK_hc_default|Set Default|Set Default|Enabled|Is_For_Replication|q
+ | | | | | |REFERENCES testdb.dbo.hc_parent3 (a)
+FOREIGN KEY|FK_hc_self|No Action|No Action|Enabled|Is_For_Replication|id
+ | | | | | |REFERENCES testdb.dbo.hc_child (id)
+FOREIGN KEY|FK_hc_setnull|Set Null|Cascade|Enabled|Is_For_Replication|r
+ | | | | | |REFERENCES testdb.dbo.hc_parent2 (a)
+PRIMARY KEY (clustered)|PK_hc_child|(n/a)|(n/a)|(n/a)|(n/a)|id
+UNIQUE (non-clustered)|UQ_hc_child|(n/a)|(n/a)|(n/a)|(n/a)|q, r
+
+ 
+testdb.dbo.hc_child: FK_hc_self
+<<<
+>>> EXEC sp_helpconstraint 'HC_PARENT'
+HC_PARENT
+
+ 
+PRIMARY KEY (clustered)|PK_hc_parent|(n/a)|(n/a)|(n/a)|(n/a)|a, b
+
+ 
+testdb.dbo.hc_child: FK_hc_cascade
+<<<
+>>> EXEC sp_helpconstraint 'testdb.dbo.hc_parent', 'nomsg'
+PRIMARY KEY (clustered)|PK_hc_parent|(n/a)|(n/a)|(n/a)|(n/a)|a, b
+
+ 
+testdb.dbo.hc_child: FK_hc_cascade
+<<<
+>>> EXEC sp_helpconstraint 'sales', 'nomsg'
+No constraints are defined on object 'sales', or you do not have permissions.
+ 
+No foreign keys reference table 'sales', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'vActiveProducts'
+vActiveProducts
+
+ 
+No constraints are defined on object 'vActiveProducts', or you do not have permissions.
+ 
+No foreign keys reference table 'vActiveProducts', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'sys.objects', 'nomsg'
+No constraints are defined on object 'sys.objects', or you do not have permissions.
+ 
+No foreign keys reference table 'sys.objects', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'users'
+users
+
+ 
+PRIMARY KEY (clustered)|PK_users|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+testdb.dbo.orders: FK_orders_users
+<<<
+>>> EXEC sp_helpconstraint 'orders'
+orders
+
+ 
+FOREIGN KEY|FK_orders_users|No Action|No Action|Enabled|Is_For_Replication|user_id
+ | | | | | |REFERENCES testdb.dbo.users (id)
+PRIMARY KEY (clustered)|PK_orders|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+No foreign keys reference table 'orders', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'depts'
+depts
+
+ 
+PRIMARY KEY (clustered)|PK_depts|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+testdb.dbo.emps: FK_emps_depts
+<<<
+>>> EXEC sp_helpconstraint 'emps'
+emps
+
+ 
+FOREIGN KEY|FK_emps_depts|No Action|No Action|Enabled|Is_For_Replication|dept_id
+ | | | | | |REFERENCES testdb.dbo.depts (id)
+PRIMARY KEY (clustered)|PK_emps|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+No foreign keys reference table 'emps', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'hq'
+hq
+
+ 
+FOREIGN KEY|FK_hq_hp|No Action|No Action|Enabled|Is_For_Replication|p
+ | | | | | |REFERENCES testdb.dbo.hp (a)
+PRIMARY KEY (clustered)|PK_hq|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+No foreign keys reference table 'hq', or you do not have permissions on referencing tables.
+<<<
+>>> EXEC sp_helpconstraint 'hp'
+hp
+
+ 
+PRIMARY KEY (clustered)|PK_hp|(n/a)|(n/a)|(n/a)|(n/a)|a
+
+ 
+testdb.dbo.ha: FK_ha_hp
+testdb.dbo.hq: FK_hq_hp
+testdb.dbo.hr: FK_hr_hp
+testdb.dbo.hr: FK_hr_hp2
+<<<
+>>> EXEC sp_helpconstraint 'hr', 'nomsg'
+FOREIGN KEY|FK_hr_hp|No Action|No Action|Enabled|Is_For_Replication|p
+ | | | | | |REFERENCES testdb.dbo.hp (a)
+FOREIGN KEY|FK_hr_hp2|No Action|No Action|Enabled|Is_For_Replication|q
+ | | | | | |REFERENCES testdb.dbo.hp (a)
+PRIMARY KEY (clustered)|PK_hr|(n/a)|(n/a)|(n/a)|(n/a)|id
+
+ 
+No foreign keys reference table 'hr', or you do not have permissions on referencing tables.
+<<<

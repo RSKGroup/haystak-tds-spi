@@ -13,6 +13,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/procedures/control"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 )
 
 type ctxKey int
@@ -69,10 +70,31 @@ func (s *Session) Database() string { return s.db }
 type Result struct {
 	Rows     tds.Rows
 	Affected int64
+	Info     *Info // a message the client reads between the result sets, with no rows of its own
 }
+
+// Info is an informational message of a statement (a PRINT, or an error of severity 10 or less).
+type Info struct {
+	Number  int
+	State   uint8
+	Class   uint8
+	Message string
+}
+
+// infoRows is the place of a message among the result sets a statement sends; it has no columns and no rows.
+type infoRows struct{ info Info }
+
+func (infoRows) Columns() []catalog.Column { return nil }
+func (infoRows) Next() bool                { return false }
+func (infoRows) Values() ([]any, error)    { return nil, nil }
+func (infoRows) Err() error                { return nil }
+func (infoRows) Close() error              { return nil }
 
 func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string, error) {
 	res, envDB, err := s.ExecBatch(ctx, sql)
+	for len(res) > 0 && res[len(res)-1].Info != nil { // a message is no result set
+		res = res[:len(res)-1]
+	}
 	if err != nil || len(res) == 0 {
 		return nil, -1, envDB, err
 	}
@@ -138,6 +160,12 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		if rs != nil {
 			failed := false
 			for _, set := range setsOf(rs) {
+				if m, ok := set.(infoRows); ok {
+					if !s.fmtOnly {
+						res = append(res, Result{Affected: -1, Info: &m.info})
+					}
+					continue
+				}
 				if s.rowCount > 0 {
 					set = exec.CapStreamed(set, s.rowCount)
 				}

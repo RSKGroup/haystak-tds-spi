@@ -125,6 +125,30 @@ func BuildErrors(errs []ErrorToken) []byte {
 	return append(out, done(DoneFinal|0x0002, 0, 0)...)
 }
 
+// InfoToken is one informational message SQL Server sends between the result sets of a batch: a PRINT, or an error of severity 10 or less. A State of 0 is state 1.
+type InfoToken struct {
+	Number uint32
+	Msg    string
+	Class  uint8
+	State  uint8
+}
+
+// BuildInfo is the INFO token of a message; the DONE that ends the batch follows the last token of the response.
+func BuildInfo(i InfoToken) []byte {
+	state := i.State
+	if state == 0 {
+		state = 1
+	}
+	var data []byte
+	data = binary.LittleEndian.AppendUint32(data, i.Number)
+	data = append(data, state, i.Class)
+	data = append(data, usVarchar(i.Msg)...)
+	data = append(data, bVarchar("haystak")...) // server name
+	data = append(data, bVarchar("")...)        // proc name
+	data = append(data, 0, 0, 0, 0)             // line number
+	return mkToken(tokenInfo, data)
+}
+
 // LoginError is a LOGIN7-phase rejection: a login-failed (18456, severity 14) ERROR token + DONE.
 func LoginError(msg string) []byte {
 	var data []byte
