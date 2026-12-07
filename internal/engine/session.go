@@ -11,6 +11,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/procedures/control"
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
@@ -80,7 +81,7 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 }
 
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
-	ctx = withTempStore(ctx)
+	ctx = routines.WithBatch(withTempStore(ctx), sql)
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})

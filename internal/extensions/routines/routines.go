@@ -30,10 +30,23 @@ type Arg struct {
 	Val  any
 }
 
-// HasHead reports whether the upper-cased SQL starts with `verb object` (whitespace-tolerant).
+// HasHead reports whether the upper-cased SQL starts with the words of `verb object`, with white space or comments between them, and has more after.
 func HasHead(up, verb, object string) bool {
-	rest := strings.TrimSpace(strings.TrimPrefix(up, verb))
-	return rest != up && strings.HasPrefix(rest, object+" ")
+	rest := up
+	for _, words := range [2]string{verb, object} {
+		for words != "" {
+			var w string
+			w, words, _ = strings.Cut(words, " ")
+			rest = batch.TrimLeadingComments(rest)
+			if !strings.HasPrefix(rest, w) {
+				return false
+			}
+			if rest = rest[len(w):]; rest != "" && wordEnd(rest, 0) > 0 {
+				return false
+			}
+		}
+	}
+	return strings.TrimSpace(rest) != ""
 }
 
 // AfterDrop returns the object name in a DROP statement (past the object keyword + optional IF EXISTS).
@@ -180,9 +193,96 @@ func LitSQL(v any) string {
 	return "NULL"
 }
 
-// ScriptDefinition reconstructs a runnable CREATE statement for r from its stored Body, so
-// sys.sql_modules and sp_helptext can hand back a definition that recreates the object.
+type batchKey struct{}
+
+// WithBatch carries the text of the batch being run, for the routine it creates to keep as written.
+func WithBatch(ctx context.Context, sql string) context.Context {
+	return context.WithValue(ctx, batchKey{}, sql)
+}
+
+// DefinitionText is what SQL Server keeps for the routine stmt creates: its batch as written, ALTER as CREATE, OR ALTER removed.
+func DefinitionText(ctx context.Context, stmt string) string {
+	text := stmt
+	if b, ok := ctx.Value(batchKey{}).(string); ok {
+		if lead := batch.TrimLeadingComments(b); strings.HasPrefix(lead, stmt) && onlyTrivia(lead[len(stmt):]) {
+			text = b
+		}
+	}
+	return createForm(text)
+}
+
+func onlyTrivia(s string) bool {
+	for i := 0; i < len(s); {
+		if c := s[i]; c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';' {
+			i++
+		} else if j := batch.SkipComment(s, i); j > i {
+			i = j
+		} else {
+			return false
+		}
+	}
+	return true
+}
+
+func createForm(s string) string {
+	i := skipTrivia(s, 0)
+	j := wordEnd(s, i)
+	switch {
+	case strings.EqualFold(s[i:j], "ALTER"):
+		return s[:i] + "CREATE" + s[j:]
+	case strings.EqualFold(s[i:j], "CREATE"):
+		k := skipTrivia(s, j)
+		l := wordEnd(s, k)
+		m := skipTrivia(s, l)
+		n := wordEnd(s, m)
+		if strings.EqualFold(s[k:l], "OR") && strings.EqualFold(s[m:n], "ALTER") {
+			return s[:k] + s[l:m] + s[n:]
+		}
+	}
+	return s
+}
+
+func skipTrivia(s string, i int) int {
+	for i < len(s) {
+		if c := s[i]; c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			i++
+		} else if j := batch.SkipComment(s, i); j > i {
+			i = j
+		} else {
+			break
+		}
+	}
+	return i
+}
+
+func wordEnd(s string, i int) int {
+	for i < len(s) && (s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] >= '0' && s[i] <= '9' || s[i] == '_') {
+		i++
+	}
+	return i
+}
+
+// InfoSchemaText is the first 4000 characters of a definition, all the INFORMATION_SCHEMA columns hold.
+func InfoSchemaText(s string) string {
+	n := 0
+	for i, r := range s {
+		w := 1
+		if r > 0xFFFF {
+			w = 2
+		}
+		if n+w > 4000 {
+			return s[:i]
+		}
+		n += w
+	}
+	return s
+}
+
+// ScriptDefinition is the CREATE text of r as written, else a runnable statement rebuilt from its Body.
 func ScriptDefinition(r *tds.Routine) string {
+	if r.Definition != "" {
+		return r.Definition
+	}
 	var b strings.Builder
 	switch r.Kind {
 	case tds.RoutineProc:

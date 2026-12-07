@@ -181,6 +181,34 @@ func conformRoutines(t testing.TB, b tds.Backend) {
 	if !strings.Contains(strings.Join(help, "\n"), "CREATE PROCEDURE [tdstest_proc]") {
 		t.Errorf("sp_helptext(tdstest_proc) = %v", help)
 	}
+
+	conformDefinition(t, b, store, db)
+}
+
+// conformDefinition checks that a backend which returns the Definition of a routine returns what it was given and that the catalog reads answer it; a backend that returns none is not failed, the gateway rebuilds the text for it.
+func conformDefinition(t testing.TB, b tds.Backend, store tds.RoutineStore, db string) {
+	t.Helper()
+	ctx := context.Background()
+	qctx := engine.WithDatabase(ctx, db)
+	const written = "/* written */ CREATE VIEW tdstest_def_view AS SELECT 2 AS two -- end\r\n"
+	if err := store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: "tdstest_def_view", Kind: tds.RoutineView, Body: "SELECT 2 AS two -- end", Definition: written}); err != nil {
+		t.Fatalf("PutRoutine(tdstest_def_view): %v", err)
+	}
+	defer func() { _ = store.DropRoutine(ctx, db, "tdstest_def_view") }()
+	r, found, err := store.GetRoutine(ctx, db, "tdstest_def_view")
+	if err != nil || !found {
+		t.Fatalf("GetRoutine(tdstest_def_view) = %v, %v", found, err)
+	}
+	if r.Definition != "" && r.Definition != written {
+		t.Errorf("GetRoutine returned Definition %q, written %q", r.Definition, written)
+	}
+	want := written
+	if r.Definition == "" {
+		want = "CREATE VIEW [tdstest_def_view]\nAS\nSELECT 2 AS two -- end"
+	}
+	if got := rowsOf(t, qctx, b, "SELECT OBJECT_DEFINITION(OBJECT_ID('tdstest_def_view'))"); len(got) != 1 || str(got[0][0]) != want {
+		t.Errorf("OBJECT_DEFINITION(tdstest_def_view) = %v, want %q", got, want)
+	}
 }
 
 func str(v any) string {

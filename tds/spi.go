@@ -115,6 +115,8 @@ type Routine struct {
 	Kind     RoutineKind
 	Body     string
 	Params   []RoutineParam // procedures only, in declared order
+	// Definition is the text of the CREATE statement as the client sent it, with ALTER written as CREATE and the words OR ALTER removed; empty when a backend holds none and the gateway rebuilds the text from the other fields.
+	Definition string
 }
 
 // RoutineStore is the optional contract for persisting view/procedure definitions, gated by

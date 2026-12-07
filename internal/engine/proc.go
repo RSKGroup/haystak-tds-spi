@@ -485,14 +485,14 @@ func str(v any) string {
 	return ""
 }
 
-// spHelptext is the classic definition dump: one row per line of the object's reconstructed CREATE text.
+// spHelptext is the classic definition dump: the rows of the object's CREATE text as helpTextRows cuts them.
 func spHelptext(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
 	name := unqualifyProc(arg(args, "@objname", 0))
 	cols := []catalog.Column{sn("Text")}
 	var data [][]any
 	if store, ok := b.(tds.RoutineStore); ok && name != "" {
 		if r, found, err := store.GetRoutine(ctx, currentDB(ctx), name); err == nil && found {
-			for _, line := range strings.Split(routines.ScriptDefinition(r), "\n") {
+			for _, line := range helpTextRows(routines.ScriptDefinition(r)) {
 				data = append(data, []any{line})
 			}
 		}

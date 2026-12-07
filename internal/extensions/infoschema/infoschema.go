@@ -158,7 +158,7 @@ func viewsRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, r := range rts {
 		if r.Kind == tds.RoutineView {
-			rows = append(rows, []any{cat, schemaName, r.Name, routines.ScriptDefinition(r), "NONE", "NO"})
+			rows = append(rows, []any{cat, schemaName, r.Name, routines.InfoSchemaText(routines.ScriptDefinition(r)), "NONE", "NO"})
 		}
 	}
 	return cols, rows
@@ -184,7 +184,7 @@ func routinesRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 		}
 		rows = append(rows, []any{
 			cat, schemaName, r.Name, cat, schemaName, r.Name,
-			rtype, nil, routines.ScriptDefinition(r),
+			rtype, nil, routines.InfoSchemaText(routines.ScriptDefinition(r)),
 		})
 	}
 	return cols, rows

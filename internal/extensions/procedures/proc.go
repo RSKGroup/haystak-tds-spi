@@ -41,7 +41,7 @@ func createProc(ctx context.Context, store tds.RoutineStore, db, s string) error
 	if name == "" {
 		return fmt.Errorf("CREATE PROCEDURE: missing name")
 	}
-	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineProc, Body: body, Params: params})
+	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineProc, Body: body, Params: params, Definition: routines.DefinitionText(ctx, s)})
 }
 
 // withoutOptions drops the `WITH RECOMPILE`, `WITH EXECUTE AS ...` options that follow a procedure's parameters.
