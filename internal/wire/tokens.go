@@ -29,6 +29,7 @@ const (
 	envDatabase     = 1
 	envPacketSize   = 4
 	envSQLCollation = 7
+	envResetAck     = 18
 )
 
 // defaultCollation is SQL_Latin1_General_CP1_CI_AS; sent at login so clients can encode string RPC params.
@@ -103,6 +104,9 @@ func DoneWithCount(n uint64) []byte { return done(DoneFinal|DoneCount, 0, n) }
 
 // EnvChangeDatabase is the ENVCHANGE(database) token, to lead a response after USE changes the db.
 func EnvChangeDatabase(db string) []byte { return envChange(envDatabase, db, "") }
+
+// EnvChangeResetAck is the ENVCHANGE token that tells the client its reset-connection request was done; it leads the response of the message that carried the bit.
+func EnvChangeResetAck() []byte { return envChange(envResetAck, "", "") }
 
 // DatabaseChange is the standalone USE response: ENVCHANGE(database) + DONE(final).
 func DatabaseChange(db string) []byte { return append(EnvChangeDatabase(db), done(DoneFinal, 0, 0)...) }

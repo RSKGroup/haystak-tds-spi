@@ -273,6 +273,11 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 		}
 	}()
 	s.logf("recv type=0x%02X len=%d", byte(msg.Type), len(msg.Payload))
+	answer := func(p []byte) []byte { return p }
+	if msg.Reset && (msg.Type == wire.PacketSQLBatch || msg.Type == wire.PacketRPC) {
+		sess.Reset()
+		answer = func(p []byte) []byte { return append(wire.EnvChangeResetAck(), p...) } // the token that says the reset was done leads the answer
+	}
 	var sql string
 	switch msg.Type {
 	case wire.PacketSQLBatch:
@@ -281,7 +286,7 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 		expanded, ok := wire.DecodeRPC(msg.Payload)
 		if !ok {
 			s.logf("rpc decode declined: %s", wire.RPCDiag(msg.Payload))
-			return s.send(conn, wire.EmptyDone()) == nil
+			return s.send(conn, answer(wire.EmptyDone())) == nil
 		}
 		sql = expanded
 	case wire.PacketAttention:
@@ -299,16 +304,16 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	results, envDB, err := sess.ExecBatch(qctx, sql)
 	if err != nil {
 		s.logf("query error: %v", err)
-		_ = s.send(conn, errorResponse(err))
+		_ = s.send(conn, answer(errorResponse(err)))
 		return true
 	}
 	resp, err := buildResponse(results, envDB)
 	if err != nil {
 		s.logf("response error: %v", err)
-		_ = s.send(conn, errorResponse(err))
+		_ = s.send(conn, answer(errorResponse(err)))
 		return true
 	}
-	return s.send(conn, resp) == nil
+	return s.send(conn, answer(resp)) == nil
 }
 
 // buildResponse renders every result set in order (DONE_MORE between them), led by an ENVCHANGE on USE.

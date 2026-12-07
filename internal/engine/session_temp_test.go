@@ -24,12 +24,16 @@ func runSessionCases(t *testing.T, cases []sessionCase) {
 		for i, st := range c.steps {
 			sess := conns[st.conn]
 			if sess == nil {
-				sess = engine.NewSession(b, "")
+				sess = engine.NewSession(b, "t407db")
 				sess.StreamRows()
 				conns[st.conn] = sess
 			}
 			if st.sql == "--CLOSE" {
 				delete(conns, st.conn)
+				continue
+			}
+			if st.sql == "--RESET" {
+				sess.Reset()
 				continue
 			}
 			got := keyNameHex.ReplaceAllString(batchAnswer(t, sess, st.sql), "${1}<h>'")

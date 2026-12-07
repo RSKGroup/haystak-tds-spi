@@ -79,6 +79,16 @@ func (s *Session) Close() {
 	s.temp = nil
 }
 
+// Reset returns the session to what its login made it, as the reset-connection bit does for a pooled connection: the database the session started in, no SET ROWCOUNT, the options at their defaults, @@ROWCOUNT 0 and no #temp tables.
+func (s *Session) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db, s.rowCount = s.home, 0
+	s.fmtOnly, s.arithAbort, s.ansiWarnOff, s.noCount = false, false, false, false
+	s.rows.n.Store(0)
+	s.temp = nil
+}
+
 // batchContext puts the connection's #temp tables in ctx for the batch that is about to run, and clears the table variables the last batch left; a batch nested in another finds its caller's already there.
 func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
 	if tempStoreFrom(ctx) != nil {

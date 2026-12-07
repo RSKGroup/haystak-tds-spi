@@ -25,18 +25,14 @@ func startGateway(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// sendBatch writes one SQL batch as a single packet, with the reset-connection bit when asked.
-func sendBatch(t *testing.T, c net.Conn, sql string, reset bool) []byte {
+// sendMessage writes one message as a single packet, with the reset-connection bit when asked, and reads the answer.
+func sendMessage(t *testing.T, c net.Conn, typ wire.PacketType, body []byte, reset bool) []byte {
 	t.Helper()
-	body := binary.LittleEndian.AppendUint32(nil, 4)
-	for _, u := range utf16.Encode([]rune(sql)) {
-		body = binary.LittleEndian.AppendUint16(body, u)
-	}
 	status := byte(0x01)
 	if reset {
 		status |= 0x08
 	}
-	hdr := []byte{byte(wire.PacketSQLBatch), status, 0, 0, 0, 0, 1, 0}
+	hdr := []byte{byte(typ), status, 0, 0, 0, 0, 1, 0}
 	binary.BigEndian.PutUint16(hdr[2:4], uint16(len(hdr)+len(body)))
 	if _, err := c.Write(append(hdr, body...)); err != nil {
 		t.Fatal(err)
@@ -48,30 +44,66 @@ func sendBatch(t *testing.T, c net.Conn, sql string, reset bool) []byte {
 	return msg.Payload
 }
 
-// answerOf is what a batch answers: the error number when it fails, otherwise the integer of the first row of a one-column result.
-func answerOf(t *testing.T, c net.Conn, sql string, reset bool) (number uint32, value int64) {
+func sendBatch(t *testing.T, c net.Conn, sql string, reset bool) []byte {
 	t.Helper()
-	p := sendBatch(t, c, sql, reset)
+	body := binary.LittleEndian.AppendUint32(nil, 4)
+	for _, u := range utf16.Encode([]rune(sql)) {
+		body = binary.LittleEndian.AppendUint16(body, u)
+	}
+	return sendMessage(t, c, wire.PacketSQLBatch, body, reset)
+}
+
+// sendExecuteSQL sends sp_executesql of one statement as an RPC.
+func sendExecuteSQL(t *testing.T, c net.Conn, stmt string, reset bool) []byte {
+	t.Helper()
+	param := func(val string) []byte {
+		b := []byte{0, 0, 0xE7, 0x40, 0x1F, 0, 0, 0, 0, 0}
+		u := utf16.Encode([]rune(val))
+		b = binary.LittleEndian.AppendUint16(b, uint16(len(u)*2))
+		for _, c := range u {
+			b = binary.LittleEndian.AppendUint16(b, c)
+		}
+		return b
+	}
+	body := append([]byte{4, 0, 0, 0, 0xFF, 0xFF, 0x0A, 0, 0, 0}, param(stmt)...)
+	return sendMessage(t, c, wire.PacketRPC, append(body, param("")...), reset)
+}
+
+// decodeAnswer reads a response: whether it led with the reset acknowledgement, then the error number when it failed, otherwise the integer of the first row of a one-column result and the count of rows.
+func decodeAnswer(p []byte) (acked bool, number uint32, value int64, rows int) {
+	if len(p) >= 6 && p[0] == 0xE3 && p[3] == 18 { // ENVCHANGE of type RESETCONNECTION
+		acked, p = true, p[6:]
+	}
 	for len(p) >= 13 && p[0] == 0xFD { // the counts of the statements before the one that reads
 		p = p[13:]
 	}
 	if len(p) > 0 && p[0] == 0xAA {
-		return binary.LittleEndian.Uint32(p[3:7]), 0
+		return acked, binary.LittleEndian.Uint32(p[3:7]), 0, 0
 	}
 	if len(p) == 0 || p[0] != 0x81 || p[1] != 1 {
-		return 0, 0
+		return acked, 0, 0, 0
 	}
 	at := 3 + 4 + 2 + 2 // the token, the count, the user type, the flags, the type and its width
 	at += 1 + 2*int(p[at])
-	if at >= len(p) || p[at] != 0xD1 {
-		return 0, 0
+	for ; at < len(p) && p[at] == 0xD1; rows++ {
+		n := int(p[at+1])
+		var v int64
+		for i := n - 1; i >= 0; i-- {
+			v = v<<8 | int64(p[at+2+i])
+		}
+		if rows == 0 {
+			value = v
+		}
+		at += 2 + n
 	}
-	n := int(p[at+1])
-	var v int64
-	for i := n - 1; i >= 0; i-- {
-		v = v<<8 | int64(p[at+2+i])
-	}
-	return 0, v
+	return acked, 0, value, rows
+}
+
+// answerOf is what a batch answers: the error number when it fails, otherwise the integer of the first row of a one-column result.
+func answerOf(t *testing.T, c net.Conn, sql string, reset bool) (number uint32, value int64) {
+	t.Helper()
+	_, number, value, _ = decodeAnswer(sendBatch(t, c, sql, reset))
+	return number, value
 }
 
 // A temporary table made in one batch is there for the next batch of its connection and for no other connection.
