@@ -111,6 +111,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 	var out civil
 	month, day, weekday, year := -1, -1, -1, -1
 	hour, designator := -1, 0
+	shortYear := false
 	fail := civil{}
 	for _, t := range patTokens(pat) {
 		var ok bool
@@ -132,7 +133,7 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 		case 'y':
 			start := m.pos
 			if year, ok = m.number(1, 4); ok && m.pos-start <= 2 {
-				year = twoDigitYear(string(m.rs[start:m.pos]), c)
+				year, shortYear = twoDigitYear(string(m.rs[start:m.pos]), c), true
 			}
 		case 'h', 'H':
 			hour, ok = m.number(1, 2)
@@ -184,6 +185,9 @@ func matchPattern(text, pat string, c *culture.Culture) (civil, bool) {
 		if out.h > 23 || out.mi > 59 || out.s > 59 {
 			return fail, false
 		}
+	}
+	if shortYear && month >= 0 && (day < 0 || leads(pat, 'd', 'y') != (strings.IndexByte(dateOrder(c), 'd') < strings.IndexByte(dateOrder(c), 'y'))) {
+		return fail, false
 	}
 	if month >= 0 || day >= 0 || year >= 0 {
 		if year < 0 {
