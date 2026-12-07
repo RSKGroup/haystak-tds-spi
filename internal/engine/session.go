@@ -50,6 +50,8 @@ type Session struct {
 	fmtOnly     bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
 	arithAbort  bool // SET ARITHABORT ON; a session starts with it OFF
 	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
+	noCount     bool // SET NOCOUNT ON: a statement that writes sends no count of its rows
+	rows        rowCounter
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -81,7 +83,7 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 }
 
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
-	ctx = routines.WithBatch(withTempStore(ctx), sql)
+	ctx = routines.WithBatch(withRowCounter(withTempStore(ctx), &s.rows), sql)
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
@@ -135,6 +137,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		if err != nil {
 			return nil, envDB, err
 		}
+		countRows(sctx, aff, rs)
 		if rs != nil {
 			failed := false
 			for _, set := range setsOf(rs) {
@@ -153,7 +156,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			if failed {
 				break
 			}
-		} else if aff >= 0 {
+		} else if aff >= 0 && !s.noCount {
 			res = append(res, Result{Affected: aff})
 		}
 	}
@@ -165,7 +168,7 @@ type arithKey struct{}
 // arithNull is whether a divide by zero or an overflow is NULL in this session, as SQL Server answers it with ARITHABORT and ANSI_WARNINGS both OFF.
 func (s *Session) arithNull() bool { return !s.arithAbort && s.ansiWarnOff }
 
-// setArith applies a `SET ARITHABORT ON|OFF` or `SET ANSI_WARNINGS ON|OFF` statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
+// setArith applies a `SET ARITHABORT`, `SET ANSI_WARNINGS` or `SET NOCOUNT` ON or OFF statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
 func (s *Session) setArith(sql string) bool {
 	f := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	if len(f) < 3 || !strings.EqualFold(f[0], "SET") {
@@ -182,6 +185,8 @@ func (s *Session) setArith(sql string) bool {
 			s.arithAbort, found = on, true
 		case "ANSI_WARNINGS":
 			s.ansiWarnOff, found = !on, true
+		case "NOCOUNT":
+			s.noCount, found = on, true
 		}
 	}
 	return found

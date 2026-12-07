@@ -316,6 +316,7 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)
 	}
+	cols, data = withRowPosColumn(ctx, q.Table, cols, data)
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
 

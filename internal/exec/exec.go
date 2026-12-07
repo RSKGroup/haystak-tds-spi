@@ -490,6 +490,7 @@ type Env struct {
 	ObjectID   ObjectIDFunc                      // OBJECT_ID by name; nil answers a number for any name
 	CurrentDB  string
 	SPID       int            // @@SPID; 0 = no session
+	RowCount   func() int64   // @@ROWCOUNT: the rows the session's last statement affected or sent; nil = 0
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
 	colType   func(string) (types.Type, bool)             // the declared type of a source column, for CAST's default text
@@ -1125,6 +1126,7 @@ func (r *memRows) Next() bool {
 	return true
 }
 
+func (r *memRows) Len() int               { return len(r.data) }
 func (r *memRows) Values() ([]any, error) { return r.data[r.pos-1], nil }
 func (r *memRows) Err() error             { return nil }
 func (r *memRows) Close() error           { return nil }
@@ -1200,4 +1202,13 @@ func evaluateOnce(order []tds.OrderItem, idx map[string]int, env *Env) []tds.Ord
 		return order
 	}
 	return out
+}
+
+// RowsLen is the number of rows a result holds, false for one that does not know it before it is read.
+func RowsLen(r tds.Rows) (int, bool) {
+	l, ok := r.(interface{ Len() int })
+	if !ok {
+		return 0, false
+	}
+	return l.Len(), true
 }

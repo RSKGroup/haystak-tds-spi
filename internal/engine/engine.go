@@ -129,7 +129,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, affected, err
 	}
 	db := currentDB(ctx)
-	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
+	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx)); handled {
 		return rs, -1, err
 	}
 	if rs, handled, err := execProc(ctx, b, sql); handled {
@@ -139,6 +139,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, -1, err
 	}
 	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
+		return nil, affected, err
+	}
+	if handled, affected, err := execTempModify(ctx, b, sql); handled {
 		return nil, affected, err
 	}
 	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {
@@ -757,6 +760,7 @@ func currentSPID(ctx context.Context) int {
 func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn) *exec.Env {
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
+	env.RowCount = rowCountReader(ctx)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -1978,7 +1982,7 @@ func hasTopLevelComma(s string) bool {
 	return false
 }
 
-func probe(sql, db string, spid int) (tds.Rows, bool, error) {
+func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, error) {
 	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	u = strings.ToUpper(strings.TrimSpace(u))
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
@@ -1994,7 +1998,7 @@ func probe(sql, db string, spid int) (tds.Rows, bool, error) {
 	if i := strings.Index(e, " AS "); i >= 0 {
 		e = strings.TrimSpace(e[:i])
 	}
-	val, ok := probeValue(e, db, spid)
+	val, ok := probeValue(e, db, spid, rowCount)
 	if !ok {
 		return nil, false, nil
 	}
@@ -2011,7 +2015,7 @@ func probe(sql, db string, spid int) (tds.Rows, bool, error) {
 
 // probeValue answers a bare-SELECT scalar (e.g. `SELECT @@VERSION`). The current-database ones resolve
 // here; every other recognized scalar sources its value from the funcs registry (its family file).
-func probeValue(e, db string, spid int) (any, bool) {
+func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
 	if db == "" {
 		db = "master"
 	}
@@ -2021,6 +2025,10 @@ func probeValue(e, db string, spid int) (any, bool) {
 	case "@@SPID":
 		if spid != 0 {
 			return int64(spid), true
+		}
+	case "@@ROWCOUNT":
+		if rowCount != nil {
+			return rowCount(), true
 		}
 	}
 	name, args := probeCall(e)

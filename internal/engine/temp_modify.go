@@ -1,0 +1,158 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"strings"
+
+	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
+	"github.com/RSKGroup/haystak-tds-spi/tds"
+	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
+	"github.com/RSKGroup/haystak-tds-spi/tds/types"
+)
+
+// rowPosColumn is the column a read for an UPDATE or a DELETE adds to the table it changes: the position of each row.
+const rowPosColumn = "%rowpos"
+
+type rowPosKey struct{}
+
+func withRowPos(ctx context.Context, table string) context.Context {
+	return context.WithValue(ctx, rowPosKey{}, normTemp(table))
+}
+
+func rowPosFor(ctx context.Context) string {
+	name, _ := ctx.Value(rowPosKey{}).(string)
+	return name
+}
+
+// execTempModify runs an UPDATE or a DELETE of a temporary table or a table variable: the SELECT of the row positions and of the new values (the SET read as expressions, the FROM, the joins and the WHERE as the SELECT reads them) runs first, and its rows change the table, each row once. A statement it cannot cut (an OUTPUT, a variable assigned in the SET) or whose table is not one of the session's goes on as before.
+func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64, error) {
+	s := tempStoreFrom(ctx)
+	if s == nil {
+		return false, 0, nil
+	}
+	if lead := leadKeyword(sql); lead != "UPDATE" && lead != "DELETE" {
+		return false, 0, nil
+	}
+	m, ok := batch.ParseModify(sql)
+	if !ok {
+		return false, 0, nil
+	}
+	name := m.Target
+	if !isTempName(name) {
+		table, found := batch.FromTable(m.From, m.Target)
+		if !found || !isTempName(table) {
+			return false, 0, nil
+		}
+		name = table
+	}
+	t, ok := s.get(name)
+	if !ok {
+		return true, 0, exec.InvalidObjectError(strings.Trim(name, "[]\""))
+	}
+	list := make([]string, len(m.Sets))
+	targets := make([]int, len(m.Sets))
+	for k, set := range m.Sets {
+		col, op, value, ok := batch.SplitAssignment(set)
+		if !ok {
+			return false, 0, nil
+		}
+		bare := bareColumn(col)
+		at := -1
+		for i, c := range t.cols {
+			if strings.EqualFold(c.Name, bare) {
+				at = i
+			}
+		}
+		switch {
+		case at < 0:
+			return true, 0, &numberedError{207, "Invalid column name '" + bare + "'."}
+		case t.cols[at].Identity:
+			return true, 0, &numberedError{8102, "Cannot update identity column '" + t.cols[at].Name + "'."}
+		}
+		switch {
+		case op != "":
+			value = "(" + col + ") " + op + " (" + value + ")"
+		case strings.EqualFold(value, "DEFAULT"):
+			if value = "NULL"; t.cols[at].Default != "" {
+				value = t.cols[at].Default
+			}
+		}
+		list[k] = "(" + value + ")"
+		if len(t.decls) == len(t.cols) && t.decls[at] != "" {
+			list[k] = "CAST((" + value + ") AS " + t.decls[at] + ")"
+		}
+		targets[k] = at
+	}
+	pos := "[" + rowPosColumn + "]"
+	source := m.Target
+	if m.From != "" {
+		qual := m.Target
+		if isTempName(qual) {
+			qual = batch.FromAlias(m.From, qual)
+		}
+		pos, source = qual+"."+pos, m.From
+	}
+	var sel strings.Builder
+	sel.WriteString("SELECT ")
+	if m.Top != "" {
+		sel.WriteString("TOP (" + m.Top + ") ")
+		if m.Percent {
+			sel.WriteString("PERCENT ")
+		}
+	}
+	sel.WriteString(pos)
+	for _, v := range list {
+		sel.WriteString(", " + v)
+	}
+	sel.WriteString(" FROM " + source)
+	if m.Where != "" {
+		sel.WriteString(" WHERE " + m.Where)
+	}
+	rs, err := selectQuery(withRowPos(ctx, name), b, sel.String())
+	if err != nil {
+		return true, 0, err
+	}
+	_, data, err := materialize(rs)
+	if err != nil {
+		return true, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hit := map[int]bool{}
+	for _, row := range data {
+		at, ok := row[0].(int64)
+		if !ok || hit[int(at)] || int(at) >= len(t.rows) {
+			continue
+		}
+		hit[int(at)] = true
+		for k, col := range targets {
+			t.rows[at][col] = row[1+k]
+		}
+	}
+	if !m.Update {
+		kept := make([][]any, 0, len(t.rows))
+		for i, r := range t.rows {
+			if !hit[i] {
+				kept = append(kept, r)
+			}
+		}
+		t.rows = kept
+	}
+	return true, int64(len(hit)), nil
+}
+
+// withRowPosColumn adds the position of each row to the columns and rows a read of the table named by the context returns.
+func withRowPosColumn(ctx context.Context, name string, cols []catalog.Column, data [][]any) ([]catalog.Column, [][]any) {
+	if rowPosFor(ctx) != normTemp(name) {
+		return cols, data
+	}
+	cols = append(cols, catalog.Column{Name: rowPosColumn, Type: types.Type{Kind: types.Int64}})
+	for i := range data {
+		data[i] = append(data[i], int64(i))
+	}
+	return cols, data
+}

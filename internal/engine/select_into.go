@@ -15,14 +15,14 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-// intoError is an error of SELECT INTO under SQL Server's number; the server gives it its class and state.
-type intoError struct {
+// numberedError is an error of a temporary-table statement under SQL Server's number; the server gives it its class and state.
+type numberedError struct {
 	number int
 	msg    string
 }
 
-func (e *intoError) Error() string  { return e.msg }
-func (e *intoError) SQLNumber() int { return e.number }
+func (e *numberedError) Error() string  { return e.msg }
+func (e *numberedError) SQLNumber() int { return e.number }
 
 // execSelectInto runs SELECT ... INTO #t: the SELECT without its INTO (read as a query, so its columns keep their names), then the temporary table of the columns it described holding the rows it answered, whose count is the rows affected.
 func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64, error) {
@@ -37,14 +37,14 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	name := strings.Trim(target, "[]\"")
 	switch {
 	case strings.HasPrefix(name, "@"):
-		return true, 0, &intoError{102, "Incorrect syntax near '" + name + "'."}
+		return true, 0, &numberedError{102, "Incorrect syntax near '" + name + "'."}
 	case strings.HasPrefix(name, "#@"):
-		return true, 0, &intoError{102, "Incorrect syntax near '" + name[1:] + "'."}
+		return true, 0, &numberedError{102, "Incorrect syntax near '" + name[1:] + "'."}
 	case !isTempName(name):
 		return false, 0, nil
 	}
 	if _, exists := s.get(name); exists {
-		return true, 0, &intoError{2714, "There is already an object named '" + name + "' in the database."}
+		return true, 0, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
 	}
 	rs, err := selectQuery(ctx, b, rest)
 	if err != nil || rs == nil {
@@ -56,7 +56,7 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	}
 	for _, c := range cols {
 		if c.Name == "" {
-			return true, 0, &intoError{1038, "An object or column name is missing or empty. For SELECT INTO statements, verify each column has a name. For other statements, look for empty alias names. Aliases defined as \"\" or [] are not allowed. Change the alias to a valid name."}
+			return true, 0, &numberedError{1038, "An object or column name is missing or empty. For SELECT INTO statements, verify each column has a name. For other statements, look for empty alias names. Aliases defined as \"\" or [] are not allowed. Change the alias to a valid name."}
 		}
 	}
 	def := &tempDef{}
@@ -64,7 +64,7 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	for _, c := range cols {
 		key := strings.ToLower(c.Name)
 		if seen[key] {
-			return true, 0, &intoError{2705, "Column names in each table must be unique. Column name '" + c.Name + "' in table '" + name + "' is specified more than once."}
+			return true, 0, &numberedError{2705, "Column names in each table must be unique. Column name '" + c.Name + "' in table '" + name + "' is specified more than once."}
 		}
 		seen[key] = true
 		typ := c.Type

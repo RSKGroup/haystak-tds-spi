@@ -42,6 +42,7 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 		ctx = context.WithValue(ctx, arithKey{}, r.sess.arithNull())
 	}
 	rows, _, err := Exec(ctx, r.b, sql)
+	resetRowCount(ctx)
 	return rows, err
 }
 
