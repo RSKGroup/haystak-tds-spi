@@ -143,8 +143,8 @@ func TestInmemSpHelptext(t *testing.T) {
 	for _, r := range collect(t, rs) {
 		lines = append(lines, fmt.Sprintf("%v", r[0]))
 	}
-	full := strings.Join(lines, "\n")
-	if len(lines) < 2 || !strings.Contains(full, "CREATE VIEW [vOrderTotals]") || !strings.Contains(full, "SUM(amount)") {
+	full := strings.Join(lines, "")
+	if !strings.Contains(full, "CREATE VIEW [vOrderTotals]\nAS\n") || !strings.Contains(full, "SUM(amount)") {
 		t.Fatalf("sp_helptext = %q", full)
 	}
 }

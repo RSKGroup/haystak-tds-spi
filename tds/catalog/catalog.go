@@ -41,10 +41,37 @@ type Column struct {
 }
 
 // ForeignKey declares that Columns reference RefColumns in RefTable; it drives sys.foreign_keys and joins.
+// An empty Name reads as FK_<table>_<RefTable>, and a zero rule as NO ACTION.
 type ForeignKey struct {
 	Columns    []string
 	RefTable   string
 	RefColumns []string
+	Name       string
+	UpdateRule ReferentialAction
+	DeleteRule ReferentialAction
+}
+
+// ReferentialAction is what a foreign key does to the rows that reference a row when it is updated or deleted; the values are the codes of sys.foreign_keys.
+type ReferentialAction int
+
+const (
+	NoAction ReferentialAction = iota
+	Cascade
+	SetNull
+	SetDefault
+)
+
+// String is the action as SQL writes it: NO ACTION, CASCADE, SET NULL or SET DEFAULT.
+func (a ReferentialAction) String() string {
+	switch a {
+	case Cascade:
+		return "CASCADE"
+	case SetNull:
+		return "SET NULL"
+	case SetDefault:
+		return "SET DEFAULT"
+	}
+	return "NO ACTION"
 }
 
 // Index is one index on a table; it drives sys.indexes / sys.index_columns.

@@ -840,6 +840,9 @@ func CatalogResolvers(schema catalog.Schema, routines []*tds.Routine, dbs []stri
 	for _, r := range routines {
 		objs[functions.ObjectID(r.Name)] = r.Name
 	}
+	for _, c := range Constraints(schema) {
+		objs[functions.ObjectID(c.Name)] = c.Name
+	}
 	dbm := map[int64]string{1: "master", 2: "tempdb", 3: "model", 4: "msdb"}
 	for _, d := range dbs {
 		dbm[functions.DBIDForList(d, dbs)] = d

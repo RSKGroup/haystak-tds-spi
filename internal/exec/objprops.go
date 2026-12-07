@@ -17,6 +17,7 @@ type objectInfo struct {
 	table  catalog.Table
 	index  catalog.Index
 	fkCols int
+	fk     catalog.ForeignKey
 }
 
 // TableIndexes returns a table's declared indexes, synthesizing the clustered PK index from PrimaryKey when no explicit primary index was declared.
@@ -75,7 +76,7 @@ func catalogObjects(schema catalog.Schema, routines []*tds.Routine) (list []name
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			list = append(list, namedObject{"FK_" + t.Name + "_" + fk.RefTable, objectInfo{kind: "F", table: t, fkCols: len(fk.Columns)}})
+			list = append(list, namedObject{ForeignKeyName(t.Name, fk), objectInfo{kind: "F", table: t, fkCols: len(fk.Columns), fk: fk}})
 			referenced[strings.ToLower(fk.RefTable)] = true
 		}
 		for _, ck := range t.Checks {
@@ -169,8 +170,13 @@ func dynamicObjectProp(o objectInfo, prop string, referenced map[string]bool) (i
 			return boolToInt(!o.index.Clustered), true
 		}
 	case "F":
-		if prop == "cnstiscolumn" {
+		switch prop {
+		case "cnstiscolumn":
 			return boolToInt(o.fkCols == 1), true
+		case "cnstisdeletecascade":
+			return boolToInt(o.fk.DeleteRule == catalog.Cascade), true
+		case "cnstisupdatecascade":
+			return boolToInt(o.fk.UpdateRule == catalog.Cascade), true
 		}
 	case "C":
 		if prop == "cnstiscolumn" {

@@ -158,7 +158,7 @@ func viewsRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, r := range rts {
 		if r.Kind == tds.RoutineView {
-			rows = append(rows, []any{cat, schemaName, r.Name, routines.ScriptDefinition(r), "NONE", "NO"})
+			rows = append(rows, []any{cat, schemaName, r.Name, routines.InfoSchemaText(routines.ScriptDefinition(r)), "NONE", "NO"})
 		}
 	}
 	return cols, rows
@@ -184,7 +184,7 @@ func routinesRows(rts []*tds.Routine, cat string) ([]catalog.Column, [][]any) {
 		}
 		rows = append(rows, []any{
 			cat, schemaName, r.Name, cat, schemaName, r.Name,
-			rtype, nil, routines.ScriptDefinition(r),
+			rtype, nil, routines.InfoSchemaText(routines.ScriptDefinition(r)),
 		})
 	}
 	return cols, rows
@@ -239,7 +239,7 @@ func tableConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			add(t, "FK_"+t.Name+"_"+fk.RefTable, "FOREIGN KEY")
+			add(t, exec.ForeignKeyName(t.Name, fk), "FOREIGN KEY")
 		}
 		for _, ck := range t.Checks {
 			add(t, ck.Name, "CHECK")
@@ -268,7 +268,7 @@ func keyColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 		}
 		for _, fk := range t.ForeignKeys {
 			for i, c := range fk.Columns {
-				add(t, "FK_"+t.Name+"_"+fk.RefTable, c, i+1)
+				add(t, exec.ForeignKeyName(t.Name, fk), c, i+1)
 			}
 		}
 	}
@@ -289,9 +289,9 @@ func referentialConstraintsRows(schema catalog.Schema) ([]catalog.Column, [][]an
 	for _, t := range schema.Tables {
 		for _, fk := range t.ForeignKeys {
 			rows = append(rows, []any{
-				catalogOf(t), schemaName, "FK_" + t.Name + "_" + fk.RefTable,
+				catalogOf(t), schemaName, exec.ForeignKeyName(t.Name, fk),
 				catalogOf(t), schemaName, referencedKeyName(byName[strings.ToLower(fk.RefTable)], fk),
-				"SIMPLE", "NO ACTION", "NO ACTION",
+				"SIMPLE", fk.UpdateRule.String(), fk.DeleteRule.String(),
 			})
 		}
 	}
@@ -366,7 +366,7 @@ func constraintColumnUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any
 		}
 		for _, fk := range t.ForeignKeys {
 			for _, c := range fk.Columns {
-				add(c, "FK_"+t.Name+"_"+fk.RefTable)
+				add(c, exec.ForeignKeyName(t.Name, fk))
 			}
 		}
 		for _, ck := range t.Checks {
@@ -490,7 +490,7 @@ func constraintTableUsageRows(schema catalog.Schema) ([]catalog.Column, [][]any)
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			add("FK_" + t.Name + "_" + fk.RefTable)
+			add(exec.ForeignKeyName(t.Name, fk))
 		}
 		for _, ck := range t.Checks {
 			add(ck.Name)

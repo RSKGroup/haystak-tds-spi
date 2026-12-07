@@ -142,7 +142,7 @@ func spFkeys(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool
 					}
 					data = append(data, []any{
 						catOf(ref, db), "dbo", refName, pkcol, catOf(t, db), "dbo", t.Name, columnName(t, c),
-						int64(k + 1), int64(1), int64(1), "FK_" + t.Name + "_" + fk.RefTable, pkKey, int64(7),
+						int64(k + 1), fkeysRule(fk.UpdateRule, !pkNull), fkeysRule(fk.DeleteRule, !pkNull), exec.ForeignKeyName(t.Name, fk), pkKey, int64(7),
 					})
 				}
 			}
@@ -150,4 +150,21 @@ func spFkeys(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool
 	}
 	rs, err := exec.Apply(cols, data, order)
 	return rs, true, err
+}
+
+// fkeysRule is the rule as sp_fkeys numbers it: CASCADE 0, NO ACTION 1, SET NULL 2, SET DEFAULT 3 when the call names the referenced table; a call that names only the referencing table answers 0 for CASCADE and 1 for every other rule.
+func fkeysRule(a catalog.ReferentialAction, byReferenced bool) int64 {
+	switch a {
+	case catalog.Cascade:
+		return 0
+	case catalog.SetNull:
+		if byReferenced {
+			return 2
+		}
+	case catalog.SetDefault:
+		if byReferenced {
+			return 3
+		}
+	}
+	return 1
 }

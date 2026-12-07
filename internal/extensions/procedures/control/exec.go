@@ -69,7 +69,7 @@ func HasControlFlow(sql string) bool {
 			if depth == 0 {
 				kw := strings.ToUpper(t.text)
 				beginTxn := kw == "BEGIN" && i+1 < len(toks) && (eqKw(toks[i+1], "TRAN") || eqKw(toks[i+1], "TRANSACTION"))
-				if !beginTxn && controlLead[kw] {
+				if !beginTxn && controlLead[kw] && !dropIf(toks, i) {
 					return true
 				}
 				// SELECT @v = … is a variable assignment (procedural), not a result-set query.

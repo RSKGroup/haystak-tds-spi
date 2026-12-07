@@ -21,21 +21,30 @@ const (
 type tok struct {
 	kind tokKind
 	text string
+	sp   bool // white space or a comment came before it
 }
 
 func lex(s string) []tok {
 	var out []tok
+	gap := false
+	emit := func(k tokKind, text string) {
+		out = append(out, tok{k, text, gap})
+		gap = false
+	}
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 			i++
+			gap = true
 		case c == '-' && i+1 < len(s) && s[i+1] == '-':
 			for i < len(s) && s[i] != '\n' {
 				i++
 			}
+			gap = true
 		case c == '/' && i+1 < len(s) && s[i+1] == '*':
 			i = skipBlockComment(s, i) // block comments nest in T-SQL
+			gap = true
 		case c == '\'' || ((c == 'N' || c == 'n') && i+1 < len(s) && s[i+1] == '\''):
 			start := i
 			if c != '\'' {
@@ -53,7 +62,7 @@ func lex(s string) []tok {
 				}
 				j++
 			}
-			out = append(out, tok{tString, s[start:j]})
+			emit(tString, s[start:j])
 			i = j
 		case c == '[':
 			j := i + 1
@@ -63,23 +72,23 @@ func lex(s string) []tok {
 			if j < len(s) {
 				j++
 			}
-			out = append(out, tok{tWord, s[i:j]})
+			emit(tWord, s[i:j])
 			i = j
 		case c == '(':
-			out = append(out, tok{tParenL, "("})
+			emit(tParenL, "(")
 			i++
 		case c == ')':
-			out = append(out, tok{tParenR, ")"})
+			emit(tParenR, ")")
 			i++
 		case c == ';':
-			out = append(out, tok{tSemi, ";"})
+			emit(tSemi, ";")
 			i++
 		case isNamePart(c) || c == '@' || c == '#':
 			j := i
 			for j < len(s) && (isNamePart(s[j]) || s[j] == '@' || s[j] == '#' || s[j] == '.') {
 				j++
 			}
-			out = append(out, tok{tWord, s[i:j]})
+			emit(tWord, s[i:j])
 			i = j
 		default:
 			j := i
@@ -89,7 +98,7 @@ func lex(s string) []tok {
 			if j == i {
 				j++
 			}
-			out = append(out, tok{tOther, s[i:j]})
+			emit(tOther, s[i:j])
 			i = j
 		}
 	}

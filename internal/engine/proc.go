@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
@@ -117,7 +118,7 @@ func spExecuteSQL(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows,
 	for _, s := range subs {
 		stmt = strings.ReplaceAll(stmt, s.name, s.lit)
 	}
-	rs, _, err := queryOne(ctx, b, stmt)
+	rs, err := runDynamic(ctx, b, stmt)
 	return rs, true, err
 }
 
@@ -199,13 +200,16 @@ func SupportedProcs() []string {
 
 // execProc answers the ODBC catalog procs (sp_databases/sp_tables/sp_columns); other sp_* no-op.
 func execProc(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool, error) {
-	if inner, ok := parseExecDynamic(sql); ok {
-		rows, _, err := queryOne(ctx, b, inner)
+	if rows, handled, err := execDynamic(ctx, b, sql); handled {
 		return rows, true, err
 	}
-	name, args, ok := parseProcCall(sql)
+	name, written, args, ok := parseProcCall(sql)
 	if !ok {
 		return nil, false, nil
+	}
+	args, err := evalArgs(ctx, b, args)
+	if err != nil {
+		return nil, true, err
 	}
 	if fn, ok := procDispatch[strings.ToLower(name)]; ok {
 		return fn(ctx, b, args)
@@ -216,16 +220,17 @@ func execProc(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool, e
 	if strings.HasPrefix(strings.ToLower(name), "sp_") {
 		return nil, true, nil
 	}
-	return nil, true, fmt.Errorf("could not find stored procedure %q", name)
+	return nil, true, &procError{number: 2812, state: 62, msg: "Could not find stored procedure '" + written + "'."}
 }
 
 type procArg struct {
 	name string
 	val  any
+	expr string // the argument as written when it is an expression, which a variable of the batch becomes; evalArgs replaces it by its value
 }
 
-// parseExecDynamic recognizes EXEC[UTE] ('sql' [+ 'sql']) and returns the literal SQL to run.
-func parseExecDynamic(sql string) (string, bool) {
+// dynamicBody is the text between the parentheses of EXEC[UTE] ( ... ).
+func dynamicBody(sql string) (string, bool) {
 	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	up := strings.ToUpper(s)
 	switch {
@@ -239,39 +244,106 @@ func parseExecDynamic(sql string) (string, bool) {
 	if !strings.HasPrefix(s, "(") || !strings.HasSuffix(s, ")") {
 		return "", false
 	}
-	inner := strings.TrimSpace(s[1 : len(s)-1])
-	var b strings.Builder
-	for i := 0; i < len(inner); {
-		switch inner[i] {
-		case '\'':
-			j := i + 1
-			for j < len(inner) {
-				if inner[j] == '\'' {
-					if j+1 < len(inner) && inner[j+1] == '\'' {
-						b.WriteByte('\'')
-						j += 2
-						continue
-					}
-					break
-				}
-				b.WriteByte(inner[j])
-				j++
-			}
-			i = j + 1
-		case '+', ' ', '\t', '\r', '\n':
-			i++
-		default:
-			return "", false
-		}
-	}
-	if b.Len() == 0 {
-		return "", false
-	}
-	return b.String(), true
+	return strings.TrimSpace(s[1 : len(s)-1]), true
 }
 
-// parseProcCall recognizes `EXEC[UTE] proc args` and bare `sp_proc args`; ok is false otherwise.
-func parseProcCall(sql string) (string, []procArg, bool) {
+// execDynamic runs EXEC[UTE] ( text ) as a batch of its own: the text is the value of the expression, which is the literals, or what a variable of the batch became (a CAST of what it was set to), joined with +.
+func execDynamic(ctx context.Context, b tds.Backend, sql string) (tds.Rows, bool, error) {
+	inner, ok := dynamicBody(sql)
+	if !ok {
+		return nil, false, nil
+	}
+	v, err := scalarOf(ctx, b, inner)
+	if err != nil || v == nil {
+		return nil, true, err
+	}
+	rows, err := runDynamic(ctx, b, fmt.Sprint(v))
+	return rows, true, err
+}
+
+// runDynamic runs the text of an EXEC as a batch of its own: it may be several statements and declare variables.
+func runDynamic(ctx context.Context, b tds.Backend, text string) (tds.Rows, error) {
+	ns := NewSession(b, currentDB(ctx))
+	ns.ansiWarnOff, _ = ctx.Value(arithKey{}).(bool)
+	res, _, err := ns.ExecBatch(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	var sets []tds.Rows
+	for _, r := range res {
+		if r.Rows != nil {
+			sets = append(sets, r.Rows)
+		}
+	}
+	return joinSets(sets), nil
+}
+
+// scalarOf is the value of an expression.
+func scalarOf(ctx context.Context, b tds.Backend, expr string) (any, error) {
+	rows, _, err := queryOne(ctx, b, "SELECT ("+expr+")")
+	if err != nil || rows == nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, nil
+	}
+	v, err := rows.Values()
+	if err != nil || len(v) == 0 {
+		return nil, err
+	}
+	return v[0], nil
+}
+
+// evalArgs puts the value of each argument that is an expression in its place.
+func evalArgs(ctx context.Context, b tds.Backend, args []procArg) ([]procArg, error) {
+	for i := range args {
+		if args[i].expr == "" {
+			continue
+		}
+		v, err := scalarOf(ctx, b, args[i].expr)
+		if err != nil {
+			return nil, err
+		}
+		args[i].val = argValue(v)
+	}
+	return args, nil
+}
+
+func argValue(v any) any {
+	switch x := v.(type) {
+	case nil, string, int64:
+		return v
+	case int:
+		return int64(x)
+	case bool:
+		if x {
+			return int64(1)
+		}
+		return int64(0)
+	case time.Time:
+		return x.Format("2006-01-02 15:04:05.000")
+	}
+	return fmt.Sprint(v)
+}
+
+// isExpression is whether an argument as written is a call or a CAST, which is what a variable of the batch becomes.
+func isExpression(s string) bool {
+	inStr := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inStr = !inStr
+		case inStr:
+		case c == '(':
+			return true
+		}
+	}
+	return false
+}
+
+// parseProcCall recognizes `EXEC[UTE] proc args` and bare `sp_proc args`, answering the name, the name as written without its brackets, and the arguments; ok is false otherwise.
+func parseProcCall(sql string) (string, string, []procArg, bool) {
 	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	up := strings.ToUpper(s)
 	switch {
@@ -281,14 +353,15 @@ func parseProcCall(sql string) (string, []procArg, bool) {
 		s = strings.TrimSpace(s[len("EXEC "):])
 	case strings.HasPrefix(up, "SP_"):
 	default:
-		return "", nil, false
+		return "", "", nil, false
 	}
 	name, rest := splitName(s)
+	written := strings.NewReplacer("[", "", "]", "", "\"", "").Replace(name)
 	name = unqualifyProc(name)
 	if name == "" {
-		return "", nil, false
+		return "", "", nil, false
 	}
-	return name, parseArgs(rest), true
+	return name, written, parseArgs(rest), true
 }
 
 // splitName takes the proc name (first whitespace- or comma-delimited token) and the argument tail.
@@ -322,23 +395,34 @@ func parseArgs(s string) []procArg {
 				part = strings.TrimSpace(part[eq+1:])
 			}
 		}
+		if isExpression(part) {
+			args = append(args, procArg{name: name, expr: part})
+			continue
+		}
 		args = append(args, procArg{name: name, val: parseLit(part)})
 	}
 	return args
 }
 
-// splitArgs splits on commas outside single-quoted strings.
+// splitArgs splits on commas outside single-quoted strings and parentheses.
 func splitArgs(s string) []string {
 	var out []string
 	var sb strings.Builder
 	inStr := false
+	depth := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
 		case c == '\'':
 			inStr = !inStr
 			sb.WriteByte(c)
-		case c == ',' && !inStr:
+		case c == '(' && !inStr:
+			depth++
+			sb.WriteByte(c)
+		case c == ')' && !inStr:
+			depth--
+			sb.WriteByte(c)
+		case c == ',' && !inStr && depth == 0:
 			out = append(out, sb.String())
 			sb.Reset()
 		default:
@@ -401,14 +485,14 @@ func str(v any) string {
 	return ""
 }
 
-// spHelptext is the classic definition dump: one row per line of the object's reconstructed CREATE text.
+// spHelptext is the classic definition dump: the rows of the object's CREATE text as helpTextRows cuts them.
 func spHelptext(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
 	name := unqualifyProc(arg(args, "@objname", 0))
 	cols := []catalog.Column{sn("Text")}
 	var data [][]any
 	if store, ok := b.(tds.RoutineStore); ok && name != "" {
 		if r, found, err := store.GetRoutine(ctx, currentDB(ctx), name); err == nil && found {
-			for _, line := range strings.Split(routines.ScriptDefinition(r), "\n") {
+			for _, line := range helpTextRows(routines.ScriptDefinition(r)) {
 				data = append(data, []any{line})
 			}
 		}
@@ -503,7 +587,7 @@ func spHelpconstraint(ctx context.Context, b tds.Backend, args []procArg) (tds.R
 		}
 		for _, fk := range t.ForeignKeys {
 			keys := strings.Join(fk.Columns, ", ") + " REFERENCES " + fk.RefTable + " (" + strings.Join(fk.RefColumns, ", ") + ")"
-			data = append(data, []any{"FOREIGN KEY", "FK_" + t.Name + "_" + fk.RefTable, keys})
+			data = append(data, []any{"FOREIGN KEY", exec.ForeignKeyName(t.Name, fk), keys})
 		}
 		for _, ck := range t.Checks {
 			data = append(data, []any{"CHECK", ck.Name, ck.Expression})

@@ -37,7 +37,7 @@ func createView(ctx context.Context, store tds.RoutineStore, db, s string) error
 	if name == "" {
 		return fmt.Errorf("CREATE VIEW: missing name")
 	}
-	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineView, Body: body})
+	return store.PutRoutine(ctx, &tds.Routine{Database: db, Schema: "dbo", Name: name, Kind: tds.RoutineView, Body: body, Definition: routines.DefinitionText(ctx, s)})
 }
 
 // Body is the parsed body of the stored view table of database db, resolved in the view's own database; ok is false when table is no view.

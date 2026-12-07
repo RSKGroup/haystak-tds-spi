@@ -122,6 +122,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if describing(ctx) && writesUnderDescribe(sql) {
 		return nil, -1, nil
 	}
+	if handled, err := dropIfExists(ctx, b, sql); handled {
+		return nil, -1, err
+	}
 	db := currentDB(ctx)
 	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
 		return rs, -1, err
@@ -390,6 +393,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err := exec.StarSourceError(q); err != nil {
 		return nil, err
 	}
+	readLegacyViews(ctx, b, q)
 	if q.LimitExpr != nil {
 		from := q
 		var err error

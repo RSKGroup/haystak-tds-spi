@@ -418,6 +418,7 @@ func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), intc("object_id"), intc("parent_object_id"), intc("referenced_object_id"),
 		intc("schema_id"), sname("type"), sname("type_desc"), intc("is_disabled"), int32c("key_index_id"),
+		intc("delete_referential_action"), sname("delete_referential_action_desc"), intc("update_referential_action"), sname("update_referential_action_desc"),
 	}
 	idxOf := map[string]int{}
 	for i, t := range schema.Tables {
@@ -431,10 +432,11 @@ func foreignKeysRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 				refOID = oid(schema.Tables[ri].Name)
 				keyIndex = referencedIndexID(schema.Tables[ri], fk.RefColumns)
 			}
-			name := "FK_" + t.Name + "_" + fk.RefTable
+			name := exec.ForeignKeyName(t.Name, fk)
 			rows = append(rows, []any{
 				name, oid(name), oid(t.Name), refOID,
 				int64(1), "F ", "FOREIGN_KEY_CONSTRAINT", int64(0), keyIndex,
+				exec.ActionCode(fk.DeleteRule), exec.ActionDesc(fk.DeleteRule), exec.ActionCode(fk.UpdateRule), exec.ActionDesc(fk.UpdateRule),
 			})
 		}
 	}
@@ -544,7 +546,7 @@ func foreignKeyColumnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for _, fk := range t.ForeignKeys {
-			cname := "FK_" + t.Name + "_" + fk.RefTable
+			cname := exec.ForeignKeyName(t.Name, fk)
 			ref := byName[strings.ToLower(fk.RefTable)]
 			for k, c := range fk.Columns {
 				var refOID, refColID int64
@@ -941,28 +943,37 @@ func synonymsRows() ([]catalog.Column, [][]any) {
 
 // sysobjectsRows is the legacy sys.sysobjects compatibility view (id/xtype/uid naming).
 func sysobjectsRows(schema catalog.Schema, rts []*tds.Routine) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj")}
+	cols := []catalog.Column{sname("name"), intc("id"), sname("xtype"), intc("uid"), intc("parent_obj"), sname("type"), dtc("crdate"), dtc("refdate")}
 	var rows [][]any
 	for _, t := range schema.Tables {
-		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0)})
+		rows = append(rows, []any{t.Name, oid(t.Name), "U", int64(1), int64(0), "U", dbCreateDate, dbCreateDate})
 	}
 	for _, c := range exec.Constraints(schema) {
-		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table)})
+		rows = append(rows, []any{c.Name, oid(c.Name), c.Kind, int64(1), oid(c.Table), legacyConstraintType(c.Kind), dbCreateDate, dbCreateDate})
 	}
 	for _, r := range rts {
 		x, _ := routineTypeCodes(r.Kind)
-		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r)})
+		rows = append(rows, []any{r.Name, oid(r.Name), strings.TrimSpace(x), int64(1), routineParent(r), strings.TrimSpace(x), dbCreateDate, dbCreateDate})
 	}
 	return cols, rows
 }
 
+// legacyConstraintType is the type of a constraint in sysobjects, where a primary key and a unique constraint are both K.
+func legacyConstraintType(kind string) string {
+	if kind == "PK" || kind == "UQ" {
+		return "K"
+	}
+	return kind
+}
+
 // syscolumnsRows is the legacy sys.syscolumns compatibility view (id/colid/xtype naming).
 func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) ([]catalog.Column, [][]any) {
-	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable")}
+	cols := []catalog.Column{sname("name"), intc("id"), intc("colid"), intc("xtype"), intc("length"), intc("isnullable"), intc("xusertype"), intc("xprec"), intc("xscale"), intc("colorder")}
 	var rows [][]any
 	add := func(id int64, cs []catalog.Column) {
 		for j, c := range cs {
-			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable)})
+			prec, scale := systypes.PrecScale(c.Type)
+			rows = append(rows, []any{c.Name, id, int64(j + 1), systypes.SystemID(c.Type), systypes.Len(c.Type), boolInt(c.Type.Nullable), systypes.UserID(c.Type), prec, scale, int64(j + 1)})
 		}
 	}
 	for _, t := range schema.Tables {
