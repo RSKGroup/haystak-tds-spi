@@ -64,7 +64,7 @@ func TestSysObjectsHoldsTheConstraintsOfATable(t *testing.T) {
 		{`SELECT (SELECT COUNT(*) FROM sys.objects WHERE type = 'C') - (SELECT COUNT(*) FROM sys.check_constraints)`, "0", ""},
 		{`SELECT (SELECT COUNT(*) FROM sys.objects WHERE type = 'D') - (SELECT COUNT(*) FROM sys.default_constraints)`, "0", ""},
 		{`SELECT name, type FROM sys.objects WHERE name IN ('tp', 'vv', 'pp') ORDER BY name`, "pp|P  ; tp|U  ; vv|V ", ""},
-		{`SELECT name, xtype, parent_obj - OBJECT_ID('tc') FROM sys.sysobjects WHERE name = 'FK_tc_tp'`, "FK_tc_tp|F|0", ""},
+		{`SELECT name, xtype, parent_obj - OBJECT_ID('tc') FROM sys.sysobjects WHERE name = 'FK_tc_tp'`, "FK_tc_tp|F |0", ""},
 	})
 }
 

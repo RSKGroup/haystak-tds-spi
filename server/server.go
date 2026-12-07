@@ -326,8 +326,14 @@ func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
 	if len(results) == 0 {
 		return append(out, wire.EmptyDone()...), nil
 	}
+	endsInMessage := false
 	for i, r := range results {
 		more := i < len(results)-1
+		endsInMessage = r.Info != nil
+		if r.Info != nil {
+			out = append(out, wire.BuildInfo(wire.InfoToken{Number: uint32(r.Info.Number), Msg: r.Info.Message, Class: r.Info.Class, State: r.Info.State})...)
+			continue
+		}
 		if r.Rows == nil {
 			n := uint64(0)
 			if r.Affected > 0 {
@@ -355,6 +361,9 @@ func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
 			return nil, err
 		}
 		out = append(out, wire.BuildResultSet(cols, data, more)...)
+	}
+	if endsInMessage {
+		out = append(out, wire.EmptyDone()...) // the DONE that closes the batch follows a message
 	}
 	return out, nil
 }

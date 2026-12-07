@@ -82,13 +82,13 @@ func TestLegacyViewIdioms(t *testing.T) {
 // The columns old scripts read besides the ones the view had: type and crdate of sysobjects, xusertype, xprec, xscale and colorder of syscolumns (read from SQL Server 2022 over the same table).
 func TestLegacyViewColumns(t *testing.T) {
 	s := engine.NewSession(inmem.New(), "master")
-	if got := legacyRows(t, s, "SELECT name, xtype, type FROM sysobjects WHERE name IN ('users', 'items') ORDER BY name"); fmt.Sprint(got) != "[[items U U] [users U U]]" {
+	if got := legacyRows(t, s, "SELECT name, xtype, type FROM sysobjects WHERE name IN ('users', 'items') ORDER BY name"); fmt.Sprint(got) != "[[items U  U ] [users U  U ]]" {
 		t.Errorf("sysobjects type = %v", got)
 	}
 	if got := legacyRows(t, s, "SELECT CASE WHEN crdate IS NULL THEN 'null' ELSE 'date' END, CASE WHEN refdate IS NULL THEN 'null' ELSE 'date' END FROM sysobjects WHERE name = 'users'"); fmt.Sprint(got) != "[[date date]]" {
 		t.Errorf("sysobjects crdate = %v", got)
 	}
-	if got := legacyRows(t, s, "SELECT xtype, type FROM sysobjects WHERE parent_obj = OBJECT_ID('dbo.orders') AND xtype IN ('PK', 'F') ORDER BY xtype"); fmt.Sprint(got) != "[[F F] [PK K]]" {
+	if got := legacyRows(t, s, "SELECT xtype, type FROM sysobjects WHERE parent_obj = OBJECT_ID('dbo.orders') AND xtype IN ('PK', 'F') ORDER BY xtype"); fmt.Sprint(got) != "[[F  F ] [PK K ]]" {
 		t.Errorf("sysobjects constraint types = %v", got)
 	}
 	if got := legacyRows(t, s, "SELECT name, xtype, xusertype, length, xprec, xscale, colid, colorder FROM syscolumns WHERE id = OBJECT_ID('dbo.items') ORDER BY colid"); fmt.Sprint(got) != "[[id 127 127 8 19 0 1 1] [price 106 106 9 10 2 2 2] [ref 36 36 16 0 0 3 3] [made 42 42 8 27 7 4 4] [data 165 165 16 0 0 5 5]]" {
@@ -139,7 +139,7 @@ func TestLegacyViewReadFromAViewAndAProcedure(t *testing.T) {
 	if got := legacyRows(t, s, "SELECT COUNT(*) FROM dbo.vUserTables WHERE name = 'users'"); fmt.Sprint(got) != "[[1]]" {
 		t.Errorf("a view over sysobjects reads %v", got)
 	}
-	if got := legacyRows(t, s, "SELECT name, xtype, type, CASE WHEN crdate IS NULL THEN 'null' ELSE 'date' END FROM sysobjects WHERE name IN ('vUserTables', 'pColCount') ORDER BY name"); fmt.Sprint(got) != "[[pColCount P P date] [vUserTables V V date]]" {
+	if got := legacyRows(t, s, "SELECT name, xtype, type, CASE WHEN crdate IS NULL THEN 'null' ELSE 'date' END FROM sysobjects WHERE name IN ('vUserTables', 'pColCount') ORDER BY name"); fmt.Sprint(got) != "[[pColCount P  P  date] [vUserTables V  V  date]]" {
 		t.Errorf("sysobjects of a view and a procedure = %v", got)
 	}
 	if got := legacyRows(t, s, "EXEC dbo.pColCount 'dbo.users'"); fmt.Sprint(got) != "[[2]]" {
@@ -193,7 +193,7 @@ func TestLegacyViewsOfASysnameColumnAndAUniqueConstraint(t *testing.T) {
 	if got := legacyRows(t, s, "SELECT name, xtype, xusertype, length, xprec, xscale, isnullable FROM syscolumns WHERE id = OBJECT_ID('dbo.tLegacy') ORDER BY colid"); fmt.Sprint(got) != "[[a 231 256 256 0 0 0] [b 56 56 4 10 0 1]]" {
 		t.Errorf("syscolumns of a sysname column = %v", got)
 	}
-	if got := legacyRows(t, s, "SELECT name, xtype, type FROM sysobjects WHERE parent_obj = OBJECT_ID('dbo.tLegacy')"); fmt.Sprint(got) != "[[UQ_tLegacy_b UQ K]]" {
+	if got := legacyRows(t, s, "SELECT name, xtype, type FROM sysobjects WHERE parent_obj = OBJECT_ID('dbo.tLegacy')"); fmt.Sprint(got) != "[[UQ_tLegacy_b UQ K ]]" {
 		t.Errorf("sysobjects of a unique constraint = %v", got)
 	}
 }

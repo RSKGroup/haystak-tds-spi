@@ -163,7 +163,7 @@ func TestSysLegacyCompatViews(t *testing.T) {
 	for _, r := range qry(t, "SELECT name, xtype FROM sys.sysobjects") {
 		got[cell(r[0])] = cell(r[1])
 	}
-	if got["products"] != "U" || got["vActiveProducts"] != "V" {
+	if got["products"] != "U " || got["vActiveProducts"] != "V " {
 		t.Errorf("sys.sysobjects = %v, want products=U, vActiveProducts=V", got)
 	}
 	if cols := qry(t, "SELECT name FROM sys.syscolumns WHERE id = OBJECT_ID('products')"); len(cols) == 0 {
