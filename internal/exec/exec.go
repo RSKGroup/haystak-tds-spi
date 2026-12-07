@@ -30,9 +30,9 @@ func ApplySet(cols []catalog.Column, data [][]any, q *tds.Query) (tds.Rows, erro
 	return ApplyWith(cols, data, q, &Env{setOp: true})
 }
 
-// ApplySetFrom is ApplySet told the first SELECT of the set and the columns of its source, so an ORDER BY may name a column of that source the first SELECT puts in its list under another name, and one it leaves out is Msg 104 alone.
-func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.Query, sources []catalog.Column) (tds.Rows, error) {
-	return ApplyWith(cols, data, q, &Env{setOp: true, setFirst: first, setSources: sources})
+// ApplySetFrom is ApplySet told the first SELECT of the set and the columns of its source, so an ORDER BY may name a column of that source the first SELECT puts in its list under another name, and one it leaves out is Msg 104 alone; labels are the COLLATEs written in the SELECTs, which order their columns.
+func ApplySetFrom(cols []catalog.Column, data [][]any, q *tds.Query, first *tds.Query, sources []catalog.Column, labels []string) (tds.Rows, error) {
+	return ApplyWith(cols, data, q, &Env{setOp: true, setFirst: first, setSources: sources, setLabels: labels})
 }
 
 func ApplyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
@@ -65,6 +65,15 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
 		e.collated = q.Collated
+		e.kinds = map[string]collKind{}
+		for name, k := range e.hoisted {
+			e.markKind(name, k)
+		}
+		for i, label := range e.setLabels {
+			if i < len(cols) {
+				e.markKind(cols[i].Name, settled(collationOrder(label), isNationalType(cols[i].Type)))
+			}
+		}
 		env = &e
 	}
 	typeSubSelects(cols, idx, q, env)
@@ -161,7 +170,7 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	}
 	picked := filtered
 	if q.Distinct {
-		out, picked = dedupePaired(out, filtered)
+		out, picked = dedupePaired(out, filtered, exactOutput(cols, mSel, env), nationalCols(outCols))
 	}
 	limit := effLimit(q, len(out))
 	if q.WithTies && len(tieOrder) > 0 {
@@ -228,11 +237,11 @@ func paginate(out [][]any, offset, limit int) [][]any {
 }
 
 // dedupePaired is dedupe that keeps beside each row the one it was picked from.
-func dedupePaired(rows, src [][]any) ([][]any, [][]any) {
+func dedupePaired(rows, src [][]any, exact, national []bool) ([][]any, [][]any) {
 	seen := make(map[string]bool, len(rows))
 	var out, from [][]any
 	for i, row := range rows {
-		k := fold.RowKey(row, nil)
+		k := fold.RowKeyKinds(row, exact, national)
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, row)
@@ -500,8 +509,11 @@ type Env struct {
 
 	setFirst   *tds.Query       // setOp: the first SELECT of the set
 	setSources []catalog.Column // setOp: the columns the first SELECT reads, nil where they are not known
+	setLabels  []string         // setOp: for each column the _CS_ or _BIN collation a COLLATE in one of its SELECTs names, "" where none
 
-	collated []*tds.ValueExpr // the operands of the statement a COLLATE follows, which say how a text is ordered
+	collated []*tds.ValueExpr    // the operands of the statement a COLLATE follows, which say how a text is ordered
+	kinds    map[string]collKind // the synthetic columns of this SELECT whose texts a COLLATE orders, and how
+	hoisted  map[string]collKind // the columns a grouped query with windows hands its second stage, and how a COLLATE orders each
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
@@ -595,7 +607,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {
@@ -643,7 +655,8 @@ func inListTruth(env *Env, p *tds.Predicate, v any, list []any) (truth, error) {
 		return t, nil
 	}
 	v, list = realIn(env, p, v, binaryWholeList(env, p, v, list))
-	return inTruth(v, list, p.CaseSensitive), nil
+	left := env.predNational(p)
+	return inTruth(v, list, p.CaseSensitive, func(i int) bool { return left || memberNational(env, p, i) }), nil
 }
 
 // compareOperands is `v op rhs` for the left side and the right side of p once both are values, read as SQL Server reads their types.
@@ -677,7 +690,7 @@ func compareOperands(env *Env, p *tds.Predicate, op tds.Op, v, rhs any) (truth, 
 	if t, ok := env.orderedTruth(p, op, v, rhs); ok {
 		return t, nil
 	}
-	return cmpTruth(op, v, rhs, p.CaseSensitive), nil
+	return cmpTruth(op, v, rhs, p.CaseSensitive, env.predNational(p)), nil
 }
 
 // quantifiedTruth is `v op ANY (set)` or `v op ALL (set)` in three-valued logic; an empty set is false for ANY and true for ALL.
@@ -727,10 +740,10 @@ func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Pred
 }
 
 // Like is T-SQL's LIKE under the default case-insensitive collation, as a catalog procedure reads a name pattern.
-func Like(s, pattern string) bool { return likeMatch(s, pattern, false, 0) }
+func Like(s, pattern string) bool { return likeMatch(s, pattern, false, collNone, 0) }
 
-// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none).
-func likeMatch(s, pattern string, exact bool, esc rune) bool {
+// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none); a range of an exact collation follows the order kind says.
+func likeMatch(s, pattern string, exact bool, kind collKind, esc rune) bool {
 	if !exact {
 		s, pattern = fold.Key(s), fold.Key(pattern)
 		if esc >= 'A' && esc <= 'Z' {
@@ -755,7 +768,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 			case c == '_':
 				matched, pi = true, pi+1
 			case c == '[':
-				if in, n := likeClass(pat[pi:], str[si], esc); n > 0 {
+				if in, n := likeClass(pat[pi:], str[si], esc, exact, kind); n > 0 {
 					matched, pi = in, pi+n
 				} else {
 					matched, pi = str[si] == '[', pi+1
@@ -781,7 +794,7 @@ func likeMatch(s, pattern string, exact bool, esc rune) bool {
 }
 
 // likeClass matches c against the [set] opening p (n its length, 0 if unclosed); esc makes ^ - ] plain members.
-func likeClass(p []rune, c rune, esc rune) (in bool, n int) {
+func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind) (in bool, n int) {
 	i := 1
 	neg := i < len(p) && p[i] == '^'
 	if neg {
@@ -804,13 +817,32 @@ func likeClass(p []rune, c rune, esc rune) (in bool, n int) {
 	}
 	for k := 0; k < len(set); k++ {
 		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] {
-			in = in || (c >= set[k] && c <= set[k+2])
+			in = in || inRange(c, set[k], set[k+2], exact, kind)
 			k += 2
 			continue
 		}
 		in = in || set[k] == c
 	}
 	return in != neg, i + 1
+}
+
+// inRange is whether c lies from lo to hi: in the order of the default collation, by the order of the COLLATE where kind is one, otherwise by code point.
+func inRange(c, lo, hi rune, exact bool, kind collKind) bool {
+	switch {
+	case !exact:
+		return fold.CompareRune(c, lo) >= 0 && fold.CompareRune(c, hi) <= 0
+	case kind == collNone:
+		return c >= lo && c <= hi
+	}
+	return charCompare(c, lo, kind) >= 0 && charCompare(c, hi, kind) <= 0
+}
+
+// charCompare orders two characters of a range under the COLLATE kind: as the Windows rules do for a range, otherwise as texts.
+func charCompare(a, b rune, kind collKind) int {
+	if kind == collDict {
+		return fold.CompareChar(a, b)
+	}
+	return textCompare(string(a), string(b), kind)
 }
 
 func satisfies(op tds.Op, c int) bool {
@@ -837,7 +869,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 		if !ok {
 			continue
 		}
-		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
+		c := orderCompare(a[i], b[i], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o), env.orderNational(o))
 		if c == 0 {
 			continue
 		}
@@ -850,7 +882,7 @@ func less(idx map[string]int, a, b []any, order []tds.OrderItem, env *Env) bool 
 }
 
 // orderCompare orders two sort keys as SQL Server does: NULL before every value, a uniqueidentifier by its bytes as they lie in memory, a pair it cannot compare as equal.
-func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
+func orderCompare(a, b any, exact, uuid bool, kind collKind, national bool) int {
 	switch {
 	case a == nil && b == nil:
 		return 0
@@ -868,17 +900,25 @@ func orderCompare(a, b any, exact, uuid bool, kind collKind) int {
 			return textCompare(as, bs, kind)
 		}
 	}
-	c, ok := compareCS(a, b, exact)
+	c, ok := compareCS(a, b, exact, national)
 	if !ok {
 		return 0
 	}
 	return c
 }
 
-func compare(a, b any) (int, bool) { return compareCS(a, b, false) }
+func compare(a, b any) (int, bool) { return compareCS(a, b, false, false) }
 
-// compareCS orders two values; strings compare ASCII case-insensitively unless exact.
-func compareCS(a, b any, exact bool) (int, bool) {
+// kindOf is the order rules of a text that is an nvarchar (national) or not.
+func kindOf(national bool) fold.Kind {
+	if national {
+		return fold.National
+	}
+	return fold.Varchar
+}
+
+// compareCS orders two values; strings compare in SQL Server's default order, as an nvarchar's where national, unless exact.
+func compareCS(a, b any, exact, national bool) (int, bool) {
 	if a == nil || b == nil {
 		return 0, false
 	}
@@ -886,7 +926,7 @@ func compareCS(a, b any, exact bool) (int, bool) {
 		return c, ok
 	}
 	if x, y, ok := bitBesideNumber(a, b); ok {
-		return compareCS(x, y, exact)
+		return compareCS(x, y, exact, national)
 	}
 	if _, ok := a.(bool); ok || isBoolType(b) { // bit compared to a string coerces both to bit
 		ab, aok := boolish(a)
@@ -918,7 +958,7 @@ func compareCS(a, b any, exact bool) (int, bool) {
 			if exact {
 				return strings.Compare(fold.Pad(av), fold.Pad(bv)), true
 			}
-			return fold.Compare(av, bv), true
+			return fold.CompareKind(av, bv, kindOf(national)), true
 		}
 	case bool:
 		if bv, ok := b.(bool); ok {

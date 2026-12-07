@@ -34,6 +34,7 @@ func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any,
 		switch {
 		case it.Window != nil:
 			newSel[k] = tds.SelectItem{Column: lift.add(it.Window), Alias: it.Alias}
+			env.markKind(newSel[k].Column, env.windowKind(it.Window))
 		case it.Expr != nil:
 			it.Expr = lift.value(it.Expr)
 			newSel[k] = it
@@ -127,8 +128,9 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	}
 	partitions := map[string][]int{}
 	var order []string
+	pNat, pExact := partNationals(w, pIdx, env), partExact(w, pIdx, env)
 	for r := range rows {
-		key, err := partKey(rows[r], pIdx, w.PartitionExprs, idx, env)
+		key, err := partKey(rows[r], pIdx, w.PartitionExprs, idx, pExact, pNat, env)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +151,39 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 	return out, nil
 }
 
-func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, env *Env) (string, error) {
+// partExact is for each PARTITION BY term whether a COLLATE written in it tells its texts apart by case; nil where none does.
+func partExact(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
+	var out []bool
+	for k := range pIdx {
+		if k < len(w.PartitionExprs) && w.PartitionExprs[k] != nil && env.operandKind(w.PartitionExprs[k]) != collNone {
+			if out == nil {
+				out = make([]bool, len(pIdx))
+			}
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// partNationals is for each PARTITION BY term whether it is an nvarchar; nil where none is.
+func partNationals(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
+	var out []bool
+	for k, pc := range w.PartitionBy {
+		var ve *tds.ValueExpr
+		if k < len(w.PartitionExprs) {
+			ve = w.PartitionExprs[k]
+		}
+		if k < len(pIdx) && nationalOperand(env, ve, pc) {
+			if out == nil {
+				out = make([]bool, len(pIdx))
+			}
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, exact, national []bool, env *Env) (string, error) {
 	if len(pIdx) == 0 {
 		return "__all__", nil
 	}
@@ -165,7 +199,7 @@ func partKey(row []any, pIdx []int, exprs []*tds.ValueExpr, idx map[string]int, 
 		}
 		parts[i] = v
 	}
-	return fold.RowKey(parts, nil), nil
+	return fold.RowKeyKinds(parts, exact, national), nil
 }
 
 // orderMembers stably sorts the partition's row indices by the window ORDER BY.
@@ -191,7 +225,7 @@ func orderMembers(members []int, rows [][]any, idx map[string]int, order []tds.O
 	}
 	sort.SliceStable(pairs, func(a, b int) bool {
 		for j, o := range order {
-			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false, env.orderKind(o))
+			c := orderCompare(pairs[a].key[j], pairs[b].key[j], o.CaseSensitive, false, env.orderKind(o), env.orderNational(o))
 			if c == 0 {
 				continue
 			}
@@ -238,6 +272,7 @@ func applyWindow(w *tds.WindowSpec, args *windowArgs, members []int, rows [][]an
 	case "RANK", "DENSE_RANK":
 		dense := w.Func == "DENSE_RANK"
 		rank := int64(1)
+		nat := orderNationals(w.OrderBy, env)
 		for i, m := range members {
 			if i > 0 {
 				ka, err := windowOrderKey(rows[members[i-1]], idx, w.OrderBy, env)
@@ -248,7 +283,7 @@ func applyWindow(w *tds.WindowSpec, args *windowArgs, members []int, rows [][]an
 				if err != nil {
 					return err
 				}
-				if !keysEqual(ka, kb, w.OrderBy) {
+				if !keysEqual(ka, kb, w.OrderBy, nat) {
 					if dense {
 						rank++
 					} else {
@@ -260,6 +295,7 @@ func applyWindow(w *tds.WindowSpec, args *windowArgs, members []int, rows [][]an
 		}
 	case "PERCENT_RANK", "CUME_DIST":
 		total := len(members)
+		nat := orderNationals(w.OrderBy, env)
 		keys := make([][]any, total)
 		for i, m := range members {
 			k, err := windowOrderKey(rows[m], idx, w.OrderBy, env)
@@ -270,7 +306,7 @@ func applyWindow(w *tds.WindowSpec, args *windowArgs, members []int, rows [][]an
 		}
 		for i := 0; i < total; {
 			j := i
-			for j+1 < total && keysEqual(keys[j+1], keys[i], w.OrderBy) {
+			for j+1 < total && keysEqual(keys[j+1], keys[i], w.OrderBy, nat) {
 				j++
 			}
 			for t := i; t <= j; t++ {
@@ -381,7 +417,9 @@ func aggWindow(w *tds.WindowSpec, members []int, rows [][]any, idx map[string]in
 	case w.Func == "SUM" || w.Func == "AVG":
 		newAcc = func() frameAcc { return &floatFrame{avg: w.Func == "AVG"} }
 	default:
-		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN"} }
+		national := len(w.Args) > 0 && nationalOperand(env, w.Args[0], "")
+		coll := env.windowKind(w)
+		newAcc = func() frameAcc { return &extremeFrame{min: w.Func == "MIN", national: national, coll: coll} }
 	}
 	return runFrames(first, last, vals, newAcc, out, members, env != nil && env.ArithNull)
 }
@@ -506,7 +544,21 @@ func percentileCont(vals []float64, p float64) float64 {
 	return vals[lo] + (rank-float64(lo))*(vals[hi]-vals[lo])
 }
 
-func keysEqual(a, b []any, order []tds.OrderItem) bool {
+// orderNationals is for each term of an ORDER BY whether it sorts an nvarchar; nil where none does.
+func orderNationals(order []tds.OrderItem, env *Env) []bool {
+	var out []bool
+	for i, o := range order {
+		if env.orderNational(o) {
+			if out == nil {
+				out = make([]bool, len(order))
+			}
+			out[i] = true
+		}
+	}
+	return out
+}
+
+func keysEqual(a, b []any, order []tds.OrderItem, national []bool) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -518,7 +570,7 @@ func keysEqual(a, b []any, order []tds.OrderItem) bool {
 			continue
 		}
 		exact := i < len(order) && order[i].CaseSensitive
-		if c, ok := compareCS(a[i], b[i], exact); !ok || c != 0 {
+		if c, ok := compareCS(a[i], b[i], exact, i < len(national) && national[i]); !ok || c != 0 {
 			return false
 		}
 	}

@@ -78,22 +78,22 @@ func evalTruth(e *tds.Expr, leaf func(*tds.Predicate) (truth, error)) (truth, er
 }
 
 // cmpTruth compares two operands; NULL, or a pair SQL Server could not convert, is unknown.
-func cmpTruth(op tds.Op, v, rhs any, exact bool) truth {
-	c, ok := compareCS(v, rhs, exact)
+func cmpTruth(op tds.Op, v, rhs any, exact, national bool) truth {
+	c, ok := compareCS(v, rhs, exact, national)
 	if !ok {
 		return truthUnknown
 	}
 	return truthOf(satisfies(op, c))
 }
 
-// inTruth is x IN (list): true on a match, unknown when x or an unmatched member is NULL, false otherwise.
-func inTruth(v any, list []any, exact bool) truth {
+// inTruth is x IN (list): true on a match, unknown when x or an unmatched member is NULL, false otherwise; national says of member i that it is compared as an nvarchar (nil for none).
+func inTruth(v any, list []any, exact bool, national func(i int) bool) truth {
 	if len(list) == 0 {
 		return truthFalse
 	}
 	out := truthFalse
-	for _, item := range list {
-		switch t := cmpTruth(tds.OpEq, v, item, exact); t {
+	for i, item := range list {
+		switch t := cmpTruth(tds.OpEq, v, item, exact, national != nil && national(i)); t {
 		case truthTrue:
 			return truthTrue
 		case truthUnknown:
@@ -104,12 +104,12 @@ func inTruth(v any, list []any, exact bool) truth {
 }
 
 // likeTruth matches v against pat; trailing blanks of v are ignored, those of the pattern are significant.
-func likeTruth(v, pat any, exact bool, esc rune) truth {
+func likeTruth(v, pat any, exact bool, kind collKind, esc rune) truth {
 	if v == nil || pat == nil {
 		return truthUnknown
 	}
 	s, p := toStr(v), toStr(pat)
-	return truthOf(likeMatch(s, p, exact, esc) || (fold.Pad(s) != s && likeMatch(fold.Pad(s), p, exact, esc)))
+	return truthOf(likeMatch(s, p, exact, kind, esc) || (fold.Pad(s) != s && likeMatch(fold.Pad(s), p, exact, kind, esc)))
 }
 
 func nullTruth(op tds.Op, v any) truth {

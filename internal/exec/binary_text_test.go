@@ -167,6 +167,8 @@ func TestAnInListOfBinaryAndNvarcharIsReadMemberByMember(t *testing.T) {
 		{"an N member and a number", in(binLit(0x41, 0), "", []bool{true, false}, "B", int64(1)), a, truthFalse, true},
 		{"a binary member beside an nvarchar column", in(nil, "nv", nil, a), "A", truthTrue, true},
 		{"a binary member beside a varchar column", in(nil, "vc", nil, a), "A", truthFalse, false},
+		{"a binary member beside an nvarchar column is compared in the national order", in(nil, "nv", nil, []byte{0xC6, 0, 's', 0, 'o', 0, 'p', 0}), "aesop", truthTrue, true},
+		{"an N member beside a binary is compared in the national order", in(binLit(0xC6, 0), "", []bool{true}, "ae"), []byte{0xC6, 0}, truthTrue, true},
 		{"no binary", in(nil, "vc", []bool{true}, "A"), "A", truthFalse, false},
 		{"no N member", in(binLit(0x41, 0), "", nil), a, truthFalse, false},
 	}

@@ -335,12 +335,13 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			}
 		}
 	}
-	result := combineSetOps(armRows, ops)
+	labels := exec.UnionLabels(armCols, armSel)
+	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
 	var sources []catalog.Column
 	if len(order) > 0 {
 		sources = firstArmSources(ctx, b, arms[0], head)
 	}
-	return exec.ApplySetFrom(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset}, arms[0], sources)
+	return exec.ApplySetFrom(outCols, result, &tds.Query{OrderBy: order, Limit: limit, LimitPercent: percent, Offset: offset}, arms[0], sources, labels)
 }
 
 // firstArmSources are the columns the first SELECT of a set operation reads from its source, or nil where they cannot be told.
@@ -372,12 +373,12 @@ func concatenation(ops []tds.SetOp, order []tds.OrderItem, offset, limit int, pe
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT
 // left to right. Each operator removes duplicates from its own result only, so the rows a UNION ALL
 // appends to a UNION keep their duplicates.
-func combineSetOps(armRows [][][]any, ops []tds.SetOp) [][]any {
+func combineSetOps(armRows [][][]any, ops []tds.SetOp, exact, national []bool) [][]any {
 	terms := [][][]any{armRows[0]}
 	var outer []tds.SetOp
 	for i, op := range ops {
 		if op == tds.SetIntersect {
-			terms[len(terms)-1] = intersectRows(terms[len(terms)-1], armRows[i+1])
+			terms[len(terms)-1] = intersectRows(terms[len(terms)-1], armRows[i+1], exact, national)
 			continue
 		}
 		terms = append(terms, armRows[i+1])
@@ -387,9 +388,9 @@ func combineSetOps(armRows [][][]any, ops []tds.SetOp) [][]any {
 	for i, op := range outer {
 		switch op {
 		case tds.SetExcept:
-			result = exceptRows(result, terms[i+1])
+			result = exceptRows(result, terms[i+1], exact, national)
 		case tds.SetUnion:
-			result = distinctRows(append(append([][]any{}, result...), terms[i+1]...))
+			result = distinctRows(append(append([][]any{}, result...), terms[i+1]...), exact, national)
 		default:
 			result = append(append([][]any{}, result...), terms[i+1]...)
 		}
@@ -397,11 +398,11 @@ func combineSetOps(armRows [][][]any, ops []tds.SetOp) [][]any {
 	return result
 }
 
-func distinctRows(rows [][]any) [][]any {
+func distinctRows(rows [][]any, exact, national []bool) [][]any {
 	seen := make(map[string]bool, len(rows))
 	out := rows[:0:0]
 	for _, r := range rows {
-		k := rowKey(r)
+		k := rowKey(r, exact, national)
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, r)
@@ -410,15 +411,15 @@ func distinctRows(rows [][]any) [][]any {
 	return out
 }
 
-func intersectRows(a, b [][]any) [][]any {
+func intersectRows(a, b [][]any, exact, national []bool) [][]any {
 	in := map[string]bool{}
 	for _, r := range b {
-		in[rowKey(r)] = true
+		in[rowKey(r, exact, national)] = true
 	}
 	seen := map[string]bool{}
 	var out [][]any
 	for _, r := range a {
-		k := rowKey(r)
+		k := rowKey(r, exact, national)
 		if in[k] && !seen[k] {
 			seen[k] = true
 			out = append(out, r)
@@ -427,15 +428,15 @@ func intersectRows(a, b [][]any) [][]any {
 	return out
 }
 
-func exceptRows(a, b [][]any) [][]any {
+func exceptRows(a, b [][]any, exact, national []bool) [][]any {
 	in := map[string]bool{}
 	for _, r := range b {
-		in[rowKey(r)] = true
+		in[rowKey(r, exact, national)] = true
 	}
 	seen := map[string]bool{}
 	var out [][]any
 	for _, r := range a {
-		k := rowKey(r)
+		k := rowKey(r, exact, national)
 		if !in[k] && !seen[k] {
 			seen[k] = true
 			out = append(out, r)
@@ -444,7 +445,26 @@ func exceptRows(a, b [][]any) [][]any {
 	return out
 }
 
-func rowKey(r []any) string { return fold.RowKey(r, nil) }
+func rowKey(r []any, exact, national []bool) string { return fold.RowKeyKinds(r, exact, national) }
+
+// nationalArms is for each column whether any arm of a set operation reads it as an nvarchar, the type SQL Server gives the column of the answer.
+func nationalArms(armCols [][]catalog.Column) []bool {
+	var out []bool
+	for _, cols := range armCols {
+		for j, n := range exec.NationalCols(cols) {
+			if !n {
+				continue
+			}
+			if out == nil {
+				out = make([]bool, len(cols))
+			}
+			if j < len(out) {
+				out[j] = true
+			}
+		}
+	}
+	return out
+}
 
 func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
 	// A set operation nested in a CTE body or derived table reaches here, not Query; without this every

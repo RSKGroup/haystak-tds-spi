@@ -65,7 +65,7 @@ func TestUnionDecimalsTypesTextsByTheirWidestArm(t *testing.T) {
 	}
 }
 
-func TestUnionDecimalsKeepsTheNameAndNullabilityOfTheFirstTextArmAndLeavesTheRows(t *testing.T) {
+func TestUnionDecimalsTakesNvarcharFromAnyTextArmAndTheNullabilityOfTheFirstAndLeavesTheRows(t *testing.T) {
 	first := []catalog.Column{{Name: "x", Type: types.Type{Kind: types.String, MaxLen: 3, Name: "varchar", Nullable: true}}}
 	second := []catalog.Column{{Name: "x", Type: types.Type{Kind: types.String, MaxLen: 9, Name: "nvarchar"}}}
 	rows := [][][]any{{{"a"}}, {{"abcdefghi"}}}
@@ -73,8 +73,8 @@ func TestUnionDecimalsKeepsTheNameAndNullabilityOfTheFirstTextArmAndLeavesTheRow
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ty := got[0].Type; ty.Name != "varchar" || !ty.Nullable || ty.MaxLen != 9 || got[0].Name != "x" {
-		t.Errorf("column %+v, want the first arm's name and nullability at width 9", got[0])
+	if ty := got[0].Type; ty.Name != "nvarchar" || !ty.Nullable || ty.MaxLen != 9 || got[0].Name != "x" {
+		t.Errorf("column %+v, want an nvarchar (SQL Server: nvarchar(9)) with the first arm's nullability", got[0])
 	}
 	if rows[0][0][0] != "a" || rows[1][0][0] != "abcdefghi" {
 		t.Errorf("rows changed: %v", rows)

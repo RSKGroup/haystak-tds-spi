@@ -5,12 +5,15 @@ package sqlvalue
 
 import "testing"
 
-func TestTextFunctionsFoldASCIICase(t *testing.T) {
+func TestTextFunctionsFoldCase(t *testing.T) {
 	if got := Replace("Smith and SMITH, smithy", "smith", "Jones"); got != "Jones and Jones, Jonesy" {
 		t.Errorf("Replace = %q", got)
 	}
-	if got := Replace("\u00c9mile \u00e9mile", "\u00e9mile", "x"); got != "\u00c9mile x" {
-		t.Errorf("Replace must fold A-Z only, got %q", got)
+	if got := Replace("\u00c9mile \u00e9mile", "\u00e9mile", "x"); got != "x x" {
+		t.Errorf("Replace must fold an accented capital, got %q", got)
+	}
+	if got := CharIndex("\u00c9", "caf\u00e9", 1); got != 4 {
+		t.Errorf("CharIndex = %d, want 4", got)
 	}
 	if got := Replace("abc", "", "x"); got != "abc" {
 		t.Errorf("Replace with an empty find must return the input, got %q", got)

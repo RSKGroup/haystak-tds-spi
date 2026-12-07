@@ -14,7 +14,7 @@ import (
 // textUnion is the type of column j of the arms of a set operation when every arm gives a text there or a bare NULL: the first text arm's type as wide as the widest arm, a width that is not bounded staying so.
 func textUnion(armCols [][]catalog.Column, armSel [][]tds.SelectItem, j int) (types.Type, bool) {
 	var out types.Type
-	texts := 0
+	texts, national := 0, false
 	for a, cols := range armCols {
 		if j >= len(cols) {
 			return types.Type{}, false
@@ -26,6 +26,7 @@ func textUnion(armCols [][]catalog.Column, armSel [][]tds.SelectItem, j int) (ty
 		case t.Kind != types.String:
 			return types.Type{}, false
 		}
+		national = national || isNationalType(t)
 		width := t.MaxLen
 		if n, ok := literalTextWidth(armSel, a, j, len(cols)); ok {
 			width = n
@@ -36,6 +37,9 @@ func textUnion(armCols [][]catalog.Column, armSel [][]tds.SelectItem, j int) (ty
 			out.MaxLen = width
 		}
 		texts++
+	}
+	if national && !isNationalType(out) {
+		out.Name = "nvarchar"
 	}
 	return out, texts > 0
 }

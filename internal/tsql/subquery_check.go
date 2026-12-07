@@ -80,8 +80,8 @@ func (p *parser) nestedQuery() (*tds.Query, bool) {
 }
 
 // quantified is `left op ANY|SOME|ALL (sub)`. `= ANY` is IN and `<> ALL` is NOT IN, which backends already read.
-func quantified(col string, left *tds.ValueExpr, op tds.Op, word string, sub *tds.Query, cs bool) *tds.Expr {
-	pred := &tds.Predicate{Column: col, LeftExpr: left, Sub: sub, CaseSensitive: cs}
+func quantified(col string, left *tds.ValueExpr, op tds.Op, word string, sub *tds.Query, cs bool, collate string) *tds.Expr {
+	pred := &tds.Predicate{Column: col, LeftExpr: left, Sub: sub, CaseSensitive: cs, Collate: collate}
 	switch {
 	case word != "ALL" && op == tds.OpEq:
 		pred.Op = tds.OpIn

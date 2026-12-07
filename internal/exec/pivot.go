@@ -50,12 +50,17 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 
 	var order []string
 	groups := map[string][][]any{}
+	groupNat := make([]bool, len(groupIdx))
+	for j, gi := range groupIdx {
+		groupNat[j] = isNationalType(cols[gi].Type)
+	}
+	pivNat, valNat := isNationalType(cols[pivIdx].Type), valIdx >= 0 && isNationalType(cols[valIdx].Type)
 	for _, row := range data {
 		parts := make([]any, len(groupIdx))
 		for j, gi := range groupIdx {
 			parts[j] = row[gi]
 		}
-		key := fold.RowKey(parts, nil)
+		key := fold.RowKeyKinds(parts, nil, groupNat)
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
 		}
@@ -72,11 +77,11 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 		for _, v := range spec.Values {
 			var matched [][]any
 			for _, r := range grp {
-				if fold.Equal(fmt.Sprintf("%v", r[pivIdx]), v) {
+				if fold.EqualKind(fmt.Sprintf("%v", r[pivIdx]), v, kindOf(pivNat)) {
 					matched = append(matched, r)
 				}
 			}
-			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false, pivotClass)
+			agg, err := computeAgg(fn, spec.ValueCol, "", idx, matched, false, false, valNat, collNone, pivotClass)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -65,7 +65,7 @@ func isConstOrderCase(ve *tds.ValueExpr, env *Env) bool {
 			if err != nil {
 				return false
 			}
-			c, ok := compare(ov, mv)
+			c, ok := compareCS(ov, mv, false, isNationalType(env.typeOf(ve.Operand)) || isNationalType(env.typeOf(w.Match)))
 			hit = ok && c == 0
 		}
 		if hit {

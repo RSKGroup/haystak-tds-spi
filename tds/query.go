@@ -45,6 +45,9 @@ type Predicate struct {
 
 	// CaseSensitive is set by a _CS_ COLLATE. False means ASCII case-insensitive, which a pushing backend must match.
 	CaseSensitive bool
+
+	// Collate is the one COLLATE name written in this comparison, as the SQL text spells it; "" where it has none or names two.
+	Collate string
 }
 
 // ColRef marks a Predicate value as a reference to another column (col = col).
@@ -202,6 +205,9 @@ type OrderItem struct {
 
 	// CaseSensitive is set by a _CS_ COLLATE. False means strings sort ASCII case-insensitively.
 	CaseSensitive bool
+
+	// Collate is the COLLATE name written on the column of this term, as the SQL text spells it; "" where the term has none or is no column.
+	Collate string
 }
 
 // JoinType is the kind of join in a multi-table FROM.

@@ -49,6 +49,7 @@ func materializeExprs(cols []catalog.Column, idx map[string]int, rows [][]any, s
 		newCols = append(newCols, catalog.Column{Name: name, Type: withNonNull(exprType(it.Expr, cols, idx), it.Expr, cols, idx)})
 		comps = append(comps, comp{len(newCols) - 1, it.Expr})
 		newSel[k] = tds.SelectItem{Column: name, Alias: it.Alias}
+		env.markKind(name, env.operandKind(it.Expr))
 	}
 	out := make([][]any, len(rows))
 	for r, row := range rows {
@@ -96,6 +97,7 @@ func materializeAggArgs(cols []catalog.Column, idx map[string]int, rows [][]any,
 		comps = append(comps, comp{len(newCols) - 1, it.ArgExpr})
 		newSel[k].Arg = name
 		newSel[k].ArgExpr = nil
+		env.markKind(name, env.operandKind(it.ArgExpr))
 	}
 	out := make([][]any, len(rows))
 	for r, row := range rows {
@@ -139,6 +141,7 @@ func materializeOrderExprs(cols []catalog.Column, idx map[string]int, rows [][]a
 		name := fmt.Sprintf("__ord%d", k)
 		newCols = append(newCols, catalog.Column{Name: name, Type: exprType(newOrder[k].Expr, cols, idx)})
 		comps = append(comps, comp{len(newCols) - 1, newOrder[k].Expr})
+		env.markKind(name, env.operandKind(newOrder[k].Expr))
 		newOrder[k] = tds.OrderItem{Column: name, Desc: newOrder[k].Desc, CaseSensitive: newOrder[k].CaseSensitive}
 	}
 	out := make([][]any, len(rows))
@@ -390,8 +393,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 				if ov, mv, err = timeNumberValues(env, ve.Operand, w.Match, ov, mv); err != nil {
 					return nil, err
 				}
-				ov, mv = binaryNationalValues(ov, mv, isNationalType(env.typeOf(ve.Operand)), isNationalType(env.typeOf(w.Match)))
-				if c, ok := compare(ov, mv); ok && c == 0 {
+				opNational, matchNational := isNationalType(env.typeOf(ve.Operand)), isNationalType(env.typeOf(w.Match))
+				ov, mv = binaryNationalValues(ov, mv, opNational, matchNational)
+				if c, ok := compareCS(ov, mv, false, opNational || matchNational); ok && c == 0 {
 					matched = true
 				}
 			}

@@ -213,27 +213,36 @@ func foldPair(p *tds.Predicate) (truth, bool) {
 	l := p.LeftExpr.Lit
 	if list, ok := p.Value.([]any); ok && p.Op == tds.OpIn {
 		if !slices.ContainsFunc(list, func(m any) bool { return !sameFamily(l, m) }) {
-			return inTruth(l, list, p.CaseSensitive), true
+			return inTruth(l, list, p.CaseSensitive, func(i int) bool { return p.LeftExpr.National || listNational(p, i) }), true
 		}
 		return truthTrue, false
 	}
-	r := p.Value
+	r, national := p.Value, p.LeftExpr.National
 	if ve, ok := r.(*tds.ValueExpr); ok {
 		if ve.Kind != tds.ValLit {
 			return truthTrue, false
 		}
-		r = ve.Lit
+		r, national = ve.Lit, national || ve.National
 	}
 	if !sameFamily(l, r) {
 		return truthTrue, false
 	}
 	switch {
 	case p.Op == tds.OpLike:
-		return likeTruth(l, r, p.CaseSensitive, p.Escape), true
+		return likeTruth(l, r, p.CaseSensitive, foldKind(p, national), p.Escape), true
 	case compareVerb(p.Op) != "":
-		return cmpTruth(p.Op, l, r, p.CaseSensitive), true
+		return cmpTruth(p.Op, l, r, p.CaseSensitive, national), true
 	}
 	return truthTrue, false
+}
+
+// foldKind is the order of the COLLATE a comparison of two literals is written with.
+func foldKind(p *tds.Predicate, national bool) collKind {
+	k := collationOrder(p.LeftExpr.Collate)
+	if ve, ok := p.Value.(*tds.ValueExpr); ok && k == collNone {
+		k = collationOrder(ve.Collate)
+	}
+	return settled(k, national)
 }
 
 // sameFamily says two literals are both numbers or both texts.

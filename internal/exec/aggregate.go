@@ -135,7 +135,14 @@ func bindAggregates(ve *tds.ValueExpr, idx map[string]int, group [][]any, env *E
 					rows[i] = []any{v}
 				}
 			}
-			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), env.aggClass(ve))
+			argNational, argColl := nationalOperand(env, nil, arg), collNone
+			if arg == "__arg" {
+				argNational = nationalOperand(env, ve.Args[0], "")
+			}
+			if len(ve.Args) > 0 {
+				argColl = env.operandKind(ve.Args[0])
+			}
+			v, err := computeAgg(fn, arg, aggSep(ve.Args), argIdx, rows, ve.AggDist, uuidOperandOf(env, nil, arg), argNational, argColl, env.aggClass(ve))
 			v, err = env.arithNull(v, err)
 			if err != nil {
 				return nil, err
@@ -326,7 +333,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	classes := aggClasses(cols, idx, q.Select)
 	var rowsOut []aggregated
 	for _, set := range sets {
-		setRows, err := groupOneSet(idx, rows, q.Select, set, universe, q.GroupByCaseSensitive, classes, env)
+		setRows, err := groupOneSet(cols, idx, rows, q.Select, set, universe, q.GroupByCaseSensitive, classes, env)
 		if err != nil {
 			return nil, err
 		}
@@ -355,8 +362,9 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	if q.Distinct {
 		seen := make(map[string]bool, len(rowsOut))
 		kept := rowsOut[:0]
+		exact := aggExact(q.Select, env)
 		for _, ar := range rowsOut {
-			if k := fold.RowKey(ar.row, nil); !seen[k] {
+			if k := fold.RowKeyKinds(ar.row, exact, nationalCols(outCols)); !seen[k] {
 				seen[k] = true
 				kept = append(kept, ar)
 			}
@@ -370,6 +378,8 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		}
 	}
 	var sortedKeys [][]any
+	orderNat := aggOrderNationals(q.OrderBy, outCols, outIdx, env)
+	orderKinds := aggOrderKinds(q.OrderBy, q.Select, env)
 	if len(q.OrderBy) > 0 {
 		keys := make([][]any, len(rowsOut))
 		for i, ar := range rowsOut {
@@ -389,7 +399,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 		}
 		sort.SliceStable(perm, func(a, b int) bool {
 			for j, o := range q.OrderBy {
-				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), env.orderKind(o))
+				c := orderCompare(keys[perm[a]][j], keys[perm[b]][j], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), orderKinds[j], orderNat[j])
 				if c == 0 {
 					continue
 				}
@@ -417,7 +427,7 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	if q.WithTies && sortedKeys != nil {
 		limit = withTies(limit, len(out), func(i, j int) bool {
 			for t, o := range q.OrderBy {
-				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive, uuidOperandOf(env, nil, o.Column), collNone) != 0 { // peers are exact either way
+				if orderCompare(sortedKeys[i][t], sortedKeys[j][t], o.CaseSensitive || orderKinds[t] != collNone, uuidOperandOf(env, nil, o.Column), collNone, orderNat[t]) != 0 { // peers are exact either way
 					return false
 				}
 			}
@@ -428,7 +438,54 @@ func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Q
 	return &memRows{cols: outCols, data: out}, nil
 }
 
+// aggOrderKinds is for each ORDER BY term of a grouped query the order the COLLATE of the select item it names asks (a position or an alias), else the order the term asks.
+func aggOrderKinds(order []tds.OrderItem, sel []tds.SelectItem, env *Env) []collKind {
+	out := make([]collKind, len(order))
+	for k, o := range order {
+		out[k] = env.orderKind(o)
+		if it, ok := namedItem(o, sel); ok && !o.CaseSensitive && o.Collate == "" {
+			out[k] = env.itemKind(it)
+		}
+	}
+	return out
+}
+
+// namedItem is the select item an ORDER BY term names by its position or its alias.
+func namedItem(o tds.OrderItem, sel []tds.SelectItem) (tds.SelectItem, bool) {
+	switch {
+	case o.Ordinal > 0 && o.Ordinal <= len(sel):
+		return sel[o.Ordinal-1], true
+	case o.Ordinal <= 0 && o.Column != "":
+		for _, it := range sel {
+			if strings.EqualFold(it.Alias, o.Column) {
+				return it, true
+			}
+		}
+	}
+	return tds.SelectItem{}, false
+}
+
 // aggOrderKey resolves one ORDER BY term to its sort value in the aggregate context.
+// aggOrderNationals is for each ORDER BY term of a grouped query whether it sorts an nvarchar: a position or a name of the select list by that column's type, any other term by its own.
+func aggOrderNationals(order []tds.OrderItem, outCols []catalog.Column, outIdx map[string]int, env *Env) []bool {
+	out := make([]bool, len(order))
+	for k, o := range order {
+		switch {
+		case o.Expr != nil:
+			out[k] = nationalOperand(env, o.Expr, "")
+		case o.Ordinal > 0 && o.Ordinal <= len(outCols):
+			out[k] = isNationalType(outCols[o.Ordinal-1].Type)
+		default:
+			if i, ok := resolveCol(outIdx, o.Column); ok {
+				out[k] = isNationalType(outCols[i].Type)
+			} else {
+				out[k] = nationalOperand(env, nil, o.Column)
+			}
+		}
+	}
+	return out
+}
+
 func aggOrderKey(origIdx, outIdx map[string]int, group [][]any, outRow []any, o tds.OrderItem, env *Env) (any, error) {
 	switch {
 	case o.Expr != nil:
@@ -632,7 +689,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {
@@ -714,16 +771,18 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 }
 
 // groupOneSet aggregates rows over one grouping set; universe columns not in the set roll up to NULL.
-func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, caseSensitive []string, classes map[string]wholeClass, env *Env) ([]aggregated, error) {
+func groupOneSet(cols []catalog.Column, idx map[string]int, rows [][]any, sel []tds.SelectItem, set []string, universe map[string]bool, caseSensitive []string, classes map[string]wholeClass, env *Env) ([]aggregated, error) {
 	setIdx := make([]int, 0, len(set))
 	setCols := make(map[string]bool, len(set))
 	exact := make([]bool, len(set))
+	national := make([]bool, len(set))
 	for j, g := range set {
 		i, ok := resolveCol(idx, g) // alias.col over a single source's bare column names
 		if !ok {
 			return nil, unknownColumn(idx, g)
 		}
 		setIdx = append(setIdx, i)
+		national[j] = isNationalType(cols[i].Type)
 		setCols[g] = true
 		for _, cs := range caseSensitive {
 			if cs == g {
@@ -740,7 +799,7 @@ func groupOneSet(idx map[string]int, rows [][]any, sel []tds.SelectItem, set []s
 			for j, gi := range setIdx {
 				parts[j] = row[gi]
 			}
-			key = fold.RowKey(parts, exact)
+			key = fold.RowKeyKinds(parts, exact, national)
 		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
@@ -793,7 +852,7 @@ func aggRowSet(idx map[string]int, sel []tds.SelectItem, rows [][]any, setCols, 
 				return nil, err
 			}
 		}
-		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), classes[it.Arg])
+		v, err := computeAgg(it.Agg, it.Arg, it.Sep, aggIdx, aggRows, it.AggDist, uuidOperandOf(env, nil, it.Arg), nationalOperand(env, nil, it.Arg), env.kindOfCol(it.Arg), classes[it.Arg])
 		v, err = env.arithNull(v, err)
 		if err != nil {
 			return nil, err
@@ -840,9 +899,17 @@ func groupingValue(gcols []string, isID bool, setCols map[string]bool) any {
 	return mask
 }
 
+// distinctKey is the key two values of an aggregate over DISTINCT share when they are one value: a text a COLLATE orders (coll) is told from its other-case spelling, any other is read as a varchar or as an nvarchar.
+func distinctKey(v any, national bool, coll collKind) string {
+	if s, ok := v.(string); ok && coll != collNone {
+		return fold.Pad(s)
+	}
+	return fmt.Sprintf("%v", fold.ValueKind(v, kindOf(national)))
+}
+
 // computeAgg evaluates one aggregate function over a group's rows. arg is the column name ("*" or
 // "" for COUNT-all); idx is the pre-aggregation column index.
-func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid bool, class wholeClass) (any, error) {
+func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]any, distinct, uuid, national bool, coll collKind, class wholeClass) (any, error) {
 	if distinct && arg != "" && arg != "*" {
 		if i, ok := resolveCol(idx, arg); ok {
 			seen := make(map[string]bool, len(rows))
@@ -851,7 +918,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				if r[i] == nil {
 					continue
 				}
-				k := fmt.Sprintf("%v", fold.Value(r[i]))
+				k := distinctKey(r[i], national, coll)
 				if seen[k] {
 					continue
 				}
@@ -887,7 +954,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 		seen := map[string]bool{}
 		for _, r := range rows {
 			if r[i] != nil {
-				seen[fmt.Sprintf("%v", fold.Value(r[i]))] = true
+				seen[distinctKey(r[i], false, coll)] = true
 			}
 		}
 		return int64(len(seen)), nil
@@ -995,7 +1062,7 @@ func computeAgg(fn tds.AggFunc, arg, sep string, idx map[string]int, rows [][]an
 				best = v
 				continue
 			}
-			c, ok := compare(v, best)
+			c, ok := compareKind(v, best, coll, national)
 			if uuid {
 				c, ok = strings.Compare(guidOrderKey(toStr(v)), guidOrderKey(toStr(best))), true
 			}
@@ -1149,13 +1216,16 @@ func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env 
 		nidx[k] = i
 	}
 	terms := make([]tds.OrderItem, len(order))
+	termTypes := map[string]types.Type{}
 	for k, o := range order {
 		if o.Expr == nil {
 			terms[k] = o
 			continue
 		}
 		name := fmt.Sprintf("__aggord%d", k)
+		termTypes[name] = env.typeOf(o.Expr)
 		nidx[name] = width + k
+		env.markKind(name, env.operandKind(o.Expr))
 		terms[k] = tds.OrderItem{Column: name, Desc: o.Desc, CaseSensitive: o.CaseSensitive}
 	}
 	out := make([][]any, len(rows))
@@ -1174,7 +1244,22 @@ func sortedByOrder(rows [][]any, idx map[string]int, order []tds.OrderItem, env 
 		}
 		out[r] = nr
 	}
-	sort.SliceStable(out, func(i, j int) bool { return less(nidx, out[i], out[j], terms, env) })
+	sorter := env
+	if env != nil && len(termTypes) > 0 {
+		e := *env
+		base := env.colType
+		e.colType = func(name string) (types.Type, bool) {
+			if t, ok := termTypes[name]; ok {
+				return t, true
+			}
+			if base == nil {
+				return types.Type{}, false
+			}
+			return base(name)
+		}
+		sorter = &e
+	}
+	sort.SliceStable(out, func(i, j int) bool { return less(nidx, out[i], out[j], terms, sorter) })
 	return out, nidx, nil
 }
 
