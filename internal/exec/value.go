@@ -319,6 +319,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 			if args[1], err = moneyAmount(ve.Args[1], args[1], env); err != nil {
 				return nil, err
 			}
+			if err = dateAddText(ve, args, env); err != nil {
+				return nil, err
+			}
 		}
 		if err := datePartError(ve, args, env); err != nil {
 			return nil, err
