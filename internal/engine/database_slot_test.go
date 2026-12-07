@@ -163,6 +163,7 @@ func TestTheSchemaSlotKeepsItsMeaning(t *testing.T) {
 		{"SELECT COUNT(*) FROM master.D", "1"},
 		{"SELECT COUNT(*) FROM sys.tables WHERE name = 'D'", "1"},
 		{"SELECT nosuchcol FROM [ops].OnlyOps", "207 Invalid column name 'nosuchcol'."},
+		{"SELECT nosuch1, nosuch2 FROM [ops].OnlyOps", "207 Invalid column name 'nosuch1'. ; 207 Invalid column name 'nosuch2'."},
 		{"SELECT nosuch1, nosuch2 FROM [ops].D", "207 Invalid column name 'nosuch1'. ; 207 Invalid column name 'nosuch2'."},
 		{"SELECT a.nosuch1, b.nosuch2 FROM [ops].D a JOIN [sales].D b ON a.Id = b.Id", "207 Invalid column name 'nosuch1'. ; 207 Invalid column name 'nosuch2'."},
 		{"SELECT nosuchcol FROM [ops].D a JOIN [sales].D b ON a.Id = b.Id", "207 Invalid column name 'nosuchcol'."},
