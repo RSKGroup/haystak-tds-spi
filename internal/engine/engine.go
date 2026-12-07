@@ -50,7 +50,13 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 			t := stmt.CreateTable
 			def, ok := tempColumns(sql)
 			if ok {
+				if def.err != nil {
+					return 0, true, def.err
+				}
 				if err := def.typeComputed(ctx, b); err != nil {
+					return 0, true, err
+				}
+				if err := def.checkChecks(ctx, b); err != nil {
 					return 0, true, err
 				}
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}

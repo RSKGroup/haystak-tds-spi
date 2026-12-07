@@ -208,6 +208,14 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 	}
 	p.next()
 	for {
+		if p.tableConstraint() {
+			p.skipConstraint()
+			if p.peek().kind == tComma {
+				p.next()
+				continue
+			}
+			break
+		}
 		col, ok := p.qualifiedName()
 		if !ok {
 			return nil, p.syntaxNear()
@@ -235,6 +243,35 @@ func (p *parser) parseTableDef() (*catalog.Table, error) {
 	}
 	p.next()
 	return t, p.tableOptions()
+}
+
+// tableConstraint is whether the next part of a column list is a constraint or an index of the table, which a column cannot be named for.
+func (p *parser) tableConstraint() bool {
+	t := p.peek()
+	if t.kind != tIdent || t.quoted {
+		return false
+	}
+	switch strings.ToUpper(t.text) {
+	case "CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "INDEX":
+		return true
+	}
+	return false
+}
+
+// skipConstraint consumes a part of a column list to the comma or the parenthesis that ends it.
+func (p *parser) skipConstraint() {
+	for {
+		switch p.peek().kind {
+		case tEOF, tComma, tRParen:
+			return
+		case tLParen:
+			if p.skipParenGroup() != nil {
+				return
+			}
+		default:
+			p.next()
+		}
+	}
 }
 
 // tableOptions consumes what follows the column list of a CREATE TABLE: ON <filegroup or scheme (column)>, TEXTIMAGE_ON, FILESTREAM_ON, WITH (...) and AS NODE or EDGE, none of which changes a table that is not placed on storage.

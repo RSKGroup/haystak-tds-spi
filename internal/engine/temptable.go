@@ -30,6 +30,14 @@ type tempTable struct {
 	// computed is the expression of each computed column, "" for the others; nil for a table with none.
 	computed []string
 	rows     [][]any
+	// keys, checks and exact are the table's unique keys, its CHECK constraints and the columns that compare text by case; order is the order the keys are tried in, seen the key of every row for each of them (nil until a rule needs it).
+	keys       []tempKey
+	checks     []tempCheck
+	exact      []bool
+	order      []int
+	keyNames   []string
+	checkNames []string
+	seen       []map[string]struct{}
 }
 
 // tempDef is the columns of a CREATE TABLE as written.
@@ -39,6 +47,11 @@ type tempDef struct {
 	seed     []int64
 	step     []int64
 	computed []string
+	keys     []tempKey
+	checks   []tempCheck
+	exact    []bool
+	nullSaid []bool
+	err      error
 }
 
 // tempStore holds #temp tables for the life of a batch; it rides in ctx so every statement shares it.
@@ -72,6 +85,9 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
 		nt.computed = def.computed
+		nt.keys, nt.checks, nt.exact = def.keys, def.checks, def.exact
+		nt.order = keyOrder(nt.keys)
+		nt.nameConstraints()
 	}
 	s.tables[normTemp(t.Name)] = nt
 }
@@ -117,8 +133,8 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, ok := s.tables[normTemp(name)]; !ok {
+		s.mu.Unlock()
 		return 0, exec.InvalidObjectError(name)
 	}
 	for i, row := range rows {
@@ -128,8 +144,16 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 				t.next[k] += t.step[k]
 			}
 		}
-		t.rows = append(t.rows, built[i])
 	}
+	s.mu.Unlock()
+	adds, err := t.enforceInsert(ctx, b, built)
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t.rows = append(t.rows, built...)
+	t.takeKeys(adds)
 	return int64(len(rows)), nil
 }
 
@@ -526,6 +550,9 @@ func tempColumns(sql string) (*tempDef, bool) {
 		return nil, false
 	}
 	def := &tempDef{}
+	label, _ := firstToken(strings.TrimSpace(sql[at+len("TABLE"):]))
+	label = strings.Trim(label, "[]\"")
+	variable := strings.HasPrefix(label, "#@")
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -540,10 +567,11 @@ func tempColumns(sql string) (*tempDef, bool) {
 			name, rest = part[1:e], part[e+1:]
 		} else {
 			name, rest = firstToken(part)
-		}
-		switch strings.ToUpper(name) {
-		case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
-			continue
+			switch strings.ToUpper(name) {
+			case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
+				def.tableRule(part, variable)
+				continue
+			}
 		}
 		word, tail := firstToken(strings.TrimSpace(rest))
 		if strings.EqualFold(word, "AS") {
@@ -553,6 +581,8 @@ func tempColumns(sql string) (*tempDef, bool) {
 			def.seed = append(def.seed, 1)
 			def.step = append(def.step, 1)
 			def.computed = append(def.computed, expr)
+			def.exact = append(def.exact, false)
+			def.nullSaid = append(def.nullSaid, false)
 			continue
 		}
 		decl := strings.Trim(word, "[]")
@@ -579,13 +609,22 @@ func tempColumns(sql string) (*tempDef, bool) {
 		def.seed = append(def.seed, o.seed)
 		def.step = append(def.step, o.step)
 		def.computed = append(def.computed, "")
+		def.exact = append(def.exact, false)
+		def.nullSaid = append(def.nullSaid, o.nullSaid)
+		def.columnRules(len(def.cols)-1, tail, variable)
 	}
+	table := label
+	if variable {
+		table = "@" + label[2:]
+	}
+	def.settle(table)
 	return def, len(def.cols) > 0
 }
 
 // columnOptions is what the text after a column's type says: NOT NULL, PRIMARY KEY, IDENTITY(seed, step) and DEFAULT.
 type columnOption struct {
 	nullable, identity bool
+	nullSaid           bool
 	seed, step         int64
 	def                string
 }
@@ -599,6 +638,8 @@ func columnOptions(tail string) columnOption {
 		case w == "NOT" && i+1 < len(words) && strings.EqualFold(words[i+1], "NULL"):
 			o.nullable = false
 			i++
+		case w == "NULL":
+			o.nullSaid = true
 		case w == "PRIMARY":
 			o.nullable = false
 		case strings.HasPrefix(w, "IDENTITY"):

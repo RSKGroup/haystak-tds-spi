@@ -141,27 +141,50 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	hit := map[int]bool{}
+	var order []int
+	var news [][]any
 	for _, row := range data {
 		at, ok := row[0].(int64)
 		if !ok || hit[int(at)] || int(at) >= len(t.rows) {
 			continue
 		}
 		hit[int(at)] = true
-		for k, col := range targets {
-			t.rows[at][col] = row[1+k]
-		}
-	}
-	if !m.Update {
-		kept := make([][]any, 0, len(t.rows))
-		for i, r := range t.rows {
-			if !hit[i] {
-				kept = append(kept, r)
+		order = append(order, int(at))
+		if m.Update {
+			changed := append([]any(nil), t.rows[at]...)
+			for k, col := range targets {
+				changed[col] = row[1+k]
 			}
+			news = append(news, changed)
 		}
-		t.rows = kept
 	}
+	s.mu.Unlock()
+	if m.Update {
+		if err := t.enforceUpdate(ctx, b, order, news, targets); err != nil {
+			return true, 0, err
+		}
+	}
+	s.mu.Lock()
+	if m.Update {
+		for i, at := range order {
+			t.rows[at] = news[i]
+		}
+		s.mu.Unlock()
+		return true, int64(len(hit)), nil
+	}
+	kept := make([][]any, 0, len(t.rows))
+	var gone [][]any
+	for i, r := range t.rows {
+		if hit[i] {
+			gone = append(gone, r)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	t.rows = kept
+	s.mu.Unlock()
+	t.forgetKeys(ctx, b, gone)
 	return true, int64(len(hit)), nil
 }
 
