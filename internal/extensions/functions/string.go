@@ -6,6 +6,7 @@ package functions
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/RSKGroup/haystak-tds-spi/internal/cp1252"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"math"
@@ -149,7 +150,8 @@ func init() {
 		if s == "" {
 			return nil
 		}
-		return int64(s[0])
+		r, _ := utf8.DecodeRuneInString(s)
+		return int64(cp1252.Byte(r))
 	})
 	register("CHAR", func(a []any) any {
 		n, ok := argInt(a, 0)
