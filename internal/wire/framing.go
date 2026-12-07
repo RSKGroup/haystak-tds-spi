@@ -23,12 +23,14 @@ const (
 const (
 	headerSize        = 8
 	statusEOM         = 0x01
+	statusReset       = 0x08
 	DefaultPacketSize = 4096
 )
 
 type Message struct {
 	Type    PacketType
 	Payload []byte
+	Reset   bool // the first packet carried the reset-connection bit: the session starts again before the message runs
 }
 
 // ReadMessage reads TDS packets until the EOM status bit and returns the assembled
@@ -37,6 +39,7 @@ func ReadMessage(r io.Reader) (Message, error) {
 	var (
 		typ     PacketType
 		payload []byte
+		reset   bool
 		first   = true
 	)
 	for {
@@ -50,6 +53,7 @@ func ReadMessage(r io.Reader) (Message, error) {
 		}
 		if first {
 			typ = PacketType(hdr[0])
+			reset = hdr[1]&statusReset != 0
 			first = false
 		}
 		body := make([]byte, int(length)-headerSize)
@@ -58,7 +62,7 @@ func ReadMessage(r io.Reader) (Message, error) {
 		}
 		payload = append(payload, body...)
 		if hdr[1]&statusEOM != 0 {
-			return Message{Type: typ, Payload: payload}, nil
+			return Message{Type: typ, Payload: payload, Reset: reset}, nil
 		}
 	}
 }
@@ -72,6 +76,10 @@ func WriteMessage(w io.Writer, m Message, packetSize int) error {
 	maxBody := packetSize - headerSize
 	payload := m.Payload
 	pid := byte(1)
+	status := byte(0)
+	if m.Reset {
+		status = statusReset
+	}
 	for {
 		chunk := payload
 		last := true
@@ -80,8 +88,9 @@ func WriteMessage(w io.Writer, m Message, packetSize int) error {
 		}
 		var hdr [headerSize]byte
 		hdr[0] = byte(m.Type)
+		hdr[1] = status
 		if last {
-			hdr[1] = statusEOM
+			hdr[1] |= statusEOM
 		}
 		binary.BigEndian.PutUint16(hdr[2:4], uint16(headerSize+len(chunk)))
 		hdr[6] = pid
@@ -96,5 +105,6 @@ func WriteMessage(w io.Writer, m Message, packetSize int) error {
 		}
 		payload = payload[maxBody:]
 		pid++
+		status = 0
 	}
 }

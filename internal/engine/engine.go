@@ -36,7 +36,34 @@ func Exec(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, erro
 	return rs, aff, err
 }
 
+// undeclaredVariable is the table variable a statement writes to that no DECLARE made: SQL Server says so before it looks for a table of that name.
+func undeclaredVariable(stmt *tds.WriteStmt) string {
+	switch {
+	case stmt.Insert != nil && strings.HasPrefix(stmt.Insert.Table, "@"):
+		return stmt.Insert.Table
+	case stmt.Update != nil && strings.HasPrefix(stmt.Update.Table, "@"):
+		return stmt.Update.Table
+	case stmt.Delete != nil && strings.HasPrefix(stmt.Delete.Table, "@"):
+		return stmt.Delete.Table
+	}
+	return ""
+}
+
+// dropEach is DROP TABLE a, b, c: each name goes in order through the one-table DROP, and a name that is not there does not stop the ones after it; the first error is the statement's.
+func dropEach(ctx context.Context, b tds.Backend, names []string) (int64, bool, error) {
+	var first error
+	for _, n := range names {
+		if _, _, err := execWrite(ctx, b, "DROP TABLE "+n); err != nil && first == nil {
+			first = err
+		}
+	}
+	return 0, true, first
+}
+
 func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, error) {
+	if names, ok := tsql.DropTableList(sql); ok && len(names) > 1 {
+		return dropEach(ctx, b, names)
+	}
 	stmt, isWrite, err := tsql.ParseWrite(sql)
 	if !isWrite {
 		return 0, false, nil
@@ -44,18 +71,39 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 	if err != nil {
 		return 0, true, err
 	}
+	if name := undeclaredVariable(stmt); name != "" {
+		return 0, true, exec.UndeclaredVariableError(name)
+	}
 	if s := tempStoreFrom(ctx); s != nil {
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
 			t := stmt.CreateTable
+			if name := strings.Trim(t.Name, "[]\""); s.exists(name) {
+				if strings.HasPrefix(name, "#@") {
+					return 0, true, nil // a table variable declared in a loop is the one table
+				}
+				return 0, true, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
+			}
 			def, ok := tempColumns(sql)
 			if ok {
+				if def.err != nil {
+					return 0, true, def.err
+				}
+				if err := def.typeComputed(ctx, b); err != nil {
+					return 0, true, err
+				}
+				if err := def.checkChecks(ctx, b); err != nil {
+					return 0, true, err
+				}
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
 			s.create(t, def)
 			return 0, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
-			s.drop(stmt.DropTable)
+			if !s.drop(stmt.DropTable) {
+				name := strings.Trim(stmt.DropTable, "[]\"")
+				return 0, true, &numberedError{3701, "Cannot drop the table '" + name + "', because it does not exist or you do not have permission."}
+			}
 			return 0, true, nil
 		case stmt.Insert != nil && isTempName(stmt.Insert.Table):
 			n, err := s.insertRows(ctx, b, stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)
@@ -125,8 +173,11 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, -1, err
 	}
+	if handled, affected, err := execSelectInto(ctx, b, sql); handled {
+		return nil, affected, err
+	}
 	db := currentDB(ctx)
-	if rs, handled, err := probe(sql, db, currentSPID(ctx)); handled {
+	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx)); handled {
 		return rs, -1, err
 	}
 	if rs, handled, err := execProc(ctx, b, sql); handled {
@@ -138,17 +189,28 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
 		return nil, affected, err
 	}
+	if handled, affected, err := execTempModify(ctx, b, sql); handled {
+		return nil, affected, err
+	}
 	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {
 		return nil, affected, err
 	}
+	rs, err := selectQuery(ctx, b, sql)
+	return rs, -1, err
+}
+
+// selectQuery runs a SELECT as the parser reads it: the part of a statement that is a query and nothing else.
+func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
+	db := currentDB(ctx)
 	q, err := tsql.Parse(sql)
 	if err != nil {
-		return nil, -1, err
+		return nil, err
 	}
 	prepareQuery(q, db)
 	if describing(ctx) {
 		ctx = context.WithValue(ctx, probeKey{}, true)
 	}
+	ctx = context.WithValue(ctx, statementQueryKey{}, q)
 	ctx = withRecursion(ctx, q.MaxRecursion)
 	if on, _ := ctx.Value(streamKey{}).(bool); on {
 		ctx = context.WithValue(ctx, topKey{}, q)
@@ -164,7 +226,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	}
 	if len(unreachable(q)) > 0 {
 		if err := allNameErrors(ctx, b, fresh); err != nil {
-			return nil, -1, err
+			return nil, err
 		}
 	}
 	rs, err := runTop(ctx, b, q)
@@ -176,7 +238,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if st := recursionFrom(ctx); err == nil && st.pending != nil {
 		rs, err = afterRows(rs, st.pending)
 	}
-	return rs, -1, err
+	return rs, err
 }
 
 // prepareQuery puts the session's database in the query and the WITH names in scope of every query nested in it.
@@ -747,6 +809,7 @@ func currentSPID(ctx context.Context) int {
 func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn) *exec.Env {
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
+	env.RowCount = rowCountReader(ctx)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -1968,7 +2031,7 @@ func hasTopLevelComma(s string) bool {
 	return false
 }
 
-func probe(sql, db string, spid int) (tds.Rows, bool, error) {
+func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, error) {
 	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	u = strings.ToUpper(strings.TrimSpace(u))
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
@@ -1984,7 +2047,7 @@ func probe(sql, db string, spid int) (tds.Rows, bool, error) {
 	if i := strings.Index(e, " AS "); i >= 0 {
 		e = strings.TrimSpace(e[:i])
 	}
-	val, ok := probeValue(e, db, spid)
+	val, ok := probeValue(e, db, spid, rowCount)
 	if !ok {
 		return nil, false, nil
 	}
@@ -2001,7 +2064,7 @@ func probe(sql, db string, spid int) (tds.Rows, bool, error) {
 
 // probeValue answers a bare-SELECT scalar (e.g. `SELECT @@VERSION`). The current-database ones resolve
 // here; every other recognized scalar sources its value from the funcs registry (its family file).
-func probeValue(e, db string, spid int) (any, bool) {
+func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
 	if db == "" {
 		db = "master"
 	}
@@ -2011,6 +2074,10 @@ func probeValue(e, db string, spid int) (any, bool) {
 	case "@@SPID":
 		if spid != 0 {
 			return int64(spid), true
+		}
+	case "@@ROWCOUNT":
+		if rowCount != nil {
+			return rowCount(), true
 		}
 	}
 	name, args := probeCall(e)

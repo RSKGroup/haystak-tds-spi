@@ -46,6 +46,9 @@ func writesUnderDescribe(sql string) bool {
 	switch leadKeyword(sql) {
 	case "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP":
 		return true
+	case "SELECT", "WITH":
+		_, _, into := batch.SelectInto(sql)
+		return into
 	}
 	return false
 }

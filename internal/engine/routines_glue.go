@@ -25,17 +25,10 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 	if r.sess != nil {
 		if db, ok := parseUse(sql); ok {
 			r.sess.db = db
+			resetRowCount(ctx)
 			return nil, nil
 		}
-		if n, ok := parseRowcount(sql); ok {
-			r.sess.rowCount = n
-			return nil, nil
-		}
-		if on, ok := parseFmtOnly(sql); ok {
-			r.sess.fmtOnly = on
-			return nil, nil
-		}
-		if r.sess.setArith(sql) {
+		if r.sess.setOption(ctx, sql) {
 			return nil, nil
 		}
 		ctx = WithDatabase(ctx, r.sess.db) // run against the live session db, not the batch-entry snapshot
@@ -45,21 +38,17 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 	return rows, err
 }
 
+// ReadDone is what the control package calls once an IF or WHILE condition or a PRINT has read its expression: SQL Server leaves @@ROWCOUNT 0.
+func (r engineRunner) ReadDone(ctx context.Context) { resetRowCount(ctx) }
+
 func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, error) {
 	if r.sess != nil {
 		if db, ok := parseUse(sql); ok {
 			r.sess.db = db
+			resetRowCount(ctx)
 			return nil, nil
 		}
-		if n, ok := parseRowcount(sql); ok {
-			r.sess.rowCount = n
-			return nil, nil
-		}
-		if on, ok := parseFmtOnly(sql); ok {
-			r.sess.fmtOnly = on
-			return nil, nil
-		}
-		if r.sess.setArith(sql) {
+		if r.sess.setOption(ctx, sql) {
 			return nil, nil
 		}
 		ctx = WithDatabase(ctx, r.sess.db)
@@ -70,6 +59,8 @@ func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, erro
 	ns := NewSession(r.b, currentDB(ctx))
 	if r.sess != nil {
 		ns.arithAbort, ns.ansiWarnOff = r.sess.arithAbort, r.sess.ansiWarnOff
+	} else {
+		inheritArith(ns, ctx)
 	}
 	res, _, err := ns.ExecBatch(ctx, sql)
 	if err != nil {
@@ -204,7 +195,7 @@ func execStoredProc(ctx context.Context, b tds.Backend, name string, args []proc
 	for i, a := range args {
 		ra[i] = routines.Arg{Name: a.name, Val: a.val}
 	}
-	return procedures.ExecProc(ctx, store, engineRunner{b: b}, name, ra)
+	return procedures.ExecProc(withScope(ctx), store, engineRunner{b: b}, name, ra)
 }
 
 // multiRows is the several result sets one statement sends (a stored procedure's); the cursor it carries is the last set, as a batch's last result is the one Exec answers.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
@@ -50,6 +51,11 @@ type Session struct {
 	fmtOnly     bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
 	arithAbort  bool // SET ARITHABORT ON; a session starts with it OFF
 	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
+	noCount     bool // SET NOCOUNT ON: a statement that writes sends no count of its rows
+	rows        rowCounter
+	home        string     // the database the session was made with, which a reset returns it to
+	temp        *tempStore // the #temp tables of the connection, made with the first batch
+	mu          sync.Mutex // one batch at a time runs on a session
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -57,7 +63,7 @@ func NewSession(b tds.Backend, db string) *Session {
 	if db == "" {
 		db = "master"
 	}
-	return &Session{b: b, db: db}
+	return &Session{b: b, db: db, home: db}
 }
 
 // StreamRows makes the session answer a statement that fails on a row with the rows before it and then the error, as SQL Server sends them; a caller that reads the rows without asking for their error must not set it.
@@ -65,6 +71,36 @@ func (s *Session) StreamRows() { s.stream = true }
 
 // Database is the session's current database.
 func (s *Session) Database() string { return s.db }
+
+// Close ends the session: the #temp tables of the connection go with it.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.temp = nil
+}
+
+// Reset returns the session to what its login made it, as the reset-connection bit does for a pooled connection: the database the session started in, no SET ROWCOUNT, the options at their defaults, @@ROWCOUNT 0 and no #temp tables.
+func (s *Session) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db, s.rowCount = s.home, 0
+	s.fmtOnly, s.arithAbort, s.ansiWarnOff, s.noCount = false, false, false, false
+	s.rows.n.Store(0)
+	s.temp = nil
+}
+
+// batchContext puts the connection's #temp tables in ctx for the batch that is about to run, and clears the table variables the last batch left; a batch nested in another finds its caller's already there.
+func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
+	if tempStoreFrom(ctx) != nil {
+		return ctx, false
+	}
+	s.mu.Lock()
+	if s.temp == nil {
+		s.temp = newTempStore(nil)
+	}
+	s.temp.forgetVariables()
+	return context.WithValue(ctx, tempStoreKey{}, s.temp), true
+}
 
 type Result struct {
 	Rows     tds.Rows
@@ -81,7 +117,11 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 }
 
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
-	ctx = routines.WithBatch(withTempStore(ctx), sql)
+	ctx, top := s.batchContext(ctx)
+	if top {
+		defer s.mu.Unlock()
+	}
+	ctx = routines.WithBatch(withRowCounter(ctx, &s.rows), sql)
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
@@ -113,21 +153,15 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 		if db, ok := parseUse(stmt); ok {
 			s.db, envDB = db, db
+			resetRowCount(ctx)
 			continue
 		}
-		if n, ok := parseRowcount(stmt); ok {
-			s.rowCount = n
-			continue
-		}
-		if on, ok := parseFmtOnly(stmt); ok {
-			s.fmtOnly = on
-			continue
-		}
-		if s.setArith(stmt) {
+		if s.setOption(ctx, stmt) {
 			continue
 		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
 		sctx = context.WithValue(sctx, arithKey{}, s.arithNull())
+		sctx = context.WithValue(sctx, ansiWarnKey{}, s.ansiWarnOff)
 		if s.fmtOnly {
 			sctx = withDescribe(sctx)
 		}
@@ -135,6 +169,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		if err != nil {
 			return nil, envDB, err
 		}
+		countRows(sctx, aff, rs)
 		if rs != nil {
 			failed := false
 			for _, set := range setsOf(rs) {
@@ -153,11 +188,24 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 			if failed {
 				break
 			}
-		} else if aff >= 0 {
+		} else if aff >= 0 && !s.noCount {
 			res = append(res, Result{Affected: aff})
 		}
 	}
 	return res, envDB, nil
+}
+
+// setOption applies a session setting that is not a variable (`SET ROWCOUNT n`, `SET FMTONLY`, `SET ARITHABORT`, `SET ANSI_WARNINGS`, `SET NOCOUNT`) and reports whether the statement was one; SQL Server leaves @@ROWCOUNT 0 after each, and after USE.
+func (s *Session) setOption(ctx context.Context, sql string) bool {
+	if n, ok := parseRowcount(sql); ok {
+		s.rowCount = n
+	} else if on, ok := parseFmtOnly(sql); ok {
+		s.fmtOnly = on
+	} else if !s.setArith(sql) {
+		return false
+	}
+	resetRowCount(ctx)
+	return true
 }
 
 type arithKey struct{}
@@ -165,7 +213,7 @@ type arithKey struct{}
 // arithNull is whether a divide by zero or an overflow is NULL in this session, as SQL Server answers it with ARITHABORT and ANSI_WARNINGS both OFF.
 func (s *Session) arithNull() bool { return !s.arithAbort && s.ansiWarnOff }
 
-// setArith applies a `SET ARITHABORT ON|OFF` or `SET ANSI_WARNINGS ON|OFF` statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
+// setArith applies a `SET ARITHABORT`, `SET ANSI_WARNINGS` or `SET NOCOUNT` ON or OFF statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
 func (s *Session) setArith(sql string) bool {
 	f := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	if len(f) < 3 || !strings.EqualFold(f[0], "SET") {
@@ -182,6 +230,8 @@ func (s *Session) setArith(sql string) bool {
 			s.arithAbort, found = on, true
 		case "ANSI_WARNINGS":
 			s.ansiWarnOff, found = !on, true
+		case "NOCOUNT":
+			s.noCount, found = on, true
 		}
 	}
 	return found

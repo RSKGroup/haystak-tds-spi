@@ -367,7 +367,7 @@ func (p *parser) rawStmt() string {
 	depth, caseDepth := 0, 0
 	first := true
 	lead := ""
-	sawValues := false
+	sawValues, sawSet := false, false
 	for !p.eof() {
 		t := p.peek()
 		if t.kind == tSemi {
@@ -392,6 +392,9 @@ func (p *parser) rawStmt() string {
 			case "SELECT", "EXEC", "EXECUTE":
 				b = false
 			}
+		}
+		if b && lead == "UPDATE" && !sawSet && strings.EqualFold(t.text, "SET") { // the SET of an UPDATE is its own; a second one starts a statement
+			sawSet, b = true, false
 		}
 		if !first && b {
 			break

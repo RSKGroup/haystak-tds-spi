@@ -21,32 +21,65 @@ import (
 type tempStoreKey struct{}
 
 type tempTable struct {
+	name  string // as the CREATE wrote it, without brackets
+	id    int64  // the number of the table in its store; the 12 digits Msg 2628 ends the table's name with
 	cols  []catalog.Column
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
 	next  []int64  // the value the next row takes in each identity column
 	step  []int64  // the increment of each identity column
-	rows  [][]any
+	// computed is the expression of each computed column, "" for the others; nil for a table with none.
+	computed []string
+	rows     [][]any
+	// keys, checks and exact are the table's unique keys, its CHECK constraints and the columns that compare text by case; order is the order the keys are tried in, seen the key of every row for each of them (nil until a rule needs it).
+	keys       []tempKey
+	checks     []tempCheck
+	exact      []bool
+	order      []int
+	keyNames   []string
+	checkNames []string
+	seen       []map[string]struct{}
 }
 
 // tempDef is the columns of a CREATE TABLE as written.
 type tempDef struct {
-	cols  []catalog.Column
-	decls []string
-	seed  []int64
-	step  []int64
+	cols     []catalog.Column
+	decls    []string
+	seed     []int64
+	step     []int64
+	computed []string
+	keys     []tempKey
+	checks   []tempCheck
+	exact    []bool
+	nullSaid []bool
+	err      error
 }
 
-// tempStore holds #temp tables for the life of a batch; it rides in ctx so every statement shares it.
+// tempStore holds the #temp tables of one scope: the root is the session's, and the text of an EXEC or a procedure call gets a child that sees its parents and is let go when the call returns; it rides in ctx so every statement shares it.
 type tempStore struct {
 	mu     sync.Mutex
 	tables map[string]*tempTable
+	parent *tempStore
+	made   int64 // the table numbers, counted in the root
+}
+
+func newTempStore(parent *tempStore) *tempStore {
+	return &tempStore{tables: map[string]*tempTable{}, parent: parent}
 }
 
 func withTempStore(ctx context.Context) context.Context {
 	if tempStoreFrom(ctx) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, tempStoreKey{}, &tempStore{tables: map[string]*tempTable{}})
+	return context.WithValue(ctx, tempStoreKey{}, newTempStore(nil))
+}
+
+// withScope is ctx for the text of an EXEC, sp_executesql or a procedure: its own #temp tables, the caller's in sight.
+func withScope(ctx context.Context) context.Context {
+	p := tempStoreFrom(ctx)
+	if p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, tempStoreKey{}, newTempStore(p))
 }
 
 func tempStoreFrom(ctx context.Context) *tempStore {
@@ -58,27 +91,100 @@ func isTempName(name string) bool { return strings.HasPrefix(strings.Trim(name, 
 
 func normTemp(name string) string { return strings.ToLower(strings.Trim(name, "[]\"")) }
 
-func (s *tempStore) create(t *catalog.Table, def *tempDef) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	nt := &tempTable{cols: append([]catalog.Column(nil), t.Columns...)}
-	if def != nil {
-		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+func (s *tempStore) root() *tempStore {
+	for s.parent != nil {
+		s = s.parent
 	}
-	s.tables[normTemp(t.Name)] = nt
+	return s
 }
 
-func (s *tempStore) drop(name string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.tables, normTemp(name))
+// home is the scope a table of this name is made in: the root for a global (##) table, which outlives the call that made it, the store itself otherwise.
+func (s *tempStore) home(name string) *tempStore {
+	if strings.HasPrefix(normTemp(name), "##") {
+		return s.root()
+	}
+	return s
+}
+
+// owner is the nearest scope that holds the table, nil where none does; the text of an EXEC names no table variable of its caller, as nothing there declares it.
+func (s *tempStore) owner(name string) *tempStore {
+	key := normTemp(name)
+	for o := s; o != nil; o = o.parent {
+		o.mu.Lock()
+		_, ok := o.tables[key]
+		o.mu.Unlock()
+		if ok {
+			return o
+		}
+	}
+	return nil
+}
+
+// exists is whether a CREATE of this name would find one already: in its own scope, as a table of a caller's of the same name is shadowed.
+func (s *tempStore) exists(name string) bool {
+	h := s.home(name)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.tables[normTemp(name)]
+	return ok
+}
+
+func (s *tempStore) number() int64 {
+	r := s.root()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.made++
+	return r.made
+}
+
+func (s *tempStore) create(t *catalog.Table, def *tempDef) {
+	id := s.number()
+	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: id, cols: append([]catalog.Column(nil), t.Columns...)}
+	if def != nil {
+		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+		nt.computed = def.computed
+		nt.keys, nt.checks, nt.exact = def.keys, def.checks, def.exact
+		nt.order = keyOrder(nt.keys)
+		nt.nameConstraints()
+	}
+	h := s.home(t.Name)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tables[normTemp(t.Name)] = nt
+}
+
+// drop removes the nearest table of the name and reports whether there was one.
+func (s *tempStore) drop(name string) bool {
+	o := s.owner(name)
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.tables, normTemp(name))
+	return true
 }
 
 func (s *tempStore) get(name string) (*tempTable, bool) {
+	o := s.owner(name)
+	if o == nil {
+		return nil, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	t, ok := o.tables[normTemp(name)]
+	return t, ok
+}
+
+// forgetVariables drops the table variables a finished batch left.
+func (s *tempStore) forgetVariables() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.tables[normTemp(name)]
-	return t, ok
+	for k := range s.tables {
+		if strings.HasPrefix(k, "#@") {
+			delete(s.tables, k)
+		}
+	}
 }
 
 func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any) (int64, error) {
@@ -86,9 +192,17 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 	if !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
+	if err := t.computedRefused(cols); err != nil {
+		return 0, err
+	}
 	built := make([][]any, len(rows))
 	for i, row := range rows {
 		built[i] = t.mapRow(cols, row)
+		if !ansiWarnOffOf(ctx) {
+			if err := t.checkRow(built[i]); err != nil {
+				return 0, err
+			}
+		}
 		for k, omitted := range t.omitted(cols, len(row)) {
 			if !omitted || t.cols[k].Default == "" || len(t.decls) != len(t.cols) {
 				continue
@@ -100,11 +214,11 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 			built[i][k] = v
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.tables[normTemp(name)]; !ok {
+	if _, ok := s.get(name); !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
+	r := s.root()
+	r.mu.Lock()
 	for i, row := range rows {
 		for k, omitted := range t.omitted(cols, len(row)) {
 			if omitted && t.cols[k].Identity && len(t.next) == len(t.cols) {
@@ -112,8 +226,16 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 				t.next[k] += t.step[k]
 			}
 		}
-		t.rows = append(t.rows, built[i])
 	}
+	r.mu.Unlock()
+	adds, err := t.enforceInsert(ctx, b, built)
+	if err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t.rows = append(t.rows, built...)
+	t.takeKeys(adds)
 	return int64(len(rows)), nil
 }
 
@@ -121,8 +243,8 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 func (t *tempTable) omitted(cols []string, given int) []bool {
 	out := make([]bool, len(t.cols))
 	if len(cols) == 0 {
-		for i := given; i < len(out); i++ {
-			out[i] = true
+		for i, k := range t.insertable() {
+			out[k] = i >= given
 		}
 		return out
 	}
@@ -160,7 +282,11 @@ func (t *tempTable) defaultValue(ctx context.Context, b tds.Backend, k int) (any
 func (t *tempTable) mapRow(cols []string, row []any) []any {
 	out := make([]any, len(t.cols))
 	if len(cols) == 0 {
-		copy(out, row)
+		for i, k := range t.insertable() {
+			if i < len(row) {
+				out[k] = row[i]
+			}
+		}
 		return out
 	}
 	pos := map[string]int{}
@@ -215,8 +341,9 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
 		return false, 0, nil
 	}
+	var raw []int
 	if hasWordPrefix(after, "SELECT") {
-		after = castSource(s, name, cols, after)
+		after, raw = castSource(ctx, s, name, cols, after)
 	}
 	rs, _, err := queryOne(ctx, b, after)
 	if err != nil {
@@ -226,23 +353,29 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if err != nil {
 		return true, 0, err
 	}
+	if data, err = checkSourceRows(s, name, raw, data); err != nil {
+		return true, 0, err
+	}
 	n, err := s.insertRows(ctx, b, name, cols, data)
+	if ne, ok := err.(*numberedError); ok && ne.number == 2628 && !hasWordPrefix(after, "SELECT") { // the rows of a procedure come with no table or column to name
+		err = &numberedError{8152, "String or binary data would be truncated."}
+	}
 	return true, n, err
 }
 
-// castSource is the SELECT whose columns are read as the columns they go to declare; the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
-func castSource(s *tempStore, name string, cols []string, sel string) string {
+// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
+func castSource(ctx context.Context, s *tempStore, name string, cols []string, sel string) (string, []int) {
 	t, ok := s.get(name)
 	if !ok {
-		return sel
+		return sel, nil
 	}
 	target := t.targets(cols)
 	if target == nil {
-		return sel
+		return sel, nil
 	}
 	q, err := tsql.Parse(sel)
 	if err != nil || (len(q.OrderBy) > 0 && !q.LimitTop && q.Offset == 0) {
-		return sel
+		return sel, nil
 	}
 	names := make([]string, len(target))
 	cells := make([]string, len(target))
@@ -253,7 +386,75 @@ func castSource(s *tempStore, name string, cols []string, sel string) string {
 			cells[j] = "CAST(" + cells[j] + " AS " + d + ")"
 		}
 	}
-	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")"
+	var raw []int
+	if !ansiWarnOffOf(ctx) {
+		for j, at := range target {
+			if _, _, ok := lengthBound(t.decls[at]); ok {
+				cells = append(cells, "src."+names[j])
+				raw = append(raw, at)
+			}
+		}
+	}
+	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")", raw
+}
+
+// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to, then the rows without those columns; the rows as they are where castSource added none.
+func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]any, error) {
+	t, ok := s.get(name)
+	if !ok || len(raw) == 0 {
+		return data, nil
+	}
+	for i, row := range data {
+		keep := len(row) - len(raw)
+		for e, k := range raw {
+			if err := t.truncation(k, row[keep+e]); err != nil {
+				return nil, err
+			}
+		}
+		data[i] = row[:keep]
+	}
+	return data, nil
+}
+
+// checkValueLengths is Msg 2628 for the first cell of a VALUES list, in the order of the rows and the columns, whose text or bytes are longer than the column it goes to. Each row is read alone, as the cells are written, so that a row of numbers beside a row of texts is not unified.
+func checkValueLengths(ctx context.Context, b tds.Backend, t *tempTable, target []int, rows [][]string) error {
+	for _, row := range rows {
+		var cells []string
+		var at []int
+		for j, v := range row {
+			if _, _, ok := lengthBound(t.decls[target[j]]); !ok || plainValue(v) {
+				continue
+			}
+			cells = append(cells, "("+v+")")
+			at = append(at, target[j])
+		}
+		if len(cells) == 0 {
+			continue
+		}
+		rs, _, err := queryOne(ctx, b, "SELECT "+strings.Join(cells, ", "))
+		if err != nil {
+			continue // the cast of the statement raises it
+		}
+		_, data, err := materialize(rs)
+		if err != nil || len(data) != 1 || len(data[0]) != len(at) {
+			continue
+		}
+		for e, k := range at {
+			if err := t.truncation(k, data[0][e]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// plainValue is a cell that is no text or bytes: NULL, DEFAULT or a number.
+func plainValue(v string) bool {
+	if strings.EqualFold(v, "NULL") || strings.EqualFold(v, "DEFAULT") {
+		return true
+	}
+	_, err := strconv.ParseFloat(v, 64)
+	return err == nil
 }
 
 func hasWordPrefix(s, word string) bool {
@@ -316,6 +517,10 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)
 	}
+	if err := t.fillComputed(ctx, b, q, cols, data); err != nil {
+		return nil, err
+	}
+	cols, data = withRowPosColumn(ctx, q.Table, cols, data)
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
 
@@ -345,11 +550,18 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if target == nil {
 		return false, 0, nil
 	}
-	selects := make([]string, len(rows))
-	for i, row := range rows {
+	for _, row := range rows {
 		if len(row) != len(target) {
 			return false, 0, nil
 		}
+	}
+	if !ansiWarnOffOf(ctx) {
+		if err := checkValueLengths(ctx, b, t, target, rows); err != nil {
+			return true, 0, err
+		}
+	}
+	selects := make([]string, len(rows))
+	for i, row := range rows {
 		cells := make([]string, len(row))
 		for j, v := range row {
 			if strings.EqualFold(v, "DEFAULT") {
@@ -386,11 +598,7 @@ func (t *tempTable) targets(cols []string) []int {
 		return nil
 	}
 	if len(cols) == 0 {
-		out := make([]int, len(t.cols))
-		for i := range out {
-			out[i] = i
-		}
-		return out
+		return t.insertable()
 	}
 	var out []int
 	for _, c := range cols {
@@ -424,6 +632,9 @@ func tempColumns(sql string) (*tempDef, bool) {
 		return nil, false
 	}
 	def := &tempDef{}
+	label, _ := firstToken(strings.TrimSpace(sql[at+len("TABLE"):]))
+	label = strings.Trim(label, "[]\"")
+	variable := strings.HasPrefix(label, "#@")
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -438,12 +649,24 @@ func tempColumns(sql string) (*tempDef, bool) {
 			name, rest = part[1:e], part[e+1:]
 		} else {
 			name, rest = firstToken(part)
-		}
-		switch strings.ToUpper(name) {
-		case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
-			continue
+			switch strings.ToUpper(name) {
+			case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
+				def.tableRule(part, variable)
+				continue
+			}
 		}
 		word, tail := firstToken(strings.TrimSpace(rest))
+		if strings.EqualFold(word, "AS") {
+			expr := computedExpr(strings.TrimSpace(tail))
+			def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
+			def.decls = append(def.decls, "")
+			def.seed = append(def.seed, 1)
+			def.step = append(def.step, 1)
+			def.computed = append(def.computed, expr)
+			def.exact = append(def.exact, false)
+			def.nullSaid = append(def.nullSaid, false)
+			continue
+		}
 		decl := strings.Trim(word, "[]")
 		tail = strings.TrimSpace(tail)
 		if strings.HasPrefix(tail, "(") {
@@ -455,7 +678,7 @@ func tempColumns(sql string) (*tempDef, bool) {
 			tail = tail[e+1:]
 		}
 		typ := systypes.FromDeclared(decl)
-		if typ.Kind == types.Unknown || strings.EqualFold(decl, "AS") {
+		if typ.Kind == types.Unknown {
 			return nil, false
 		}
 		if strings.Contains(decl, "(") && typ.Kind == types.Time {
@@ -467,13 +690,23 @@ func tempColumns(sql string) (*tempDef, bool) {
 		def.decls = append(def.decls, castable(decl))
 		def.seed = append(def.seed, o.seed)
 		def.step = append(def.step, o.step)
+		def.computed = append(def.computed, "")
+		def.exact = append(def.exact, false)
+		def.nullSaid = append(def.nullSaid, o.nullSaid)
+		def.columnRules(len(def.cols)-1, tail, variable)
 	}
+	table := label
+	if variable {
+		table = "@" + label[2:]
+	}
+	def.settle(table)
 	return def, len(def.cols) > 0
 }
 
 // columnOptions is what the text after a column's type says: NOT NULL, PRIMARY KEY, IDENTITY(seed, step) and DEFAULT.
 type columnOption struct {
 	nullable, identity bool
+	nullSaid           bool
 	seed, step         int64
 	def                string
 }
@@ -487,6 +720,8 @@ func columnOptions(tail string) columnOption {
 		case w == "NOT" && i+1 < len(words) && strings.EqualFold(words[i+1], "NULL"):
 			o.nullable = false
 			i++
+		case w == "NULL":
+			o.nullSaid = true
 		case w == "PRIMARY":
 			o.nullable = false
 		case strings.HasPrefix(w, "IDENTITY"):

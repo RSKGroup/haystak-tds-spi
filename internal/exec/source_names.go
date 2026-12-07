@@ -100,5 +100,13 @@ func IsAfterRows(err error) bool {
 
 // InvalidObjectError is Msg 208, for a table or a WITH name that is not there, which SQL Server names as the statement wrote it.
 func InvalidObjectError(name string) error {
+	if strings.HasPrefix(name, "@") {
+		return UndeclaredVariableError(name)
+	}
 	return &sqlError{208, "Invalid object name '" + name + "'."}
+}
+
+// UndeclaredVariableError is Msg 1087, for a table variable that no DECLARE of the batch made.
+func UndeclaredVariableError(name string) error {
+	return &sqlError{1087, "Must declare the table variable \"" + name + "\"."}
 }

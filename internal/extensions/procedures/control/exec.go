@@ -76,10 +76,33 @@ func HasControlFlow(sql string) bool {
 				if atStart && kw == "SELECT" && i+2 < len(toks) && strings.HasPrefix(toks[i+1].text, "@") && toks[i+2].text == "=" {
 					return true
 				}
+				// A variable that takes @@ROWCOUNT takes it where it is set; a batch that is not run in order would read it at the variable's use.
+				if (kw == "DECLARE" || kw == "SET" && i+1 < len(toks) && strings.HasPrefix(toks[i+1].text, "@")) && takesRowCount(toks, i) {
+					return true
+				}
 			}
 			atStart = false
 		default:
 			atStart = false
+		}
+	}
+	return false
+}
+
+// readDoneRunner is a runner that keeps @@ROWCOUNT: a condition and a PRINT leave it 0 once they have read their expression.
+type readDoneRunner interface{ ReadDone(ctx context.Context) }
+
+func readDone(ctx context.Context, run routines.Runner) {
+	if r, ok := run.(readDoneRunner); ok {
+		r.ReadDone(ctx)
+	}
+}
+
+// takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT.
+func takesRowCount(toks []tok, from int) bool {
+	for j := from + 1; j+1 < len(toks) && toks[j].kind != tSemi; j++ {
+		if toks[j].text == "=" && strings.EqualFold(toks[j+1].text, "@@ROWCOUNT") {
+			return true
 		}
 	}
 	return false
@@ -158,6 +181,7 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		if _, err := evalScalar(ctx, run, n.Expr, sc); err != nil { // evaluated; the message is not surfaced
 			return err
 		}
+		readDone(ctx, run)
 	case *Return:
 		st.flow = flowReturn
 	case *Break:
@@ -321,6 +345,7 @@ func evalBool(ctx context.Context, run routines.Runner, cond string, sc *scope) 
 	if err != nil {
 		return false, err
 	}
+	readDone(ctx, run)
 	if rows == nil {
 		return false, nil
 	}

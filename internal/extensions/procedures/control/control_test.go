@@ -57,3 +57,64 @@ func TestInsertValuesThenSelectSplit(t *testing.T) {
 		t.Fatalf("got %d statements %v, want 2 (INSERT, SELECT split)", len(raws), raws)
 	}
 }
+
+// The SET of an UPDATE belongs to it in a block, and a second SET after it is the next statement.
+func TestUpdateKeepsItsSetInABlock(t *testing.T) {
+	for _, c := range []struct {
+		sql  string
+		want []string
+	}{
+		{"update #t set a = a + 1", []string{"update #t set a = a + 1"}},
+		{"update #t set a = 1, b = 2 where c = 3\nselect a from #t", []string{"update #t set a = 1 , b = 2 where c = 3", "select a from #t"}},
+		{"update #t set a = 1 set nocount on", []string{"update #t set a = 1", "SET nocount on"}},
+		{"update t set b = d.n from #t t join D d on d.Id = t.a", []string{"update t set b = d.n from #t t join D d on d.Id = t.a"}},
+		{"update top (2) #t set a = 0", []string{"update top ( 2 ) #t set a = 0"}},
+		{"select 1 set nocount on", []string{"select 1", "SET nocount on"}},
+	} {
+		blk, err := parse(c.sql)
+		if err != nil {
+			t.Errorf("%q: %v", c.sql, err)
+			continue
+		}
+		var raws []string
+		for _, s := range blk.Stmts {
+			if r, ok := s.(*Raw); ok {
+				raws = append(raws, r.SQL)
+			}
+		}
+		if len(raws) != len(c.want) {
+			t.Errorf("%q: %d statements %q, want %q", c.sql, len(raws), raws, c.want)
+			continue
+		}
+		for i := range raws {
+			if raws[i] != c.want[i] {
+				t.Errorf("%q: statement %d is %q, want %q", c.sql, i, raws[i], c.want[i])
+			}
+		}
+	}
+}
+
+func TestAVariableThatTakesTheRowCountIsRunInOrder(t *testing.T) {
+	for _, c := range []struct {
+		sql  string
+		want bool
+	}{
+		{"UPDATE #t SET a = 1; SET @n = @@ROWCOUNT; SELECT @n", true},
+		{"DECLARE @n int; DELETE FROM #t; SET @n = @@rowcount", true},
+		{"DELETE FROM #t; DECLARE @n int = @@ROWCOUNT; SELECT @n", true},
+		{"DELETE FROM #t DECLARE @a int = 1, @n int = @@ROWCOUNT SELECT @n", true},
+		{"UPDATE #t SET a = 1 SET @n = @@ROWCOUNT SELECT @n", true},
+		{"SELECT @@ROWCOUNT", false},
+		{"DECLARE @n int = 5; SET @n = 6; SELECT @n, @@ROWCOUNT", false},
+		{"UPDATE #t SET a = @@ROWCOUNT", false},
+		{"SET NOCOUNT ON; SELECT @@ROWCOUNT", false},
+		{"DECLARE @n int; SELECT @@ROWCOUNT; SET @n = 1", false},
+		{"DECLARE @n int; UPDATE #t SET a = @@ROWCOUNT", false},
+		{"DECLARE @n int SELECT @@ROWCOUNT", false},
+		{"SET @n = 1 SELECT @@ROWCOUNT", false},
+	} {
+		if got := HasControlFlow(c.sql); got != c.want {
+			t.Errorf("HasControlFlow(%q) = %v, want %v", c.sql, got, c.want)
+		}
+	}
+}

@@ -799,6 +799,9 @@ func evalFunc(name string, a []any, env *Env) any {
 	if name == "@@SPID" && env != nil && env.SPID != 0 {
 		return int64(env.SPID)
 	}
+	if name == "@@ROWCOUNT" && env != nil && env.RowCount != nil {
+		return env.RowCount()
+	}
 	if name == "OBJECT_ID" && env != nil && env.ObjectID != nil {
 		return objectIDOf(a, env.ObjectID)
 	}
