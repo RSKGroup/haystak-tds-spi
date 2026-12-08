@@ -325,7 +325,20 @@ func (p *parser) setStmt() (Stmt, error) {
 	if eq < 0 {
 		return nil, fmt.Errorf("control: SET %s expects '='", name)
 	}
-	return &Set{Name: strings.ToLower(strings.TrimPrefix(name, "@")), Expr: strings.TrimSpace(body[eq+1:])}, nil
+	expr := strings.TrimSpace(body[eq+1:])
+	if op := compoundOp(body, eq); op != "" { // SET @v += e is SET @v = @v + (e)
+		name = strings.TrimSpace(body[:eq-1])
+		expr = name + " " + op + " (" + expr + ")"
+	}
+	return &Set{Name: strings.ToLower(strings.TrimPrefix(name, "@")), Expr: expr}, nil
+}
+
+// compoundOp is the operator of a compound assignment (+= -= *= /= %= &= |= ^=) whose '=' stands at body[eq], "" for a plain one.
+func compoundOp(body string, eq int) string {
+	if eq > 0 && strings.IndexByte("+-*/%&|^", body[eq-1]) >= 0 {
+		return string(body[eq-1])
+	}
+	return ""
 }
 
 // boundaryWord bounds a statement, tracking CASE…END so a CASE's ELSE/END isn't taken as a boundary.
@@ -446,6 +459,9 @@ func (p *parser) rawStmt() string {
 		if b && (lead == "BEGIN" || lead == "COMMIT") && strings.EqualFold(t.text, "WITH") { // BEGIN TRAN n WITH MARK, COMMIT WITH (DELAYED_DURABILITY = ON)
 			b = false
 		}
+		if b && strings.EqualFold(t.text, "SELECT") && continuesQuery(ts) { // UNION [ALL], EXCEPT and INTERSECT take the SELECT after them into the statement
+			b = false
+		}
 		if !first && b {
 			break
 		}
@@ -454,6 +470,21 @@ func (p *parser) rawStmt() string {
 		first = false
 	}
 	return render(ts)
+}
+
+// continuesQuery is whether the tokens of a statement end where a set operator wants its second query: UNION, UNION ALL, EXCEPT or INTERSECT.
+func continuesQuery(ts []tok) bool {
+	n := len(ts)
+	if n == 0 {
+		return false
+	}
+	switch {
+	case eqKw(ts[n-1], "UNION"), eqKw(ts[n-1], "EXCEPT"), eqKw(ts[n-1], "INTERSECT"):
+		return true
+	case eqKw(ts[n-1], "ALL"):
+		return n > 1 && eqKw(ts[n-2], "UNION")
+	}
+	return false
 }
 
 func render(ts []tok) string {

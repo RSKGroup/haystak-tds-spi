@@ -88,6 +88,7 @@ func lex(s string) []tok {
 			for j < len(s) && (isNamePart(s[j]) || s[j] == '@' || s[j] == '#' || s[j] == '.') {
 				j++
 			}
+			j = exponentEnd(s, i, j)
 			emit(tWord, s[i:j])
 			i = j
 		default:
@@ -103,6 +104,33 @@ func lex(s string) []tok {
 		}
 	}
 	return out
+}
+
+// exponentEnd is the end of the number that s[i:j] starts when it stops at the sign of an exponent: 1.5e+3 and 1e-5 are each one number, where 0x1e-5 and x1e-5 are a name and a minus.
+func exponentEnd(s string, i, j int) int {
+	if j >= len(s) || (s[j] != '+' && s[j] != '-') || j+1 >= len(s) || s[j+1] < '0' || s[j+1] > '9' {
+		return j
+	}
+	if last := s[j-1]; last != 'e' && last != 'E' {
+		return j
+	}
+	dots := 0
+	for _, c := range []byte(s[i : j-1]) {
+		switch {
+		case c == '.':
+			dots++
+		case c < '0' || c > '9':
+			return j
+		}
+	}
+	if dots > 1 || j-1 == i { // two dots are no number, and the mark has to follow a digit
+		return j
+	}
+	j++
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	return j
 }
 
 func isNamePart(c byte) bool {

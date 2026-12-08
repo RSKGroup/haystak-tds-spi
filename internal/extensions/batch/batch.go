@@ -279,8 +279,24 @@ func bindSet(stmt string, vars, types map[string]string) (bool, error) {
 	if _, declared := types[name]; !declared {
 		return false, undeclared(name)
 	}
-	vars[name] = fitDeclared(strings.TrimSpace(Substitute(rest[eq+1:], vars)), types[name])
+	value := strings.TrimSpace(Substitute(rest[eq+1:], vars))
+	if op := compoundOp(rest, eq); op != "" { // SET @v += e is SET @v = @v + (e); the NULL of a variable that has no value stays NULL
+		cur, bound := vars[name]
+		if !bound {
+			cur = "NULL"
+		}
+		value = "(" + cur + ") " + op + " (" + value + ")"
+	}
+	vars[name] = fitDeclared(value, types[name])
 	return true, nil
+}
+
+// compoundOp is the operator of a compound assignment (+= -= *= /= %= &= |= ^=) whose '=' stands at rest[eq]; "" for a plain '='.
+func compoundOp(rest string, eq int) string {
+	if eq > 0 && strings.IndexByte("+-*/%&|^", rest[eq-1]) >= 0 {
+		return rest[eq-1 : eq]
+	}
+	return ""
 }
 
 // varName reads a leading @name, returning the lower-cased name and the remainder after it.
