@@ -100,7 +100,7 @@ func parseLikeSet(p []rune, esc rune) (it likeItem, n int, ok bool) {
 		return likeMember{lo: r, hi: r, unit: us[0]}
 	}
 	for k := 0; k < len(set); k++ {
-		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] {
+		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] && !plain[k] {
 			it.members = append(it.members, likeMember{lo: set[k], hi: set[k+2], ranged: true, unit: single(set[k]).unit})
 			k += 2
 			continue

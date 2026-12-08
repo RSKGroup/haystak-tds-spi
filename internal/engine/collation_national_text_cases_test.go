@@ -386,4 +386,9 @@ var nationalTextCases = []struct{ sql, want string }{
 	{"SELECT CASE WHEN N'\u01f3' LIKE N'[\u01c4z]' THEN 1 ELSE 0 END", "0"},
 	{"SELECT CASE WHEN N'\u01f3' LIKE N'[\u01c6z]' THEN 1 ELSE 0 END", "0"},
 	{"SELECT CASE WHEN N'\u01f3' LIKE N'[dz]' THEN 1 ELSE 0 END", "1"},
+	{"SELECT Id FROM CN WHERE u LIKE '[!a-z]%' ESCAPE '!' ORDER BY Id", "1 ; 4 ; 8 ; 9 ; 10 ; 26 ; 27 ; 28 ; 32 ; 35 ; 36 ; 37 ; 38"},
+	{"SELECT Id FROM CN WHERE u LIKE '[a!-z]%' ESCAPE '!' ORDER BY Id", "1 ; 4 ; 8 ; 9 ; 10 ; 26 ; 27 ; 28 ; 32 ; 35 ; 36 ; 37 ; 38"},
+	{"SELECT Id FROM CN WHERE u LIKE '[a-!z]%' ESCAPE '!' ORDER BY Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8 ; 9 ; 10 ; 11 ; 12 ; 13 ; 14 ; 15 ; 16 ; 17 ; 18 ; 19 ; 20 ; 21 ; 22 ; 23 ; 24 ; 25 ; 26 ; 27 ; 28 ; 31 ; 32 ; 33 ; 34 ; 35 ; 36 ; 37 ; 38"},
+	{"SELECT Id FROM CN WHERE u LIKE '[!a-!z]%' ESCAPE '!' ORDER BY Id", "1 ; 4 ; 8 ; 9 ; 10 ; 26 ; 27 ; 28 ; 32 ; 35 ; 36 ; 37 ; 38"},
+	{"SELECT Id FROM CN WHERE u LIKE '[a-z]%' ESCAPE '!' ORDER BY Id", "1 ; 2 ; 3 ; 4 ; 5 ; 6 ; 7 ; 8 ; 9 ; 10 ; 11 ; 12 ; 13 ; 14 ; 15 ; 16 ; 17 ; 18 ; 19 ; 20 ; 21 ; 22 ; 23 ; 24 ; 25 ; 26 ; 27 ; 28 ; 31 ; 32 ; 33 ; 34 ; 35 ; 36 ; 37 ; 38"},
 }
