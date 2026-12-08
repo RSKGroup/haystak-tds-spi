@@ -18,6 +18,9 @@ import (
 type sessState struct {
 	abort   atomic.Bool  // SET XACT_ABORT ON
 	lastErr atomic.Int64 // @@ERROR: the number of the last statement's error, 0 when it ran clean
+	// compiled is set when the batch's error was found while SQL Server read it, before it ran a statement; such an error leaves the transaction alone.
+	compiled atomic.Bool
+	tx       txState // the transaction of the connection
 }
 
 type sessStateKey struct{}
@@ -60,18 +63,22 @@ func (errRows) Values() ([]any, error)    { return nil, nil }
 func (e errRows) Err() error              { return e.err }
 func (errRows) Close() error              { return nil }
 
-// keepAbort is what a nested call (a procedure, the text of an EXEC) runs under: a SET XACT_ABORT it makes lasts to its end, and the caller's setting is back after it; the function it returns takes the error that ended the call, which stays an end of the batch when the setting that made it so is the call's own.
+// keepAbort is what a nested call (a procedure, the text of an EXEC) runs under: a SET XACT_ABORT it makes lasts to its end, and the caller's setting is back after it; the function it returns takes the error that ended the call, which stays an end of the batch when the setting that made it so is the call's own, and it answers Msg 266 for a call that returns with another count of transactions than it began with.
 func keepAbort(ctx context.Context) func(error) error {
 	st := stateFrom(ctx)
 	if st == nil {
 		return func(err error) error { return err }
 	}
 	was := st.abort.Load()
+	before, _ := st.tx.state()
 	return func(err error) error {
 		if err != nil && !was && st.abort.Load() && sqlerr.FateOf(err) == sqlerr.Statement {
 			err = &batchEnd{err}
 		}
 		st.abort.Store(was)
+		if after, _ := st.tx.state(); err == nil && after != before {
+			err = txError(266, "Transaction count after EXECUTE indicates a mismatching number of BEGIN and COMMIT statements. Previous count = %d, current count = %d.", before, after)
+		}
 		return err
 	}
 }

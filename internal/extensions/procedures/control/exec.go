@@ -50,6 +50,11 @@ type failureRunner interface {
 	StatementFailed(ctx context.Context, err error) (tds.Rows, bool)
 }
 
+// caughtRunner is a runner that is told of an error a TRY block caught, which can leave the transaction it ran in uncommittable.
+type caughtRunner interface {
+	Caught(ctx context.Context, err error)
+}
+
 // failed ends a statement that raised err: where the runner says the batch goes on, the error becomes the statement's result and the next statement runs, else the error ends the batch.
 func (st *state) failed(ctx context.Context, run routines.Runner, err error) error {
 	if err == nil {
@@ -97,8 +102,7 @@ func HasControlFlow(sql string) bool {
 		case tWord:
 			if depth == 0 {
 				kw := strings.ToUpper(t.text)
-				beginTxn := kw == "BEGIN" && i+1 < len(toks) && (eqKw(toks[i+1], "TRAN") || eqKw(toks[i+1], "TRANSACTION"))
-				if !beginTxn && controlLead[kw] && !dropIf(toks, i) {
+				if !(kw == "BEGIN" && beginsTran(toks, i)) && controlLead[kw] && !dropIf(toks, i) {
 					return true
 				}
 				// SELECT @v = … is a variable assignment (procedural), not a result-set query.
@@ -127,11 +131,25 @@ func readDone(ctx context.Context, run routines.Runner) {
 	}
 }
 
-// takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT or @@ERROR.
+// beginsTran is whether the BEGIN at toks[i] opens a transaction (BEGIN TRAN, BEGIN TRANSACTION, BEGIN DISTRIBUTED TRAN), not a block.
+func beginsTran(toks []tok, i int) bool {
+	if i+1 >= len(toks) {
+		return false
+	}
+	if eqKw(toks[i+1], "DISTRIBUTED") {
+		i++
+	}
+	return i+1 < len(toks) && (eqKw(toks[i+1], "TRAN") || eqKw(toks[i+1], "TRANSACTION"))
+}
+
+// takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT, @@ERROR, @@TRANCOUNT or XACT_STATE(), which the batch must read where the variable is set.
 func takesRowCount(toks []tok, from int) bool {
 	for j := from + 1; j+1 < len(toks) && toks[j].kind != tSemi; j++ {
-		if toks[j].text == "=" && (strings.EqualFold(toks[j+1].text, "@@ROWCOUNT") || strings.EqualFold(toks[j+1].text, "@@ERROR")) {
-			return true
+		if toks[j].text == "=" {
+			switch strings.ToUpper(toks[j+1].text) {
+			case "@@ROWCOUNT", "@@ERROR", "@@TRANCOUNT", "XACT_STATE":
+				return true
+			}
 		}
 	}
 	return false
@@ -264,6 +282,9 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 	case *Try:
 		if err := execStmt(context.WithValue(ctx, tryKey{}, true), n.Body, sc, run, st); err != nil {
 			st.flow = flowNone
+			if c, ok := run.(caughtRunner); ok {
+				c.Caught(ctx, err)
+			}
 			catchCtx := tds.WithError(ctx, errorInfoOf(err))
 			return execStmt(catchCtx, n.Catch, sc, run, st)
 		}

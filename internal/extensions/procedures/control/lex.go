@@ -125,6 +125,7 @@ var stmtKeywords = map[string]bool{
 	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "EXEC": true,
 	"EXECUTE": true, "WITH": true, "MERGE": true, "TRUNCATE": true, "CREATE": true,
 	"DROP": true, "ALTER": true, "USE": true, "TRY": true, "CATCH": true,
+	"COMMIT": true, "ROLLBACK": true, "SAVE": true,
 }
 
 func isStmtKeyword(t tok) bool {

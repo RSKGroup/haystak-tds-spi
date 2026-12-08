@@ -112,6 +112,9 @@ func (p *parser) stmt() (Stmt, error) {
 			if p.pos+1 < len(p.toks) && eqKw(p.toks[p.pos+1], "TRY") {
 				return p.tryStmt()
 			}
+			if beginsTran(p.toks, p.pos) {
+				return &Raw{SQL: p.rawStmt()}, nil
+			}
 			return p.block()
 		case "IF":
 			return p.ifStmt()
@@ -395,6 +398,9 @@ func (p *parser) rawStmt() string {
 		}
 		if b && lead == "UPDATE" && !sawSet && strings.EqualFold(t.text, "SET") { // the SET of an UPDATE is its own; a second one starts a statement
 			sawSet, b = true, false
+		}
+		if b && (lead == "BEGIN" || lead == "COMMIT") && strings.EqualFold(t.text, "WITH") { // BEGIN TRAN n WITH MARK, COMMIT WITH (DELAYED_DURABILITY = ON)
+			b = false
 		}
 		if !first && b {
 			break

@@ -293,6 +293,8 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	case wire.PacketAttention:
 		_ = s.send(conn, wire.AttentionAck()) // ack the cancel so the client doesn't wait forever
 		return true
+	case wire.PacketTransactionManager:
+		return s.send(conn, answer(s.transactionResponse(ctx, sess, msg.Payload))) == nil
 	default:
 		return true
 	}
@@ -313,6 +315,51 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 		return true
 	}
 	return s.send(conn, answer(resp)) == nil
+}
+
+// transactionResponse answers a transaction manager request, which a driver sends in place of a batch to begin, commit or roll back a transaction or to save a point in it.
+func (s *Server) transactionResponse(ctx context.Context, sess *engine.Session, payload []byte) []byte {
+	req, _ := wire.DecodeTMRequest(payload) // a request that does not decode is the zero request, which is of no known type
+	kinds := map[uint16]engine.TxKind{wire.TMBegin: engine.TxBegin, wire.TMCommit: engine.TxCommit, wire.TMRollback: engine.TxRollback, wire.TMSave: engine.TxSave}
+	kind, known := kinds[req.Type]
+	if !known {
+		s.logf("transaction manager request declined: type %d", req.Type)
+		return wire.BuildErrorNumber(0, "The transaction manager request is not supported.")
+	}
+	ev, err := sess.Transact(ctx, kind, req.Name)
+	if err != nil {
+		s.logf("transaction manager error: %v", err)
+		return errorResponse(err)
+	}
+	return append(txEnvChange(ev), wire.DoneCommand(wire.CmdTM, false)...)
+}
+
+// txEnvChange is the ENVCHANGE that tells the client a transaction began or ended; none for a statement that did neither.
+func txEnvChange(ev engine.TxEvent) []byte {
+	if !ev.Edge {
+		return nil
+	}
+	d := wire.TxDescriptor(ev.Number)
+	switch ev.Kind {
+	case engine.TxBegin:
+		return wire.EnvChangeBeginTran(d)
+	case engine.TxCommit:
+		return wire.EnvChangeCommitTran(d)
+	}
+	return wire.EnvChangeRollbackTran(d)
+}
+
+// txCommand is the command SQL Server names a transaction statement by in its DONE.
+func txCommand(k engine.TxKind) uint16 {
+	switch k {
+	case engine.TxBegin:
+		return wire.CmdBegin
+	case engine.TxCommit:
+		return wire.CmdCommit
+	case engine.TxRollback:
+		return wire.CmdRollback
+	}
+	return wire.CmdSave
 }
 
 // buildResponse renders every result set in order (DONE_MORE between them), led by an ENVCHANGE on USE.
@@ -341,6 +388,11 @@ func buildBatchResponse(results []engine.Result, envDB string, final error) ([]b
 			out = append(out, wire.BuildErrorsMore(errorTokens(r.Err), more)...)
 			continue
 		}
+		if r.Tx != nil {
+			out = append(out, txEnvChange(*r.Tx)...)
+			out = append(out, wire.DoneCommand(txCommand(r.Tx.Kind), more)...)
+			continue
+		}
 		if r.Rows == nil {
 			n := uint64(0)
 			if r.Affected > 0 {
@@ -362,11 +414,11 @@ func buildBatchResponse(results []engine.Result, envDB string, final error) ([]b
 		err := r.Rows.Err()
 		r.Rows.Close()
 		if err != nil && exec.IsAfterRows(err) {
-			out = append(out, wire.BuildRowsThenErrorsMore(cols, data, errorTokens(err), more)...)
+			out = append(out, rolledBefore(wire.BuildRowsThenErrorsMore(cols, data, errorTokens(err), more), r.Rolled)...)
 			continue
 		}
 		if err != nil {
-			return out, err
+			return out, engine.MarkRolledBack(err, r.Rolled)
 		}
 		out = append(out, wire.BuildResultSet(cols, data, more)...)
 	}
@@ -399,7 +451,18 @@ func (s *Server) database() string {
 
 // errorResponse is the ERROR token for a failed statement, carrying the number SQL Server gives it when the error names one, and one more token for each error that follows it (SQL Server sends two for some statements).
 func errorResponse(err error) []byte {
-	return wire.BuildErrors(errorTokens(err))
+	return rolledBefore(wire.BuildErrors(errorTokens(err)), engine.RolledBack(err))
+}
+
+// rolledBefore puts the ENVCHANGE that tells the client its transaction number n was rolled back before the DONE that ends resp.
+func rolledBefore(resp []byte, n uint64) []byte {
+	if n == 0 {
+		return resp
+	}
+	at := len(resp) - 13
+	out := append([]byte(nil), resp[:at]...)
+	out = append(out, wire.EnvChangeRollbackTran(wire.TxDescriptor(n))...)
+	return append(out, resp[at:]...)
 }
 
 func errorTokens(err error) []wire.ErrorToken {

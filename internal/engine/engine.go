@@ -186,7 +186,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, affected, err
 	}
 	db := currentDB(ctx)
-	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx), lastErrorReader(ctx)); handled {
+	if rs, handled, err := probe(sql, db, currentSPID(ctx), probeReaders{rowCountReader(ctx), lastErrorReader(ctx), tranCountReader(ctx)}); handled {
 		return rs, -1, err
 	}
 	if rs, handled, err := execProc(ctx, b, sql); handled {
@@ -841,6 +841,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
 	env.RowCount = rowCountReader(ctx)
 	env.LastError = lastErrorReader(ctx)
+	env.TranCount, env.XactState = tranCountReader(ctx), xactStateReader(ctx)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -2125,7 +2126,10 @@ func hasTopLevelComma(s string) bool {
 	return false
 }
 
-func probe(sql, db string, spid int, rowCount, lastErr func() int64) (tds.Rows, bool, error) {
+// probeReaders are the session's counters a bare scalar can read: @@ROWCOUNT, @@ERROR and @@TRANCOUNT; each is nil where there is no session.
+type probeReaders struct{ rowCount, lastErr, tranCount func() int64 }
+
+func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
 	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	u = strings.ToUpper(strings.TrimSpace(u))
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
@@ -2141,7 +2145,7 @@ func probe(sql, db string, spid int, rowCount, lastErr func() int64) (tds.Rows, 
 	if i := strings.Index(e, " AS "); i >= 0 {
 		e = strings.TrimSpace(e[:i])
 	}
-	val, ok := probeValue(e, db, spid, rowCount, lastErr)
+	val, ok := probeValue(e, db, spid, rd)
 	if !ok {
 		return nil, false, nil
 	}
@@ -2158,7 +2162,7 @@ func probe(sql, db string, spid int, rowCount, lastErr func() int64) (tds.Rows, 
 
 // probeValue answers a bare-SELECT scalar (e.g. `SELECT @@VERSION`). The current-database ones resolve
 // here; every other recognized scalar sources its value from the funcs registry (its family file).
-func probeValue(e, db string, spid int, rowCount, lastErr func() int64) (any, bool) {
+func probeValue(e, db string, spid int, rd probeReaders) (any, bool) {
 	if db == "" {
 		db = "master"
 	}
@@ -2170,12 +2174,16 @@ func probeValue(e, db string, spid int, rowCount, lastErr func() int64) (any, bo
 			return int64(spid), true
 		}
 	case "@@ROWCOUNT":
-		if rowCount != nil {
-			return rowCount(), true
+		if rd.rowCount != nil {
+			return rd.rowCount(), true
 		}
 	case "@@ERROR":
-		if lastErr != nil {
-			return lastErr(), true
+		if rd.lastErr != nil {
+			return rd.lastErr(), true
+		}
+	case "@@TRANCOUNT":
+		if rd.tranCount != nil {
+			return rd.tranCount(), true
 		}
 	}
 	name, args := probeCall(e)

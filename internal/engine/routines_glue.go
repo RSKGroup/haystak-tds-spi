@@ -48,6 +48,13 @@ func (r engineRunner) exec(ctx context.Context, sql string, stream bool) (tds.Ro
 	return rows, err
 }
 
+// Caught is what a TRY block that caught err does to the transaction it ran in.
+func (r engineRunner) Caught(ctx context.Context, err error) {
+	if st := stateFrom(ctx); st != nil {
+		st.tx.doomBy(st.abort.Load(), err)
+	}
+}
+
 // ReadDone is what the control package calls once an IF or WHILE condition or a PRINT has read its expression: SQL Server leaves @@ROWCOUNT 0.
 func (r engineRunner) ReadDone(ctx context.Context) { resetRowCount(ctx) }
 
@@ -93,6 +100,8 @@ func setsOfResults(res []Result) []tds.Rows {
 			sets = append(sets, x.Rows)
 		case x.Err != nil:
 			sets = append(sets, errRows{x.Err})
+		case x.Tx != nil:
+			sets = append(sets, txRows{*x.Tx})
 		}
 	}
 	return sets

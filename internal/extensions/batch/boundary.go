@@ -11,7 +11,7 @@ var leadWords = map[string]bool{
 	"SET": true, "WITH": true, "EXEC": true, "EXECUTE": true, "IF": true, "WHILE": true, "BEGIN": true,
 	"PRINT": true, "RETURN": true, "USE": true, "CREATE": true, "ALTER": true, "DROP": true,
 	"TRUNCATE": true, "RAISERROR": true, "THROW": true, "GOTO": true, "WAITFOR": true,
-	"BREAK": true, "CONTINUE": true,
+	"BREAK": true, "CONTINUE": true, "COMMIT": true, "ROLLBACK": true, "SAVE": true,
 }
 
 type word struct {
@@ -103,6 +103,9 @@ func dropIfExistsAt(ws []word, k int) bool {
 }
 
 func queryStatementEnd(s string, ws []word, lead string) int {
+	if lead == "BEGIN" && len(ws) > 1 && tranWord(ws[1].text) || lead == "BEGIN" && len(ws) > 2 && strings.EqualFold(ws[1].text, "DISTRIBUTED") && tranWord(ws[2].text) {
+		lead = "COMMIT" // BEGIN TRAN ends where COMMIT does: at the next statement
+	}
 	values, ownSet, execed := false, false, false
 	for k := 1; k < len(ws); k++ {
 		w := ws[k]
@@ -122,6 +125,10 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 			}
 			if leadWords[u] && (lead != "DROP" || !dropIfExistsAt(ws, k)) {
 				return w.at
+			}
+		case "COMMIT", "ROLLBACK", "SAVE":
+			if leadWords[u] && !(u == "WITH" && (w.parenAfter || k+1 < len(ws) && strings.EqualFold(ws[k+1].text, "MARK"))) {
+				return w.at // COMMIT WITH (DELAYED_DURABILITY = ON) and BEGIN TRAN n WITH MARK stay one statement
 			}
 		case "WITH":
 			if u == "SELECT" || u == "INSERT" || u == "UPDATE" || u == "DELETE" || u == "MERGE" {
@@ -174,6 +181,10 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 		}
 	}
 	return len(s)
+}
+
+func tranWord(s string) bool {
+	return strings.EqualFold(s, "TRAN") || strings.EqualFold(s, "TRANSACTION")
 }
 
 // groupModifier is whether ws[k] is the WITH of GROUP BY ... WITH ROLLUP or WITH CUBE; a CTE named rollup or cube is followed by AS.
