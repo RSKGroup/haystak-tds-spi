@@ -48,7 +48,7 @@ func TestAMessageIsSentBetweenTheResultSetsAndTheLastDoneFollowsIt(t *testing.T)
 
 // The INFO token carries the number, state and class of the message, as the ERROR token carries an error's, and ParseTokens reads it back (1540).
 func TestTheInfoTokenCarriesTheMessage(t *testing.T) {
-	out := wire.BuildInfo(wire.InfoToken{Number: 15469, Msg: "No constraints", Class: 10})
+	out := wire.BuildInfo(wire.InfoToken{Number: 15469, Msg: "No constraints", Class: 10, State: 1})
 	toks, err := wire.ParseTokens(out)
 	if err != nil || len(toks) != 1 || toks[0].Type != 0xAB {
 		t.Fatalf("tokens %v, %v; want one INFO token", toks, err)

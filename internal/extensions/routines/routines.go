@@ -24,6 +24,22 @@ type Runner interface {
 	CurrentDB(ctx context.Context) string
 }
 
+// Message is an informational message of a statement (a PRINT, a RAISERROR of severity 10 or less): the client reads it between the result sets.
+type Message struct {
+	Number   int
+	State    uint8
+	Class    uint8
+	Text     string
+	Command  uint16 // the command the DONE that follows the message names
+	SetError bool   // @@ERROR is 50000 after it
+}
+
+// The commands a DONE names a message by.
+const (
+	CmdRaiserror uint16 = 246
+	CmdPrint     uint16 = 247
+)
+
 // Arg is one EXEC argument: a value, optionally named (@p = v).
 type Arg struct {
 	Name string

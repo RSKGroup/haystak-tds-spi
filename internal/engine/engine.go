@@ -30,7 +30,13 @@ func Query(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
 
 // Exec runs a batch and returns the last result set, or rows-affected (>=0) for a write/DDL.
 func Exec(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
+	return execMode(ctx, b, sql, false)
+}
+
+// execMode is Exec, answering the rows before the one that fails when stream is set.
+func execMode(ctx context.Context, b tds.Backend, sql string, stream bool) (tds.Rows, int64, error) {
 	s := NewSession(b, currentDB(ctx))
+	s.stream = stream
 	s.ansiWarnOff, _ = ctx.Value(arithKey{}).(bool) // a statement run for another carries its session's setting
 	rs, aff, _, err := s.Exec(ctx, sql)
 	return rs, aff, err
@@ -57,7 +63,7 @@ func dropEach(ctx context.Context, b tds.Backend, names []string) (int64, bool, 
 			first = err
 		}
 	}
-	return 0, true, first
+	return ddlDone, true, first
 }
 
 func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, error) {
@@ -78,11 +84,12 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
 			t := stmt.CreateTable
-			if name := strings.Trim(t.Name, "[]\""); s.exists(name) {
+			name := strings.Trim(t.Name, "[]\"")
+			if s.exists(name) {
 				if strings.HasPrefix(name, "#@") {
-					return 0, true, nil // a table variable declared in a loop is the one table
+					return -1, true, nil // a table variable declared in a loop is the one table
 				}
-				return 0, true, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
+				return 0, true, nameTaken(name, false)
 			}
 			def, ok := tempColumns(sql)
 			if ok {
@@ -98,13 +105,16 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
 			s.create(t, def)
-			return 0, true, nil
+			if strings.HasPrefix(name, "#@") {
+				return -1, true, nil // a DECLARE of a table variable leaves @@ROWCOUNT as it was
+			}
+			return ddlDone, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
 			if !s.drop(stmt.DropTable) {
 				name := strings.Trim(stmt.DropTable, "[]\"")
 				return 0, true, &numberedError{3701, "Cannot drop the table '" + name + "', because it does not exist or you do not have permission."}
 			}
-			return 0, true, nil
+			return ddlDone, true, nil
 		case stmt.Insert != nil && isTempName(stmt.Insert.Table):
 			n, err := s.insertRows(ctx, b, stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)
 			return n, true, err
@@ -137,31 +147,31 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.CreateTable(ctx, stmt.CreateTable)
+		return ddlDone, true, d.CreateTable(ctx, stmt.CreateTable)
 	case stmt.Alter != nil:
 		d, ok := b.(tds.DDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.AlterTable(ctx, stmt.Alter)
+		return ddlDone, true, d.AlterTable(ctx, stmt.Alter)
 	case stmt.DropTable != "":
 		d, ok := b.(tds.DDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.DropTable(ctx, stmt.DropTable)
+		return ddlDone, true, d.DropTable(ctx, stmt.DropTable)
 	case stmt.CreateDB != "":
 		d, ok := b.(tds.DatabaseDDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.CreateDatabase(ctx, stmt.CreateDB)
+		return ddlDone, true, d.CreateDatabase(ctx, stmt.CreateDB)
 	case stmt.DropDB != "":
 		d, ok := b.(tds.DatabaseDDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.DropDatabase(ctx, stmt.DropDB)
+		return ddlDone, true, d.DropDatabase(ctx, stmt.DropDB)
 	}
 	return 0, false, nil
 }
@@ -171,23 +181,23 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, -1, nil
 	}
 	if handled, err := dropIfExists(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, err := dropPlain(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, affected, err := execSelectInto(ctx, b, sql); handled {
 		return nil, affected, err
 	}
 	db := currentDB(ctx)
-	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx)); handled {
+	if rs, handled, err := probe(sql, db, currentSPID(ctx), probeReaders{rowCountReader(ctx), lastErrorReader(ctx), tranCountReader(ctx)}); handled {
 		return rs, -1, err
 	}
 	if rs, handled, err := execProc(ctx, b, sql); handled {
 		return rs, -1, err
 	}
 	if handled, err := handleRoutineDDL(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
 		return nil, affected, err
@@ -834,6 +844,8 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
 	env.RowCount = rowCountReader(ctx)
+	env.LastError = lastErrorReader(ctx)
+	env.TranCount, env.XactState = tranCountReader(ctx), xactStateReader(ctx)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -2118,7 +2130,10 @@ func hasTopLevelComma(s string) bool {
 	return false
 }
 
-func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, error) {
+// probeReaders are the session's counters a bare scalar can read: @@ROWCOUNT, @@ERROR and @@TRANCOUNT; each is nil where there is no session.
+type probeReaders struct{ rowCount, lastErr, tranCount func() int64 }
+
+func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
 	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	u = strings.ToUpper(strings.TrimSpace(u))
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
@@ -2134,7 +2149,7 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 	if i := strings.Index(e, " AS "); i >= 0 {
 		e = strings.TrimSpace(e[:i])
 	}
-	val, ok := probeValue(e, db, spid, rowCount)
+	val, ok := probeValue(e, db, spid, rd)
 	if !ok {
 		return nil, false, nil
 	}
@@ -2151,7 +2166,7 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 
 // probeValue answers a bare-SELECT scalar (e.g. `SELECT @@VERSION`). The current-database ones resolve
 // here; every other recognized scalar sources its value from the funcs registry (its family file).
-func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
+func probeValue(e, db string, spid int, rd probeReaders) (any, bool) {
 	if db == "" {
 		db = "master"
 	}
@@ -2163,8 +2178,16 @@ func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
 			return int64(spid), true
 		}
 	case "@@ROWCOUNT":
-		if rowCount != nil {
-			return rowCount(), true
+		if rd.rowCount != nil {
+			return rd.rowCount(), true
+		}
+	case "@@ERROR":
+		if rd.lastErr != nil {
+			return rd.lastErr(), true
+		}
+	case "@@TRANCOUNT":
+		if rd.tranCount != nil {
+			return rd.tranCount(), true
 		}
 	}
 	name, args := probeCall(e)

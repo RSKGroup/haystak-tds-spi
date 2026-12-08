@@ -182,7 +182,7 @@ func TestDropIfExistsInScripts(t *testing.T) {
 		{"in a block", []string{"IF OBJECT_ID('dbo.nosuch') IS NULL BEGIN DROP VIEW IF EXISTS dbo.nosuch; DROP TABLE IF EXISTS #blk; CREATE TABLE #blk (a int); INSERT INTO #blk VALUES (7) END SELECT a FROM #blk"}, "[[[7]]]"},
 		{"the older SSMS form of an existing procedure", []string{"CREATE PROCEDURE dbo.pOld AS SELECT 1", "IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[pOld]') AND type in (N'P', N'PC')) DROP PROCEDURE [dbo].[pOld]", "SELECT OBJECT_ID('dbo.pOld')"}, "[[[<nil>]]]"},
 		{"the older SSMS form of a missing one", []string{"IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[pOld]') AND type in (N'P', N'PC')) DROP PROCEDURE [dbo].[pOld]; SELECT 'ok'"}, "[[[ok]]]"},
-		{"temp table guard", []string{"DROP TABLE IF EXISTS #w; CREATE TABLE #w (a int); INSERT INTO #w VALUES (1); DROP TABLE IF EXISTS #w; CREATE TABLE #w (a int); SELECT COUNT(*) FROM #w"}, "[[[0]]]"},
+		{"temp table guard", []string{"DROP TABLE IF EXISTS #w; CREATE TABLE #w (a int); INSERT INTO #w VALUES (1)", "DROP TABLE IF EXISTS #w; CREATE TABLE #w (a int); SELECT COUNT(*) FROM #w"}, "[[[0]]]"},
 		{"drop then declare", []string{"DROP TABLE IF EXISTS #w; DECLARE @n int = 3; SELECT @n"}, "[[[3]]]"},
 		{"try catch", []string{"BEGIN TRY DROP TABLE IF EXISTS dbo.nosuch END TRY BEGIN CATCH SELECT 'caught' END CATCH; SELECT 'after'"}, "[[[after]]]"},
 		{"while", []string{"DECLARE @i int = 0; WHILE @i < 2 BEGIN DROP TABLE IF EXISTS #loop; CREATE TABLE #loop (a int); SET @i = @i + 1 END; SELECT @i"}, "[[[2]]]"},

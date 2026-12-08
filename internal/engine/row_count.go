@@ -39,6 +39,9 @@ func resetRowCount(ctx context.Context) {
 	}
 }
 
+// ddlDone is what a statement that makes or drops an object answers for its count: none is sent and @@ROWCOUNT is 0; -1 is a statement that leaves it alone.
+const ddlDone int64 = -2
+
 // countRows records what a statement of the batch affected or sent, where that is known.
 func countRows(ctx context.Context, affected int64, rs tds.Rows) {
 	c, ok := ctx.Value(rowCounterKey{}).(*rowCounter)
@@ -48,6 +51,8 @@ func countRows(ctx context.Context, affected int64, rs tds.Rows) {
 	switch {
 	case affected >= 0:
 		c.n.Store(affected)
+	case affected == ddlDone:
+		c.n.Store(0)
 	case rs != nil:
 		if n, ok := exec.RowsLen(rs); ok {
 			c.n.Store(int64(n))

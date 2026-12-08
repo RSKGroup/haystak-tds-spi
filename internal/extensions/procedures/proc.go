@@ -32,6 +32,27 @@ func HandleDDL(ctx context.Context, store tds.RoutineStore, db, sql string) (boo
 	return false, nil
 }
 
+// BindText is the text SQL Server binds when it reads a CREATE or ALTER PROCEDURE: the parameters declared, then the body; false for any other statement.
+func BindText(sql string) (string, bool) {
+	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	up := strings.ToUpper(s)
+	if !routines.HasHead(up, "CREATE", "PROCEDURE") && !routines.HasHead(up, "CREATE", "PROC") &&
+		!routines.HasHead(up, "CREATE OR ALTER", "PROCEDURE") && !routines.HasHead(up, "CREATE OR ALTER", "PROC") &&
+		!routines.HasHead(up, "ALTER", "PROCEDURE") && !routines.HasHead(up, "ALTER", "PROC") {
+		return "", false
+	}
+	head, body, _ := routines.SplitAS(s)
+	_, params := parseProcHead(withoutOptions(batch.StripComments(head)))
+	var decl []string
+	for _, p := range params {
+		decl = append(decl, p.Name+" "+p.Type)
+	}
+	if len(decl) > 0 {
+		body = "DECLARE " + strings.Join(decl, ", ") + ";\n" + body
+	}
+	return body, true
+}
+
 func createProc(ctx context.Context, store tds.RoutineStore, db, s string) error {
 	head, body, ok := routines.SplitAS(s)
 	if !ok {

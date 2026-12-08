@@ -33,7 +33,10 @@ type Try struct{ Body, Catch Stmt }
 
 // Throw is THROW [n, msg, state]; Raiserror is RAISERROR(msg, sev, state) (error-model wave).
 type Throw struct{ Args string }
-type Raiserror struct{ Args string }
+type Raiserror struct {
+	Args     string // the arguments between the parentheses
+	SetError bool   // WITH SETERROR
+}
 
 type declVar struct{ name, typ, init string }
 
@@ -112,6 +115,9 @@ func (p *parser) stmt() (Stmt, error) {
 			if p.pos+1 < len(p.toks) && eqKw(p.toks[p.pos+1], "TRY") {
 				return p.tryStmt()
 			}
+			if beginsTran(p.toks, p.pos) {
+				return &Raw{SQL: p.rawStmt()}, nil
+			}
 			return p.block()
 		case "IF":
 			return p.ifStmt()
@@ -129,7 +135,7 @@ func (p *parser) stmt() (Stmt, error) {
 			return &Throw{Args: p.readToStmtBound()}, nil
 		case "RAISERROR":
 			p.advance()
-			return &Raiserror{Args: p.readToStmtBound()}, nil
+			return p.raiserror(), nil
 		case "RETURN":
 			p.advance()
 			p.readToStmtBound()
@@ -155,6 +161,47 @@ func (p *parser) stmt() (Stmt, error) {
 	}
 	return &Raw{SQL: p.rawStmt()}, nil
 }
+
+// raiserror reads what follows RAISERROR: the parenthesized arguments and the options of WITH (LOG, NOWAIT, SETERROR).
+func (p *parser) raiserror() *Raiserror {
+	r := &Raiserror{}
+	if p.eof() || p.peek().kind != tParenL {
+		r.Args = p.readToStmtBound()
+		return r
+	}
+	var ts []tok
+	for depth := 0; !p.eof(); {
+		t := p.peek()
+		switch t.kind {
+		case tParenL:
+			depth++
+		case tParenR:
+			depth--
+		}
+		p.advance()
+		if depth == 0 {
+			break
+		}
+		ts = append(ts, t)
+	}
+	r.Args = render(ts[1:]) // the first token is the opening parenthesis
+	if !p.eof() && eqKw(p.peek(), "WITH") {
+		p.advance()
+		for !p.eof() && p.peek().kind == tWord && raiserrorOptions[strings.ToUpper(p.peek().text)] {
+			r.SetError = r.SetError || eqKw(p.peek(), "SETERROR")
+			p.advance()
+			if !p.eof() && p.peek().kind == tOther && p.peek().text == "," {
+				p.advance()
+			}
+		}
+	}
+	if !p.eof() && p.peek().kind == tSemi {
+		p.advance()
+	}
+	return r
+}
+
+var raiserrorOptions = map[string]bool{"LOG": true, "NOWAIT": true, "SETERROR": true}
 
 func (p *parser) block() (Stmt, error) {
 	p.advance() // BEGIN
@@ -278,7 +325,20 @@ func (p *parser) setStmt() (Stmt, error) {
 	if eq < 0 {
 		return nil, fmt.Errorf("control: SET %s expects '='", name)
 	}
-	return &Set{Name: strings.ToLower(strings.TrimPrefix(name, "@")), Expr: strings.TrimSpace(body[eq+1:])}, nil
+	expr := strings.TrimSpace(body[eq+1:])
+	if op := compoundOp(body, eq); op != "" { // SET @v += e is SET @v = @v + (e)
+		name = strings.TrimSpace(body[:eq-1])
+		expr = name + " " + op + " (" + expr + ")"
+	}
+	return &Set{Name: strings.ToLower(strings.TrimPrefix(name, "@")), Expr: expr}, nil
+}
+
+// compoundOp is the operator of a compound assignment (+= -= *= /= %= &= |= ^=) whose '=' stands at body[eq], "" for a plain one.
+func compoundOp(body string, eq int) string {
+	if eq > 0 && strings.IndexByte("+-*/%&|^", body[eq-1]) >= 0 {
+		return string(body[eq-1])
+	}
+	return ""
 }
 
 // boundaryWord bounds a statement, tracking CASE…END so a CASE's ELSE/END isn't taken as a boundary.
@@ -396,6 +456,12 @@ func (p *parser) rawStmt() string {
 		if b && lead == "UPDATE" && !sawSet && strings.EqualFold(t.text, "SET") { // the SET of an UPDATE is its own; a second one starts a statement
 			sawSet, b = true, false
 		}
+		if b && (lead == "BEGIN" || lead == "COMMIT") && strings.EqualFold(t.text, "WITH") { // BEGIN TRAN n WITH MARK, COMMIT WITH (DELAYED_DURABILITY = ON)
+			b = false
+		}
+		if b && strings.EqualFold(t.text, "SELECT") && continuesQuery(ts) { // UNION [ALL], EXCEPT and INTERSECT take the SELECT after them into the statement
+			b = false
+		}
 		if !first && b {
 			break
 		}
@@ -404,6 +470,21 @@ func (p *parser) rawStmt() string {
 		first = false
 	}
 	return render(ts)
+}
+
+// continuesQuery is whether the tokens of a statement end where a set operator wants its second query: UNION, UNION ALL, EXCEPT or INTERSECT.
+func continuesQuery(ts []tok) bool {
+	n := len(ts)
+	if n == 0 {
+		return false
+	}
+	switch {
+	case eqKw(ts[n-1], "UNION"), eqKw(ts[n-1], "EXCEPT"), eqKw(ts[n-1], "INTERSECT"):
+		return true
+	case eqKw(ts[n-1], "ALL"):
+		return n > 1 && eqKw(ts[n-2], "UNION")
+	}
+	return false
 }
 
 func render(ts []tok) string {

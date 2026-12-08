@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/examples/inmem"
@@ -29,7 +30,19 @@ func answerOf(t *testing.T, b tds.Backend, sql string, stream bool) (rows, errTe
 	if err != nil {
 		return "<alone>", sqlErrorText(err), len(res)
 	}
+	var inBatch error // the error of a statement the batch went on after
+	for _, r := range res {
+		if r.Err != nil && inBatch == nil {
+			inBatch = r.Err
+		}
+	}
 	last := res[len(res)-1]
+	for i := len(res) - 1; last.Rows == nil && i >= 0; i-- {
+		last = res[i]
+	}
+	if last.Rows == nil {
+		return "", sqlErrorText(inBatch), len(res)
+	}
 	var out [][]any
 	for last.Rows.Next() {
 		v, verr := last.Rows.Values()
@@ -41,6 +54,9 @@ func answerOf(t *testing.T, b tds.Backend, sql string, stream bool) (rows, errTe
 	defer last.Rows.Close()
 	if e := last.Rows.Err(); e != nil {
 		return rowText(out), sqlErrorText(e), len(res)
+	}
+	if inBatch != nil {
+		return rowText(out), sqlErrorText(inBatch), len(res)
 	}
 	return rowText(out), "", len(res)
 }
@@ -129,17 +145,57 @@ func TestARowThatFailsIsTheErrorAfterTheRowsBeforeIt(t *testing.T) {
 	}
 }
 
-// The statements after the one that failed are not run, as when the error came alone.
-func TestTheStatementsAfterARowThatFailsAreNotRun(t *testing.T) {
+// The statements after the one that failed are run, as SQL Server runs them: the statement's error ends only the statement, and the rows before it are sent.
+func TestTheStatementsAfterARowThatFailsAreRun(t *testing.T) {
 	b := declaredNumberBackend(t)
-	rows, err, results := sentBeforeTheError(t, b, "SELECT 10/(id-3) FROM tvar; SELECT 7")
-	if rows != "-5 ; -10" || err != "8134 Divide by zero error encountered." || results != 1 {
-		t.Errorf("got rows %q error %q results %d", rows, err, results)
+	const div = "8134 Divide by zero error encountered."
+	for _, c := range []struct{ sql, want string }{
+		{"SELECT 10/(id-3) FROM tvar; SELECT 7", "-5 ; -10 !! " + div + " | 7"},
+		{"SELECT 7; SELECT 10/(id-3) FROM tvar", "7 | -5 ; -10 !! " + div},
+		{"SELECT 10/(id-3) FROM tvar; SELECT 10/(id-4) FROM tvar; SELECT 7", "-5 ; -10 !! " + div + " | -3 ; -5 ; -10 !! " + div + " | 7"},
+	} {
+		if got := eachSet(t, b, c.sql); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
+		}
 	}
-	rows, err, results = sentBeforeTheError(t, b, "SELECT 7; SELECT 10/(id-3) FROM tvar")
-	if rows != "-5 ; -10" || err != "8134 Divide by zero error encountered." || results != 2 {
-		t.Errorf("got rows %q error %q results %d", rows, err, results)
+}
+
+// eachSet is the rows of each result of the batch, with the error that ended its statement after them, the results joined by " | ".
+func eachSet(t *testing.T, b tds.Backend, sql string) string {
+	t.Helper()
+	sess := engine.NewSession(b, "")
+	sess.StreamRows()
+	res, _, err := sess.ExecBatch(context.Background(), sql)
+	var parts []string
+	for _, r := range res {
+		var out [][]any
+		var e error = r.Err
+		if r.Rows != nil {
+			for r.Rows.Next() {
+				v, verr := r.Rows.Values()
+				if verr != nil {
+					e = verr
+					break
+				}
+				out = append(out, v)
+			}
+			if e == nil {
+				e = r.Rows.Err()
+			}
+			_ = r.Rows.Close()
+		}
+		text := rowText(out)
+		if e != nil && text == "" {
+			text = sqlErrorText(e)
+		} else if e != nil {
+			text += " !! " + sqlErrorText(e)
+		}
+		parts = append(parts, text)
 	}
+	if err != nil {
+		parts = append(parts, sqlErrorText(err))
+	}
+	return strings.Join(parts, " | ")
 }
 
 // A query nested in the statement answers the error alone, as SQL Server does for the sub-select of an IN, which it reads before the first row of the outer one.
@@ -169,18 +225,18 @@ func TestARowThatFailsAmongTheTiesIsTheErrorAlone(t *testing.T) {
 	}
 }
 
-// A statement that a batch of control flow runs, a variable it assigns from rows that fail included, is the error alone, as SQL Server answers for the assignment; and so is a statement of a session that did not ask for the rows before the error.
-func TestARowThatFailsOutsideTheStatementTheClientSentIsTheErrorAlone(t *testing.T) {
+// A variable a statement assigns from rows that fail keeps the rows before the one that fails, as SQL Server leaves it, and the statements after it run; a session that did not ask for the rows before the error is answered the error alone.
+func TestAVariableAssignedFromRowsThatFailKeepsTheRowsBeforeTheOneThatFails(t *testing.T) {
 	b := declaredNumberBackend(t)
 	const div = "8134 Divide by zero error encountered."
-	for _, sql := range []string{
-		"DECLARE @v int; SELECT @v = 10/(id-3) FROM tvar; SELECT @v",
-		"DECLARE @v int; IF 1=1 BEGIN SELECT @v = 10/(id-3) FROM tvar END; SELECT @v",
-		"DECLARE @v int = 0; IF 1=1 BEGIN SELECT @v = id FROM tvar WHERE 10/(id-3) < 0 END; SELECT @v",
+	for _, c := range []struct{ sql, rows string }{
+		{"DECLARE @v int; SELECT @v = 10/(id-3) FROM tvar; SELECT @v", "-10"},
+		{"DECLARE @v int; IF 1=1 BEGIN SELECT @v = 10/(id-3) FROM tvar END; SELECT @v", "-10"},
+		{"DECLARE @v int = 0; IF 1=1 BEGIN SELECT @v = id FROM tvar WHERE 10/(id-3) < 0 END; SELECT @v", "2"},
 	} {
-		rows, err, _ := sentBeforeTheError(t, b, sql)
-		if rows != "<alone>" || err != div {
-			t.Errorf("%s\n got rows %q error %q, want the error alone", sql, rows, err)
+		rows, err, _ := sentBeforeTheError(t, b, c.sql)
+		if rows != c.rows || err != div {
+			t.Errorf("%s\n got rows %q error %q, want rows %q error %q", c.sql, rows, err, c.rows, div)
 		}
 	}
 	rows, err, _ := answerOf(t, b, "SELECT 10/(id-3) FROM tvar", false)

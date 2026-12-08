@@ -33,11 +33,11 @@ func TestAResetClearsEverySettingTheSessionKeeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 3 || res[1].Affected != 3 || res[2].Rows == nil {
+	if len(res) != 2 || res[0].Affected != 3 || res[1].Rows == nil { // a CREATE TABLE sends no count
 		t.Fatalf("after a reset an INSERT answers its count (NOCOUNT off) and a SELECT its rows; got %d results", len(res))
 	}
 	rows := 0
-	for res[2].Rows.Next() {
+	for res[1].Rows.Next() {
 		rows++
 	}
 	if rows != 3 {

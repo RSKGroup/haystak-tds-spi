@@ -131,7 +131,11 @@ func batchAnswer(t *testing.T, sess *engine.Session, sql string) string {
 		return sqlErrorText(err)
 	}
 	var out [][]any
+	var inBatch error // the error of a statement the batch went on after
 	for _, r := range res {
+		if r.Err != nil && inBatch == nil {
+			inBatch = r.Err
+		}
 		if r.Rows == nil {
 			continue
 		}
@@ -146,6 +150,12 @@ func batchAnswer(t *testing.T, sess *engine.Session, sql string) string {
 			return rowText(out) + " !! " + sqlErrorText(e)
 		}
 		_ = r.Rows.Close()
+	}
+	if inBatch != nil && len(out) == 0 {
+		return sqlErrorText(inBatch)
+	}
+	if inBatch != nil {
+		return rowText(out) + " !! " + sqlErrorText(inBatch)
 	}
 	if len(out) == 0 && (len(res) == 0 || res[len(res)-1].Rows == nil) {
 		return "(no rows)"
