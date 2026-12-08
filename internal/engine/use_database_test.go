@@ -28,8 +28,8 @@ func (b listed) DescribeDatabase(ctx context.Context, _ string) (catalog.Schema,
 	return b.Describe(ctx)
 }
 
-// useEvents is what the probe that wrote the grid reads of a batch: the first row of each set of rows with the AFF n of its DONE, the AFF n of a write, each message and each error with its number, state and class.
-func useEvents(sess *engine.Session, sql string) string {
+// probeEvents is what the probe that wrote a grid reads of a batch: the first row of each set of rows with the AFF n of its DONE, the AFF n of a write, each message and each error with its number, state and class.
+func probeEvents(sess *engine.Session, sql string) string {
 	res, _, err := sess.ExecBatch(context.Background(), sql)
 	var ev []string
 	text := func(err error) string {
@@ -81,7 +81,7 @@ func TestAUseOfADatabaseThatIsNotThereEndsTheBatchAndRollsBack(t *testing.T) {
 		for _, c := range useGrid {
 			sess := engine.NewSession(listed{inmem.New(), names}, "t408db")
 			for i, st := range c.steps {
-				if got := useEvents(sess, st.sql); got != st.want {
+				if got := probeEvents(sess, st.sql); got != st.want {
 					t.Errorf("%s (%d listed) step %d: %s\n got %s\nwant %s", c.name, len(names), i+1, st.sql, got, st.want)
 				}
 			}

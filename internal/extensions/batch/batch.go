@@ -14,7 +14,15 @@ import (
 
 // Resolve returns the runnable SQL with DECLARE/SET variables bound, substituted, and removed. A batch
 // with no `@` is returned unchanged.
-func Resolve(sql string) (string, error) {
+func Resolve(sql string) (string, error) { return resolve(sql, false) }
+
+// RowCountMark is the statement ResolveMarked leaves where a DECLARE with a value or a SET of a variable stood: SQL Server sets @@ROWCOUNT to 1 and @@ERROR to 0 there.
+const RowCountMark = "SET @@ROWCOUNT_ONE"
+
+// ResolveMarked is Resolve with a RowCountMark in the place of each DECLARE with a value and each SET of a variable.
+func ResolveMarked(sql string) (string, error) { return resolve(sql, true) }
+
+func resolve(sql string, mark bool) (string, error) {
 	if !strings.ContainsRune(sql, '@') {
 		return sql, nil
 	}
@@ -31,11 +39,14 @@ func Resolve(sql string) (string, error) {
 		}
 		switch strings.ToUpper(firstWord(t)) {
 		case "DECLARE":
-			tables, err := bindDeclare(stripComments(t), vars, types)
+			tables, valued, err := bindDeclare(stripComments(t), vars, types)
 			if err != nil {
 				return "", err
 			}
 			out = append(out, tables...)
+			if mark && valued {
+				out = append(out, RowCountMark)
+			}
 		case "SET":
 			done, err := bindSet(stripComments(t), vars, types)
 			if err != nil {
@@ -43,6 +54,8 @@ func Resolve(sql string) (string, error) {
 			}
 			if !done { // SET NOCOUNT ON etc. — not a variable assignment, keep it
 				out = append(out, Substitute(t, vars))
+			} else if mark {
+				out = append(out, RowCountMark)
 			}
 		default:
 			out = append(out, Substitute(t, vars))
@@ -241,13 +254,12 @@ func Substitute(s string, vars map[string]string) string {
 }
 
 // bindDeclare parses `DECLARE @a <type> [= <lit>] [, @b …]` and records each initialized variable.
-func bindDeclare(stmt string, vars, types map[string]string) ([]string, error) {
-	var tables []string
+func bindDeclare(stmt string, vars, types map[string]string) (tables []string, valued bool, err error) {
 	for _, part := range splitTopCommas(strings.TrimSpace(stmt[len("DECLARE"):])) {
 		p := strings.TrimSpace(part)
 		name, rest, ok := varName(p)
 		if !ok {
-			return nil, fmt.Errorf("batch: DECLARE expects @name, got %q", p)
+			return nil, false, fmt.Errorf("batch: DECLARE expects @name, got %q", p)
 		}
 		if cols, isTable := TableColumns(rest); isTable { // a table variable is a temporary table the batch names by its variable
 			vars[name] = TableName(name)
@@ -256,6 +268,7 @@ func bindDeclare(stmt string, vars, types map[string]string) ([]string, error) {
 		}
 		typ := rest
 		if eq := topIndex(rest, '='); eq >= 0 { // `<type> = <value>` — bind to the value; no '=' ⇒ NULL, unbound
+			valued = true
 			typ = rest[:eq]
 			vars[name] = fitDeclared(strings.TrimSpace(Substitute(rest[eq+1:], vars)), typ)
 		} else if v := fitDeclared("NULL", typ); v != "NULL" {
@@ -263,7 +276,7 @@ func bindDeclare(stmt string, vars, types map[string]string) ([]string, error) {
 		}
 		types[name] = strings.TrimSpace(typ)
 	}
-	return tables, nil
+	return tables, valued, nil
 }
 
 // bindSet handles `SET @v = <value>`; ok is false for a non-variable SET (e.g. SET NOCOUNT ON).

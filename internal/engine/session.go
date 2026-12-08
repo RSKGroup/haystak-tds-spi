@@ -231,7 +231,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		res, err = endedBy(res, err)
 		return res, envDB, err
 	}
-	sql, err := batch.Resolve(sql) // bind + substitute DECLARE/SET @var batch variables
+	sql, err := batch.ResolveMarked(sql) // bind + substitute DECLARE/SET @var batch variables
 	if err != nil {
 		setLastError(ctx, err)
 		return nil, "", err
@@ -261,6 +261,11 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		}
 		note()
 		ran++
+		if stmt == batch.RowCountMark { // a DECLARE with a value or a SET of a variable ran: one row, no error
+			countRows(ctx, 1, nil)
+			setLastError(ctx, nil)
+			continue
+		}
 		if db, ok := parseUse(stmt); ok {
 			if err := unknownDatabase(withHome(WithDatabase(ctx, s.db), s.home), s.b, db); err != nil {
 				setLastError(ctx, err)
