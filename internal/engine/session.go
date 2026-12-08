@@ -55,10 +55,11 @@ type Session struct {
 	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
 	noCount     bool // SET NOCOUNT ON: a statement that writes sends no count of its rows
 	rows        rowCounter
-	home        string     // the database the session was made with, which a reset returns it to
-	temp        *tempStore // the #temp tables of the connection, made with the first batch
-	state       *sessState // XACT_ABORT and @@ERROR, shared with the batches nested in it
-	mu          sync.Mutex // one batch at a time runs on a session
+	home        string       // the database the session was made with, which a reset returns it to
+	temp        *tempStore   // the #temp tables of the connection, made with the first batch
+	glob        *TempGlobals // the ## tables of the server the session belongs to, nil for a session of its own
+	state       *sessState   // XACT_ABORT and @@ERROR, shared with the batches nested in it
+	mu          sync.Mutex   // one batch at a time runs on a session
 }
 
 // NewSession makes a session whose current database defaults to db (or "master" if empty).
@@ -67,6 +68,27 @@ func NewSession(b tds.Backend, db string) *Session {
 		db = "master"
 	}
 	return &Session{b: b, db: db, home: db}
+}
+
+// ShareTempGlobals gives the session the ## tables of its server, which every session of the server sees.
+func (s *Session) ShareTempGlobals(g *TempGlobals) {
+	s.mu.Lock()
+	s.glob = g
+	s.mu.Unlock()
+}
+
+// endBatch lets another session's batch run with a ## table in sight.
+func (s *Session) endBatch() {
+	if s.temp != nil && s.temp.glob != nil {
+		s.temp.glob.release(s.temp)
+	}
+}
+
+// dropGlobals ends the ## tables that the session made, as the end of the connection that made them does.
+func (s *Session) dropGlobals() {
+	if s.temp != nil && s.temp.glob != nil {
+		s.temp.glob.dropOwnedBy(s.temp)
+	}
 }
 
 // StreamRows makes the session answer a statement that fails on a row with the rows before it and then the error, as SQL Server sends them; a caller that reads the rows without asking for their error must not set it.
@@ -80,6 +102,7 @@ func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeTx()
+	s.dropGlobals()
 	s.temp, s.state = nil, nil
 }
 
@@ -91,6 +114,7 @@ func (s *Session) Reset() {
 	s.db, s.rowCount = s.home, 0
 	s.fmtOnly, s.arithAbort, s.ansiWarnOff, s.noCount = false, false, false, false
 	s.rows.n.Store(0)
+	s.dropGlobals()
 	s.temp, s.state = nil, nil
 }
 
@@ -102,6 +126,7 @@ func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
 	s.mu.Lock()
 	if s.temp == nil {
 		s.temp = newTempStore(nil)
+		s.temp.glob = s.glob
 	}
 	s.temp.forgetVariables()
 	if s.state == nil {
@@ -163,6 +188,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 	ctx, top := s.batchContext(ctx)
 	if top {
 		defer s.mu.Unlock()
+		defer s.endBatch()
 	}
 	res, envDB, err := s.runBatch(ctx, sql, top)
 	if top {
@@ -257,6 +283,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 				res = append(res, Result{Affected: -1, Err: err})
 				continue
 			}
+			st.tx.noteWrites(tempStoreFrom(ctx), stmt)
 		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
 		sctx = context.WithValue(sctx, arithKey{}, s.arithNull())

@@ -84,6 +84,7 @@ func runTxCases(t *testing.T, cases []sessionCase) {
 	for _, c := range cases {
 		b := storedFixture(t)
 		conns := map[string]*engine.Session{}
+		shared := engine.NewTempGlobals()
 		for i, st := range c.steps {
 			if st.sql == "--CONN" {
 				continue
@@ -91,6 +92,7 @@ func runTxCases(t *testing.T, cases []sessionCase) {
 			sess := conns[st.conn]
 			if sess == nil {
 				sess = engine.NewSession(b, "t408db")
+				sess.ShareTempGlobals(shared)
 				sess.StreamRows()
 				conns[st.conn] = sess
 			}

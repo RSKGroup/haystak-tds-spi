@@ -43,11 +43,13 @@ type txState struct {
 	name   string     // what the outermost BEGIN TRAN called it
 	base   txSnapshot // the tables as it began
 	saves  []savePoint
+	gbase  map[string]globalCopy // the ## tables it has written, as they were before its first write
 }
 
 type savePoint struct {
 	name string
 	snap txSnapshot
+	g    map[string]globalCopy // the ## tables it had written when the savepoint was made, as they were then
 }
 
 func txError(number int, format string, args ...any) error {
@@ -74,10 +76,11 @@ func (x *txState) begin(store *tempStore, name string) (TxEvent, error) {
 	x.seq++
 	x.desc, x.name = x.seq, name
 	x.base = snapshotTables(store)
+	x.gbase = map[string]globalCopy{}
 	return TxEvent{Kind: TxBegin, Edge: true, Number: x.desc}, nil
 }
 
-func (x *txState) commit() (TxEvent, error) {
+func (x *txState) commit(store *tempStore) (TxEvent, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.count == 0 {
@@ -91,6 +94,7 @@ func (x *txState) commit() (TxEvent, error) {
 	if x.count == 0 {
 		ev.Edge = true
 		x.base, x.saves = nil, nil
+		x.letGoOfGlobals(store)
 	}
 	return ev, nil
 }
@@ -117,6 +121,7 @@ func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 			return TxEvent{}, txError(3931, "The current transaction cannot be committed and cannot be rolled back to a savepoint. Roll back the entire transaction.")
 		}
 		restoreTables(store, x.saves[at].snap)
+		x.restoreGlobalsTo(store, x.saves[at].g)
 		x.saves = x.saves[:at] // the savepoint goes with the ones after it
 		return TxEvent{Kind: TxRollback, Number: x.desc}, nil
 	}
@@ -126,8 +131,10 @@ func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 // undoAll ends the transaction, its tables back as they were; the caller holds the lock.
 func (x *txState) undoAll(store *tempStore) TxEvent {
 	restoreTables(store, x.base)
+	x.restoreGlobalsTo(store, nil)
 	ev := TxEvent{Kind: TxRollback, Edge: true, Number: x.desc}
 	x.count, x.doomed, x.base, x.saves = 0, false, nil, nil
+	x.letGoOfGlobals(store)
 	return ev
 }
 
@@ -140,7 +147,7 @@ func (x *txState) save(store *tempStore, name string) (TxEvent, error) {
 	if x.doomed {
 		return TxEvent{}, errDoomed()
 	}
-	x.saves = append(x.saves, savePoint{name: name, snap: snapshotTables(store)})
+	x.saves = append(x.saves, savePoint{name: name, snap: snapshotTables(store), g: x.globalsNow(store)})
 	return TxEvent{Kind: TxSave, Number: x.desc}, nil
 }
 
@@ -498,7 +505,7 @@ func applyTx(ctx context.Context, kind TxKind, name string) (TxEvent, error) {
 	case TxBegin:
 		return st.tx.begin(store, name)
 	case TxCommit:
-		return st.tx.commit()
+		return st.tx.commit(store)
 	case TxRollback:
 		return st.tx.rollback(store, name)
 	}
@@ -566,18 +573,27 @@ func (s *Session) closeTx() {
 }
 
 // writesTemp is whether the statement writes to a # or ## table, which SQL Server refuses in a transaction that cannot be committed (Msg 3930); a table variable and a read are not.
-func writesTemp(stmt string) bool {
+func writesTemp(stmt string) bool { return len(tempWriteNames(stmt)) > 0 }
+
+// tempWriteNames is the # and ## tables the statement writes, as it names them.
+func tempWriteNames(stmt string) []string {
 	toks := txTokens(stmt)
 	i := 0
 	for i < len(toks) && toks[i].kind == ';' {
 		i++
 	}
 	if i >= len(toks) || toks[i].kind != 'w' {
-		return false
+		return nil
 	}
 	lead := strings.ToUpper(toks[i].text)
 	i++
 	is := func(w string) bool { return i < len(toks) && toks[i].is(w) }
+	one := func(at int) []string {
+		if name := tempNameAt(toks, at); name != "" {
+			return []string{name}
+		}
+		return nil
+	}
 	skip := func(w string) {
 		if is(w) {
 			i++
@@ -608,45 +624,46 @@ func writesTemp(stmt string) bool {
 	case "INSERT":
 		top()
 		skip("INTO")
-		return tempName(toks, i)
+		return one(i)
 	case "UPDATE":
 		top()
-		return tempName(toks, i)
+		return one(i)
 	case "DELETE", "MERGE":
 		top()
 		skip("FROM")
 		skip("INTO")
-		return tempName(toks, i)
+		return one(i)
 	case "TRUNCATE", "ALTER":
 		skip("TABLE")
-		return tempName(toks, i)
+		return one(i)
 	case "CREATE":
 		if is("TABLE") {
 			i++
-			return tempName(toks, i)
+			return one(i)
 		}
 		for ; i < len(toks); i++ { // CREATE [UNIQUE] [CLUSTERED] INDEX name ON table
 			if toks[i].is("ON") {
-				return tempName(toks, i+1)
+				return one(i + 1)
 			}
 		}
 	case "DROP":
 		if !is("TABLE") {
-			return false
+			return nil
 		}
 		i++
 		if is("IF") {
 			i += 2
 		}
+		var names []string
 		for {
-			if tempName(toks, i) {
-				return true
+			if name := tempNameAt(toks, i); name != "" {
+				names = append(names, name)
 			}
 			for i < len(toks) && toks[i].text != "," {
 				i++
 			}
 			if i >= len(toks) {
-				return false
+				return names
 			}
 			i++
 		}
@@ -658,15 +675,15 @@ func writesTemp(stmt string) bool {
 			case toks[i].text == ")":
 				depth--
 			case depth == 0 && toks[i].is("INTO"):
-				return tempName(toks, i+1)
+				return one(i + 1)
 			}
 		}
 	}
-	return false
+	return nil
 }
 
-// tempName is whether the table name that starts at toks[i] (schema- and database-qualified, bracketed or not) is a # or ## table's.
-func tempName(toks []txTok, i int) bool {
+// tempNameAt is the # or ## table name that starts at toks[i] (schema- and database-qualified, bracketed or not), "" where it is another.
+func tempNameAt(toks []txTok, i int) string {
 	last := ""
 	for i < len(toks) && (toks[i].kind == 'w' || toks[i].kind == 'b') {
 		last = unquoteName(toks[i].text)
@@ -678,7 +695,10 @@ func tempName(toks []txTok, i int) bool {
 		}
 		break
 	}
-	return strings.HasPrefix(last, "#") && !isVariableTable(last) // a table variable is #@ in the batch once its name is bound
+	if strings.HasPrefix(last, "#") && !isVariableTable(last) { // a table variable is #@ in the batch once its name is bound
+		return last
+	}
+	return ""
 }
 
 // afterError is err and the errors SQL Server sends after it in the same answer.

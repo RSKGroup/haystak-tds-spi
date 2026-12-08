@@ -59,7 +59,8 @@ type tempStore struct {
 	mu     sync.Mutex
 	tables map[string]*tempTable
 	parent *tempStore
-	made   int64 // the table numbers, counted in the root
+	made   int64        // the table numbers, counted in the root
+	glob   *TempGlobals // the ## tables the session sees, set in its root
 }
 
 func newTempStore(parent *tempStore) *tempStore {
@@ -100,8 +101,8 @@ func (s *tempStore) root() *tempStore {
 
 // home is the scope a table of this name is made in: the root for a global (##) table, which outlives the call that made it, the store itself otherwise.
 func (s *tempStore) home(name string) *tempStore {
-	if strings.HasPrefix(normTemp(name), "##") {
-		return s.root()
+	if key := normTemp(name); isGlobalTemp(key) {
+		return s.globals().enter(s.root(), key)
 	}
 	return s
 }
@@ -109,6 +110,16 @@ func (s *tempStore) home(name string) *tempStore {
 // owner is the nearest scope that holds the table, nil where none does; the text of an EXEC names no table variable of its caller, as nothing there declares it.
 func (s *tempStore) owner(name string) *tempStore {
 	key := normTemp(name)
+	if isGlobalTemp(key) {
+		h := s.home(name)
+		h.mu.Lock()
+		_, ok := h.tables[key]
+		h.mu.Unlock()
+		if ok {
+			return h
+		}
+		return nil
+	}
 	for o := s; o != nil; o = o.parent {
 		o.mu.Lock()
 		_, ok := o.tables[key]
@@ -148,6 +159,9 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 		nt.nameConstraints()
 	}
 	h := s.home(t.Name)
+	if key := normTemp(t.Name); isGlobalTemp(key) {
+		s.globals().made(s.root(), key)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tables[normTemp(t.Name)] = nt
@@ -159,9 +173,13 @@ func (s *tempStore) drop(name string) bool {
 	if o == nil {
 		return false
 	}
+	key := normTemp(name)
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	delete(o.tables, normTemp(name))
+	delete(o.tables, key)
+	o.mu.Unlock()
+	if isGlobalTemp(key) {
+		s.globals().forget(key)
+	}
 	return true
 }
 

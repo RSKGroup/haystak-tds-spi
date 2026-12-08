@@ -41,6 +41,14 @@ type Server struct {
 
 	regOnce sync.Once
 	reg     *sessionRegistry
+
+	tempOnce sync.Once
+	temps    *engine.TempGlobals // the ## tables of the server, which all its sessions share
+}
+
+func (s *Server) tempTables() *engine.TempGlobals {
+	s.tempOnce.Do(func() { s.temps = engine.NewTempGlobals() })
+	return s.temps
 }
 
 func (s *Server) registry() *sessionRegistry {
@@ -248,6 +256,7 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 	ctx := tds.WithCurrentSession(tds.WithPrincipal(context.Background(), princ), info)
 	seeAll := s.SessionVisibility != nil && s.SessionVisibility(ctx, princ)
 	sess := engine.NewSession(s.Backend, initialDB)
+	sess.ShareTempGlobals(s.tempTables())
 	sess.StreamRows()
 	defer sess.Close()
 	for {
