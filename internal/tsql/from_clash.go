@@ -34,7 +34,9 @@ func tableSource(ctes map[string]*tds.Query, db, schema, table, alias string) fr
 			s.written = part + "." + s.written
 		}
 	}
-	_, s.cte = ctes[table]
+	for name := range ctes {
+		s.cte = s.cte || strings.EqualFold(name, table)
+	}
 	s.cte = s.cte && schema == ""
 	return s
 }

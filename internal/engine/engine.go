@@ -504,7 +504,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 	}
 	if q.CTEs != nil && q.Table != "" && !qualified(q.Schema, q.Written, q.Table) {
-		if cte, ok := q.CTEs[q.Table]; ok {
+		if key, cte, ok := cteNamed(q.CTEs, q.Table); ok {
 			noteCTERead(ctx, q.Table)
 			if isRecursiveCTE(cte, q.Table) {
 				cols, data, err := runRecursiveCTE(ctx, b, q.Table, cte)
@@ -515,7 +515,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 					rest := *q
 					rest.CTEs = make(map[string]*tds.Query, len(q.CTEs))
 					for k, v := range q.CTEs {
-						if k != q.Table {
+						if k != key {
 							rest.CTEs[k] = v
 						}
 					}
@@ -1143,7 +1143,26 @@ func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
 	if j.Table == "" || j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil || qualified(j.Schema, j.Written, j.Table) || q.CTEs == nil {
 		return nil
 	}
-	return q.CTEs[j.Table]
+	return cteBody(q.CTEs, j.Table)
+}
+
+// cteBody is the WITH query a table name stands for, in any case; nil where it stands for none.
+func cteBody(ctes map[string]*tds.Query, name string) *tds.Query {
+	_, cte, _ := cteNamed(ctes, name)
+	return cte
+}
+
+// cteNamed is the WITH query a table name stands for and the name as the WITH clause wrote it: SQL Server reads the name in any case (the collation of the default database is not case sensitive), so a WITH name written C is read as c; a name written exactly is found first.
+func cteNamed(ctes map[string]*tds.Query, name string) (string, *tds.Query, bool) {
+	if cte, ok := ctes[name]; ok {
+		return name, cte, true
+	}
+	for key, cte := range ctes {
+		if strings.EqualFold(key, name) {
+			return key, cte, true
+		}
+	}
+	return "", nil, false
 }
 
 // cteRows reads a WITH query where a join names it, the rows of its own recursion for a recursive one.
