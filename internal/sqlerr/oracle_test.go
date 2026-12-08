@@ -316,6 +316,8 @@ var oracleErrors = []struct {
 	{8168, "Cannot create, drop, enable, or disable more than one constraint, column, index, or trigger named 'x' in this context. Duplicate names are not allowed.", 16, 0},
 	{177, "The IDENTITY function can only be used when the SELECT statement has an INTO clause.", 15, 1},
 	{1057, "The IDENTITY function cannot be used with a SELECT INTO statement containing a UNION, INTERSECT or EXCEPT operator.", 15, 1},
+	{10705, "Subqueries are not allowed in the OUTPUT clause.", 15, 1},
+	{483, "The OUTPUT clause cannot be used in an INSERT...EXEC statement.", 16, 2},
 }
 
 // The class and the state of an error are the ones SQL Server 2022 sent with the same number and text.

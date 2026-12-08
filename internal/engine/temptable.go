@@ -247,12 +247,22 @@ func (s *tempStore) forgetVariables() {
 }
 
 func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any) (int64, error) {
+	return s.insertRowsOut(ctx, b, name, cols, rows, nil)
+}
+
+// insertRowsOut is insertRows for a statement with an OUTPUT clause: once the rows are checked and before one is stored, the rows as they are stored are given to the clause, and a failure of the clause stores none.
+func (s *tempStore) insertRowsOut(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any, out *outputSpec) (int64, error) {
 	t, ok := s.get(name)
 	if !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
 	if err := t.computedRefused(cols); err != nil {
 		return 0, err
+	}
+	if out != nil {
+		if err := out.bind(s, t); err != nil {
+			return 0, err
+		}
 	}
 	built := make([][]any, len(rows))
 	for i, row := range rows {
@@ -290,6 +300,11 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 	adds, err := t.enforceInsert(ctx, b, built)
 	if err != nil {
 		return 0, err
+	}
+	if out != nil {
+		if out.rows, err = out.emit(ctx, b, s, t, nil, built, nil, nil); err != nil {
+			return 0, err
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -365,14 +380,19 @@ func (t *tempTable) mapRow(cols []string, row []any) []any {
 
 // execTempInsertSource handles `INSERT [INTO] #temp [(cols)] (EXEC|SELECT|VALUES) …`: it runs the source and
 // appends the rows to the temp table. Returns handled=false for a non-temp insert or a source it cannot read.
-func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool, int64, error) {
+func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool, int64, tds.Rows, error) {
+	handled, n, out, err := execTempInsert(ctx, b, sql)
+	return handled, n, out.result(), err
+}
+
+func execTempInsert(ctx context.Context, b tds.Backend, sql string) (bool, int64, *outputSpec, error) {
 	s := tempStoreFrom(ctx)
 	if s == nil {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 	rest := strings.TrimSpace(sql)
 	if !hasWordPrefix(rest, "INSERT") {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 	rest = strings.TrimSpace(rest[len("INSERT"):])
 	if hasWordPrefix(rest, "INTO") {
@@ -380,7 +400,7 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	}
 	name, after := firstToken(rest)
 	if !isTempName(name) {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 	after = strings.TrimSpace(after)
 	var cols []string
@@ -393,14 +413,73 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 			}
 		}
 	}
+	var out *outputSpec
+	if hasWordPrefix(after, "OUTPUT") {
+		var ok bool
+		if out, after, ok = splitInsertOutput(after); !ok {
+			return false, 0, nil, nil
+		}
+	}
+	handled, n, err := execTempInsertTail(ctx, b, s, name, cols, after, out)
+	return handled, n, out, err
+}
+
+// splitInsertOutput cuts the OUTPUT clause of an INSERT from the source that follows it; false where the clause has no source after it.
+func splitInsertOutput(after string) (*outputSpec, string, bool) {
+	toks := lexDDL(after)
+	o := &outputSpec{new: true}
+	depth, into := 0, -1
+	for i := 1; i < len(toks); i++ {
+		tk := toks[i]
+		switch {
+		case tk.kind == 'p' && tk.text == "(":
+			depth++
+		case tk.kind == 'p' && tk.text == ")":
+			depth--
+		case tk.kind == 'w' && depth == 0:
+			switch strings.ToUpper(tk.text) {
+			case "INTO":
+				if into < 0 {
+					into = i
+				}
+			case "VALUES", "SELECT", "EXEC", "EXECUTE", "DEFAULT":
+				items := after[toks[0].end:tk.at]
+				if into >= 0 {
+					items, o.into = after[toks[0].end:toks[into].at], strings.TrimSpace(after[toks[into].end:tk.at])
+					if o.into == "" {
+						return nil, "", false
+					}
+				}
+				if o.items = strings.TrimSpace(items); o.items == "" {
+					return nil, "", false
+				}
+				return o, after[tk.at:], true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+func (o *outputSpec) result() tds.Rows {
+	if o == nil {
+		return nil
+	}
+	return o.rows
+}
+
+// execTempInsertTail is the insert of the source that follows the target and the column list of an INSERT, with the OUTPUT clause read from before it.
+func execTempInsertTail(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, after string, out *outputSpec) (bool, int64, error) {
 	t, known := s.get(name)
 	if known && (hasWordPrefix(after, "EXEC") || hasWordPrefix(after, "EXECUTE")) {
 		if err := t.listErrors(cols); err != nil {
 			return true, 0, err
 		}
+		if out != nil {
+			return true, 0, &numberedError{483, "The OUTPUT clause cannot be used in an INSERT...EXEC statement."}
+		}
 	}
 	if hasWordPrefix(after, "VALUES") {
-		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]))
+		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]), out)
 	}
 	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") {
 		if known {
@@ -408,7 +487,7 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 				return true, 0, exec.ErrorList(errs)
 			}
 		}
-		n, err := s.insertRows(ctx, b, name, nil, [][]any{{}})
+		n, err := s.insertRowsOut(ctx, b, name, nil, [][]any{{}}, out)
 		return true, n, err
 	}
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
@@ -456,7 +535,7 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	if data, err = checkSourceRows(s, name, raw, data); err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(ctx, b, name, use, data)
+	n, err := s.insertRowsOut(ctx, b, name, use, data, out)
 	if ne, ok := err.(*numberedError); ok && ne.number == 2628 && !hasWordPrefix(after, "SELECT") { // the rows of a procedure come with no table or column to name
 		err = &numberedError{8152, "String or binary data would be truncated."}
 	}
@@ -637,7 +716,7 @@ func sessionTemp(ctx context.Context) func(string) bool {
 }
 
 // execTempInsertValues reads each value of a VALUES list as the column it goes to declares, as SQL Server converts it, and appends the rows; a list it cannot cut, or a value it cannot cast, is left to the write parser.
-func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, list string) (bool, int64, error) {
+func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, list string, out *outputSpec) (bool, int64, error) {
 	t, ok := s.get(name)
 	if !ok {
 		return false, 0, nil
@@ -670,6 +749,11 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	}
 	if len(errs) > 0 {
 		return true, 0, exec.ErrorList(errs)
+	}
+	if out != nil {
+		if err := out.bind(s, t); err != nil {
+			return true, 0, err
+		}
 	}
 	cols = under
 	target := t.targets(cols)
@@ -709,7 +793,7 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(ctx, b, name, cols, data)
+	n, err := s.insertRowsOut(ctx, b, name, cols, data, out)
 	return true, n, err
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
+	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 )
 
 var (
@@ -134,4 +135,56 @@ func checkLevels(t *testing.T, cases []struct{ sql, want string }) {
 			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
 		}
 	}
+}
+
+// wColumnNames is the names of the columns of the last result set of a batch, joined with "|".
+func wColumnNames(t *testing.T, sql string) string {
+	t.Helper()
+	sess := engine.NewSession(storedFixture(t, outerBareSetup...), "")
+	sess.StreamRows()
+	res, _, err := sess.ExecBatch(context.Background(), sql)
+	if err != nil {
+		return wErrors(err)
+	}
+	names := "(no result)"
+	for _, r := range res {
+		if r.Rows == nil {
+			continue
+		}
+		var cols []string
+		for _, c := range r.Rows.Columns() {
+			cols = append(cols, c.Name)
+		}
+		names = strings.Join(cols, "|")
+		_ = r.Rows.Close()
+	}
+	return names
+}
+
+// wColumnTypes is the type of each column of the last result set of a batch, joined with "|": a character type with its length.
+func wColumnTypes(t *testing.T, sql string) string {
+	t.Helper()
+	sess := engine.NewSession(storedFixture(t, outerBareSetup...), "")
+	sess.StreamRows()
+	res, _, err := sess.ExecBatch(context.Background(), sql)
+	if err != nil {
+		return wErrors(err)
+	}
+	got := "(no result)"
+	for _, r := range res {
+		if r.Rows == nil {
+			continue
+		}
+		var cols []string
+		for _, c := range r.Rows.Columns() {
+			name := systypes.Name(c.Type)
+			if name == "varchar" || name == "char" {
+				name += fmt.Sprintf("(%d)", c.Type.MaxLen)
+			}
+			cols = append(cols, name)
+		}
+		got = strings.Join(cols, "|")
+		_ = r.Rows.Close()
+	}
+	return got
 }

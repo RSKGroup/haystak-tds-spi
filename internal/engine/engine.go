@@ -192,10 +192,16 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := handleRoutineDDL(ctx, b, sql); handled {
 		return nil, -1, err
 	}
-	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
+	if handled, affected, rs, err := execTempInsertSource(ctx, b, sql); handled {
+		if rs != nil {
+			return rs, -1, err
+		}
 		return nil, affected, err
 	}
-	if handled, affected, err := execTempModify(ctx, b, sql); handled {
+	if handled, affected, rs, err := execTempModify(ctx, b, sql); handled {
+		if rs != nil {
+			return rs, -1, err
+		}
 		return nil, affected, err
 	}
 	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {

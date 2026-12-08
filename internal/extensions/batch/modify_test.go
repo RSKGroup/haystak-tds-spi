@@ -37,8 +37,18 @@ func TestParseModifyCutsAnUpdateAndADeleteAtItsClauses(t *testing.T) {
 		{"DELETE t FROM #t t JOIN D d ON d.Id = t.a WHERE d.Id > 1", Modify{Target: "t", From: "#t t JOIN D d ON d.Id = t.a", Where: "d.Id > 1"}, true},
 		{"DELETE FROM #t FROM #t t WHERE t.a = 1", Modify{Target: "#t", From: "#t t", Where: "t.a = 1"}, true},
 		{"DELETE FROM #t WHERE a IN (SELECT Id FROM R)", Modify{Target: "#t", Where: "a IN (SELECT Id FROM R)"}, true},
-		{"UPDATE #t SET a = 1 OUTPUT inserted.a", Modify{}, false},
-		{"DELETE FROM #t OUTPUT deleted.a", Modify{}, false},
+		{"UPDATE #t SET a = 1 OUTPUT inserted.a", Modify{Update: true, Target: "#t", Sets: []string{"a = 1"}, Output: "inserted.a"}, true},
+		{"DELETE FROM #t OUTPUT deleted.a", Modify{Target: "#t", Output: "deleted.a"}, true},
+		{"UPDATE #t SET a = a + 1, b = 'output' OUTPUT deleted.a, inserted.a AS n INTO #l (o, n) WHERE a > 1", Modify{Update: true, Target: "#t", Sets: []string{"a = a + 1", "b = 'output'"}, Output: "deleted.a, inserted.a AS n", Into: "#l (o, n)", Where: "a > 1"}, true},
+		{"UPDATE t SET a = d.n OUTPUT inserted.a, d.s FROM #t t JOIN D d ON d.Id = t.a WHERE d.n > 1", Modify{Update: true, Target: "t", Sets: []string{"a = d.n"}, Output: "inserted.a, d.s", From: "#t t JOIN D d ON d.Id = t.a", Where: "d.n > 1"}, true},
+		{"DELETE TOP (1) FROM #t OUTPUT deleted.* INTO @l WHERE a = 1 OPTION (MAXDOP 1)", Modify{Top: "1", Target: "#t", Output: "deleted.*", Into: "@l", Where: "a = 1"}, true},
+		{"DELETE #t OUTPUT deleted.a INTO #l FROM #t JOIN D ON D.Id = #t.a", Modify{Target: "#t", Output: "deleted.a", Into: "#l", From: "#t JOIN D ON D.Id = #t.a"}, true},
+		{"UPDATE #t SET a = 1 OUTPUT", Modify{}, false},
+		{"UPDATE #t SET a = 1 OUTPUT inserted.a INTO", Modify{}, false},
+		{"DELETE #t OUTPUT deleted.a INTO WHERE a = 1", Modify{}, false},
+		{"UPDATE #t SET a = 1 INTO #x OUTPUT inserted.a", Modify{Update: true, Target: "#t", Sets: []string{"a = 1 INTO #x"}, Output: "inserted.a"}, true},
+		{"UPDATE #t SET a = 1 WHERE a = 2 OUTPUT inserted.a", Modify{}, false},
+		{"DELETE #t FROM #t OUTPUT deleted.a", Modify{}, false},
 		{"UPDATE #t a = 1", Modify{}, false},
 		{"UPDATE #t SET a = 1,", Modify{}, false},
 		{"UPDATE", Modify{}, false},
@@ -141,6 +151,35 @@ func TestFromAliasIsTheNameTheListGivesTheTable(t *testing.T) {
 	} {
 		if got := FromAlias(c.from, c.table); got != c.want {
 			t.Errorf("%q in %q: %q, want %q", c.table, c.from, got, c.want)
+		}
+	}
+}
+
+// FromSources names each source of a FROM list as a column of it is qualified.
+func TestFromSourcesNamesEachSourceOfAFromList(t *testing.T) {
+	for _, c := range []struct {
+		from string
+		want []string
+	}{
+		{"#t t JOIN D d ON d.Id = t.a", []string{"t", "d"}},
+		{"#t JOIN dbo.D ON D.Id = #t.a", []string{"#t", "D"}},
+		{"#t AS t, D AS [d x]", []string{"t", "d x"}},
+		{"#t t LEFT OUTER JOIN D d ON d.Id = t.a INNER JOIN R ON R.Id = d.Id", []string{"t", "d", "R"}},
+		{"[#t] WITH (NOLOCK) CROSS JOIN D", []string{"#t", "D"}},
+		{"#t", []string{"#t"}},
+		{"#t, D", []string{"#t", "D"}},
+		{"#t t JOIN (SELECT Id FROM D) d ON d.Id = t.a", []string{"t", "d"}},
+		{"#t t JOIN (SELECT Id FROM D) AS d ON d.Id = t.a", []string{"t", "d"}},
+		{"(SELECT Id FROM D) d JOIN #t ON d.Id = #t.a", []string{"d", "#t"}},
+		{"#t t, (SELECT 1 a) d, R", []string{"t", "d", "R"}},
+		{"#t t CROSS APPLY (SELECT 1 a) c", []string{"t", "c"}},
+		{"#t t JOIN (SELECT 1 a) ON 1 = 1", []string{"t"}},
+		{"#t t JOIN dbo.fn(1) ON fn.a = t.a", []string{"t", "fn"}},
+		{"#t t WITH (NOLOCK, INDEX(1)) JOIN D ON D.Id IN (1, 2)", []string{"t", "D"}},
+		{"", nil},
+	} {
+		if got := FromSources(c.from); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("FromSources(%q) = %q, want %q", c.from, got, c.want)
 		}
 	}
 }

@@ -28,8 +28,15 @@ func rowPosFor(ctx context.Context) string {
 	return name
 }
 
-// execTempModify runs an UPDATE or a DELETE of a temporary table or a table variable: the SELECT of the row positions and of the new values (the SET read as expressions, the FROM, the joins and the WHERE as the SELECT reads them) runs first, and its rows change the table, each row once. A statement it cannot cut (an OUTPUT, a variable assigned in the SET) or whose table is not one of the session's goes on as before.
-func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64, error) {
+// execTempModify runs an UPDATE or a DELETE of a temporary table or a table variable: the SELECT of the row positions and of the new values (the SET read as expressions, the FROM, the joins and the WHERE as the SELECT reads them) runs first, and its rows change the table, each row once. A statement it cannot cut (a variable assigned in the SET) or whose table is not one of the session's goes on as before.
+func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64, tds.Rows, error) {
+	var out tds.Rows
+	handled, n, err := execTempModifyRun(ctx, b, sql, &out)
+	return handled, n, out, err
+}
+
+// execTempModifyRun is execTempModify with the rows of an OUTPUT clause for the client put in out.
+func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.Rows) (bool, int64, error) {
 	s := tempStoreFrom(ctx)
 	if s == nil {
 		return false, 0, nil
@@ -91,14 +98,24 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		}
 		targets[k] = at
 	}
-	pos := "[" + rowPosColumn + "]"
-	source := m.Target
+	pos, source, qual := "["+rowPosColumn+"]", m.Target, m.Target
 	if m.From != "" {
-		qual := m.Target
 		if isTempName(qual) {
 			qual = batch.FromAlias(m.From, qual)
 		}
 		pos, source = qual+"."+pos, m.From
+	}
+	var out *outputSpec
+	if m.Output != "" {
+		out = &outputSpec{items: m.Output, into: m.Into, old: true, new: m.Update}
+		for _, src := range batch.FromSources(m.From) {
+			if !strings.EqualFold(src, strings.Trim(qual, "[]\"")) {
+				out.sources = append(out.sources, src)
+			}
+		}
+		if err := out.bind(s, t); err != nil {
+			return true, 0, err
+		}
 	}
 	var sel strings.Builder
 	sel.WriteString("SELECT ")
@@ -121,6 +138,12 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 			}
 		}
 	}
+	extra := 1 + len(list) + len(raw)
+	if out != nil {
+		for _, e := range out.extras {
+			sel.WriteString(", " + e)
+		}
+	}
 	sel.WriteString(" FROM " + source)
 	if m.Where != "" {
 		sel.WriteString(" WHERE " + m.Where)
@@ -129,7 +152,7 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	if err != nil {
 		return true, 0, err
 	}
-	_, data, err := materialize(rs)
+	found, data, err := materialize(rs)
 	if err != nil {
 		return true, 0, err
 	}
@@ -144,7 +167,7 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	r.mu.Lock()
 	hit := map[int]bool{}
 	var order []int
-	var news [][]any
+	var news, olds, xrows [][]any
 	for _, row := range data {
 		at, ok := row[0].(int64)
 		if !ok || hit[int(at)] || int(at) >= len(t.rows) {
@@ -152,6 +175,8 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		}
 		hit[int(at)] = true
 		order = append(order, int(at))
+		olds = append(olds, t.rows[at])
+		xrows = append(xrows, row[extra:])
 		if m.Update {
 			changed := append([]any(nil), t.rows[at]...)
 			for k, col := range targets {
@@ -165,6 +190,13 @@ func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		if err := t.enforceUpdate(ctx, b, order, news, targets); err != nil {
 			return true, 0, err
 		}
+	}
+	if out != nil {
+		rows, err := out.emit(ctx, b, s, t, olds, news, found[extra:], xrows)
+		if err != nil {
+			return true, 0, err
+		}
+		*res = rows
 	}
 	r.mu.Lock()
 	if m.Update {
