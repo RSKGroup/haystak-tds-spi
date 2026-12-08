@@ -25,7 +25,7 @@ func TestAPredicateCarriesTheCollateWrittenInIt(t *testing.T) {
 		{"SELECT a FROM t WHERE g COLLATE SQL_Latin1_General_CP1_CI_AS = 'x'", ci},
 		{"SELECT a FROM t WHERE g COLLATE Latin1_General_CS_AS = 'x' COLLATE Latin1_General_CS_AS", cs},
 		{"SELECT a FROM t WHERE g COLLATE Latin1_General_CS_AS = 'x' COLLATE LATIN1_GENERAL_CS_AS", cs},
-		{"SELECT a FROM t WHERE g COLLATE Latin1_General_CS_AS = 'x' COLLATE Latin1_General_BIN", ""},
+		{"SELECT a FROM t WHERE g COLLATE DATABASE_DEFAULT = 'x' COLLATE SQL_Latin1_General_CP1_CI_AS", ""},
 		{"SELECT a FROM t WHERE g = (SELECT MAX(b COLLATE Latin1_General_CS_AS) FROM u)", ""},
 	} {
 		q, err := Parse(c.sql)

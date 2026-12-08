@@ -54,3 +54,46 @@ func first(list ...*tds.ValueExpr) string {
 	}
 	return ""
 }
+
+// OfOperand is the COLLATE an operand carries as a comparison reads it: one written on it or on a text it passes through, or on the first column of a scalar subquery; a number carries none.
+func OfOperand(ve *tds.ValueExpr) string {
+	if ve == nil {
+		return ""
+	}
+	if ve.Kind == tds.ValLit {
+		if _, text := ve.Lit.(string); !text {
+			return ""
+		}
+	}
+	if c := Of(ve); c != "" {
+		return c
+	}
+	if ve.Kind == tds.ValSubquery {
+		return OfQuery(ve.Sub)
+	}
+	return ""
+}
+
+// OfQuery is the COLLATE the first column of a subquery carries: that of the first SELECT of its set operation that has one.
+func OfQuery(q *tds.Query) string {
+	for ; q != nil; q = q.Union {
+		if len(q.Select) == 0 {
+			continue // a * stands for columns the parser does not list
+		}
+		if c := OfItem(q.Select[0]); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// OfItem is the COLLATE a select item carries: one written on its expression, or on the column a MIN or MAX reads.
+func OfItem(it tds.SelectItem) string {
+	if c := Of(it.Expr); c != "" {
+		return c
+	}
+	if it.Agg == tds.AggMin || it.Agg == tds.AggMax {
+		return Of(it.ArgExpr)
+	}
+	return ""
+}

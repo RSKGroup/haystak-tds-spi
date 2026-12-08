@@ -105,8 +105,8 @@ func TestACaseSensitiveCollateOutsideAPredicateDoesNotReachThePredicateAfterIt(t
 		{"SELECT g FROM t WHERE h = UPPER(g COLLATE Latin1_General_CS_AS) + 'b' COLLATE Latin1_General_CI_AS", true},
 		{"SELECT g FROM t WHERE h COLLATE Latin1_General_CS_AS = 'a'", true},
 		{"SELECT g FROM t WHERE h COLLATE Latin1_General_CS_AS = CASE WHEN i = 1 THEN 'a' END", true},
-		{"SELECT g FROM t WHERE h COLLATE Latin1_General_CS_AS = 'a' COLLATE Latin1_General_CI_AS", true},
-		{"SELECT g FROM t WHERE h COLLATE Latin1_General_CI_AS = 'a' COLLATE Latin1_General_CS_AS", true},
+		{"SELECT g FROM t WHERE h COLLATE Latin1_General_CS_AS = 'a' COLLATE latin1_general_cs_as", true},
+		{"SELECT g FROM t WHERE h COLLATE DATABASE_DEFAULT = 'a' COLLATE SQL_Latin1_General_CP1_CI_AS", false},
 	}
 	for _, c := range cases {
 		q, err := Parse(c.sql)

@@ -13,19 +13,29 @@ import (
 
 var (
 	collationsOnce sync.Once
-	collations     map[string]bool
+	collations     map[string]string
 )
 
-func knownCollation(name string) bool {
+// defaultCollation is the collation DATABASE_DEFAULT and CATALOG_DEFAULT name.
+const defaultCollation = "SQL_Latin1_General_CP1_CI_AS"
+
+// CanonicalCollation is the name SQL Server prints for a COLLATE name written in any case, and false where it lists no such collation; DATABASE_DEFAULT and CATALOG_DEFAULT are the default collation.
+func CanonicalCollation(name string) (string, bool) {
 	collationsOnce.Do(func() {
-		collations = map[string]bool{"database_default": true, "catalog_default": true}
+		collations = map[string]string{"database_default": defaultCollation, "catalog_default": defaultCollation}
 		for base, class := range collationBases {
 			for _, sfx := range strings.Fields(collationClasses[class]) {
-				collations[strings.ToLower(base+sfx)] = true
+				collations[strings.ToLower(base+sfx)] = base + sfx
 			}
 		}
 	})
-	return collations[strings.ToLower(name)]
+	c, ok := collations[strings.ToLower(name)]
+	return c, ok
+}
+
+func knownCollation(name string) bool {
+	_, ok := CanonicalCollation(name)
+	return ok
 }
 
 // collateOperandName is the SQL type of an operand a COLLATE follows, and whether it is a text, which is the only type SQL Server takes the clause on.

@@ -321,6 +321,9 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			break
 		}
 	}
+	if err := exec.UnionConflict(armCols, armSel, ops); err != nil {
+		return nil, err
+	}
 	armCols, err := exec.UnionGUIDs(armCols, armSel, armRows)
 	if err != nil {
 		return nil, err

@@ -103,6 +103,7 @@ var oracleErrors = []struct {
 	{408, "A constant expression was encountered in the ORDER BY list, position 1.", 16, 1},
 	{447, "Expression type int is invalid for COLLATE clause.", 16, 0},
 	{448, "Invalid collation 'nosuch'.", 16, 1},
+	{468, "Cannot resolve the collation conflict between \"Latin1_General_BIN\" and \"Latin1_General_CS_AS\" in the equal to operation.", 16, 9},
 	{512, "Subquery returned more than 1 value. This is not permitted when the subquery follows =, !=, <, <= , >, >= or when the subquery is used as an expression.", 16, 1},
 	{529, "Explicit conversion from data type bigint to date is not allowed.", 16, 1},
 	{535, "The datediff function resulted in an overflow. The number of dateparts separating two date/time instances is too large. Try to use datediff with a less precise datepart.", 16, 0},
