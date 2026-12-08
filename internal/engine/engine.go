@@ -476,7 +476,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if q.Union != nil {
 		return unionRun(ctx, b, q)
 	}
-	if err := exec.StarSourceError(q); err != nil {
+	if err := exec.StarSourceError(q, &exec.Env{CurrentDB: currentDB(ctx)}); err != nil {
 		return nil, err
 	}
 	readLegacyViews(ctx, b, q)

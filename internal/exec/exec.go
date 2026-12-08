@@ -355,7 +355,7 @@ func starColumns(cols []catalog.Column, star string) []int {
 		}
 		return at
 	}
-	prefix := strings.ToLower(star[:len(star)-1])
+	prefix := strings.ToLower(bareName(star[:len(star)-2]) + ".")
 	// Rows from a single source carry bare names, so alias.* is each of its own columns.
 	single := !anyQualified(cols)
 	for i, c := range cols {

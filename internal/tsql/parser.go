@@ -1077,19 +1077,24 @@ func (p *parser) selectItems() ([]tds.SelectItem, error) {
 	return out, nil
 }
 
-// starQualifier is the table that a star at the cursor is of, and the tokens it spans: t.* and the names of its schema and database before it (schema.t.*, db.schema.t.*) read as t.*; none gives 0.
+// starQualifier is the qualifier of a star at the cursor as it is written (t, schema.t, db.schema.t, db..t, and the longer ones SQL Server refuses with Msg 117), and the tokens it spans with the star; none gives 0.
 func (p *parser) starQualifier() (string, int) {
 	n := 0
-	for range 3 {
+	var parts []string
+	for {
 		if p.peekN(n).kind != tIdent || p.peekN(n+1).kind != tDot {
 			return "", 0
 		}
-		if p.peekN(n+2).kind == tStar {
-			return p.peekN(n).text, n + 3
-		}
+		parts = append(parts, p.peekN(n).text)
 		n += 2
+		switch p.peekN(n).kind {
+		case tStar:
+			return strings.Join(parts, "."), n + 1
+		case tDot:
+			parts = append(parts, "")
+			n++
+		}
 	}
-	return "", 0
 }
 
 func (p *parser) selectItem() (tds.SelectItem, error) {
