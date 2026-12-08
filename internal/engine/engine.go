@@ -2119,8 +2119,8 @@ func hasTopLevelComma(s string) bool {
 }
 
 func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, error) {
-	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
-	u = strings.ToUpper(strings.TrimSpace(u))
+	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	u := strings.ToUpper(text)
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
 		return nil, true, nil
 	}
@@ -2131,7 +2131,13 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 	if hasTopLevelComma(e) {
 		return nil, false, nil // multiple select items — not a bare scalar; let the parser handle it
 	}
+	name := ""
 	if i := strings.Index(e, " AS "); i >= 0 {
+		q, err := tsql.Parse(text)
+		if err != nil || !bareSelectItem(q) {
+			return nil, false, nil // a clause written after the alias, or a name the parser refuses: the parser answers
+		}
+		name = q.Select[0].Alias
 		e = strings.TrimSpace(e[:i])
 	}
 	val, ok := probeValue(e, db, spid, rowCount)
@@ -2145,7 +2151,7 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 	case time.Time:
 		t = types.Type{Kind: types.Time}
 	}
-	rs, err := scalarRows("", t, val)
+	rs, err := scalarRows(name, t, val)
 	return rs, true, err
 }
 
