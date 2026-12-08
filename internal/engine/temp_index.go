@@ -473,7 +473,7 @@ func (t *tempTable) uniqueHolds(ctx context.Context, b tds.Backend, ki int, cons
 	}
 	e := &numberedError{1505, "The CREATE UNIQUE INDEX statement terminated because a duplicate key was found for the object name '" + strings.TrimPrefix(t.label(), "tempdb.") + "' and the index name '" + t.keyNames[ki] + "'. The duplicate key value is (" + t.keyText(ctx, b, k.cols, row) + ")."}
 	if constraint {
-		return exec.ErrorList([]error{e, couldNotCreate})
+		return exec.ErrorList([]error{e, couldNotCreateIndex})
 	}
 	return e
 }

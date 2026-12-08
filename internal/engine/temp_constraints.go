@@ -105,13 +105,19 @@ func (d *tempDef) columnRules(k int, tail string, variable bool) {
 				i++
 			}
 		case "COLLATE":
+			if i > 0 { // it goes straight after the type, and once
+				d.refuse("COLLATE")
+				return
+			}
 			if i+1 < len(words) {
 				d.exact[k] = fold.CaseSensitive(words[i+1])
 				i++
 			}
 		case "DEFAULT":
 			d.defNames[k] = name
+			d.note(name, 'D', false)
 			name = ""
+			i = skipDefault(words, i+1)
 		case "PRIMARY":
 			if i+1 < len(words) && strings.EqualFold(words[i+1], "KEY") {
 				i++
@@ -121,6 +127,7 @@ func (d *tempDef) columnRules(k int, tail string, variable bool) {
 				i++
 			}
 			d.keys = append(d.keys, tempKey{kind: 'P', name: name, want: []string{d.cols[k].Name}, cluster: !non})
+			d.note(name, 'K', !non)
 			name = ""
 		case "UNIQUE":
 			cl, non := clusterWord(words, i+1)
@@ -128,8 +135,10 @@ func (d *tempDef) columnRules(k int, tail string, variable bool) {
 				i++
 			}
 			d.keys = append(d.keys, tempKey{kind: 'U', name: name, want: []string{d.cols[k].Name}, cluster: cl})
+			d.note(name, 'K', cl)
 			name = ""
 		case "CHECK":
+			d.note(name, 'C', false)
 			i = skipReplication(words, i+1)
 			if i < len(words) && strings.HasPrefix(words[i], "(") {
 				d.checks = append(d.checks, tempCheck{name: name, expr: strings.TrimSpace(words[i][1 : len(words[i])-1]), col: -1})
@@ -140,9 +149,21 @@ func (d *tempDef) columnRules(k int, tail string, variable bool) {
 				d.refuse("REFERENCES")
 				return
 			}
+			d.note(name, 'F', false)
 			name = ""
 		}
 	}
+}
+
+// skipDefault is the position after the expression of a DEFAULT that starts at words[i] and the COLLATE of it, which are no column constraint.
+func skipDefault(words []string, i int) int {
+	if i+1 < len(words) && plainWord(strings.ReplaceAll(words[i], ".", "")) && strings.HasPrefix(words[i+1], "(") {
+		i++ // a call and its arguments
+	}
+	if i+2 < len(words) && strings.EqualFold(words[i+1], "COLLATE") {
+		i += 2
+	}
+	return i
 }
 
 // skipReplication is the position after NOT FOR REPLICATION, which may stand between CHECK and its parenthesis.
@@ -158,6 +179,12 @@ func (d *tempDef) tableRule(part string, variable bool) {
 	words := constraintWords(part)
 	if len(words) == 0 {
 		return
+	}
+	for _, w := range words {
+		if strings.EqualFold(w, "COLLATE") {
+			d.refuse("COLLATE")
+			return
+		}
 	}
 	i, name := 0, ""
 	if strings.EqualFold(words[0], "CONSTRAINT") {
@@ -180,6 +207,7 @@ func (d *tempDef) tableRule(part string, variable bool) {
 		if cl || non {
 			i++
 		}
+		d.note(name, 'K', !non)
 		d.keyList('P', name, !non, words, i)
 	case "UNIQUE":
 		i++
@@ -187,8 +215,10 @@ func (d *tempDef) tableRule(part string, variable bool) {
 		if cl || non {
 			i++
 		}
+		d.note(name, 'K', cl)
 		d.keyList('U', name, cl, words, i)
 	case "CHECK":
+		d.note(name, 'C', false)
 		i = skipReplication(words, i+1)
 		if i < len(words) && strings.HasPrefix(words[i], "(") {
 			d.checks = append(d.checks, tempCheck{name: name, expr: strings.TrimSpace(words[i][1 : len(words[i])-1]), col: -1})
@@ -197,6 +227,7 @@ func (d *tempDef) tableRule(part string, variable bool) {
 		if variable {
 			d.refuse("FOREIGN")
 		}
+		d.note(name, 'F', false)
 	case "INDEX":
 		i++
 		ix := ""
@@ -213,6 +244,7 @@ func (d *tempDef) tableRule(part string, variable bool) {
 				cluster = true
 			}
 		}
+		d.note(ix, 'I', cluster)
 		if unique {
 			d.keyList('I', ix, cluster, words, i)
 		}
@@ -233,13 +265,22 @@ func (d *tempDef) keyList(kind byte, name string, cluster bool, words []string, 
 	d.keys = append(d.keys, tempKey{kind: kind, name: name, want: want, cluster: cluster})
 }
 
-// settle puts each key on the columns it names and reads what PRIMARY KEY asks of them: one of them, not nullable.
+// settle puts each key on the columns it names and reads what PRIMARY KEY asks of them: one of them, not nullable. The keys are read in the order SQL Server makes them, and a key it cannot make is Msg 1750 after its own error.
 func (d *tempDef) settle(table string) {
 	if d.err != nil {
 		return
 	}
 	primary := 0
-	for ki := range d.keys {
+	for _, key := range d.keys {
+		if key.kind == 'P' {
+			primary++
+		}
+	}
+	if primary > 1 {
+		d.fail(&numberedError{8110, "Cannot add multiple PRIMARY KEY constraints to table '" + table + "'."})
+		return
+	}
+	for _, ki := range d.keyOrder() {
 		key := &d.keys[ki]
 		for _, n := range key.want {
 			at := -1
@@ -249,7 +290,7 @@ func (d *tempDef) settle(table string) {
 				}
 			}
 			if at < 0 {
-				d.fail(&numberedError{1911, "Column name '" + n + "' does not exist in the target table or view."})
+				d.fail(exec.ErrorList([]error{&numberedError{1911, "Column name '" + n + "' does not exist in the target table or view."}, couldNotCreate}))
 				return
 			}
 			key.cols = append(key.cols, at)
@@ -257,13 +298,9 @@ func (d *tempDef) settle(table string) {
 		if key.kind != 'P' {
 			continue
 		}
-		if primary++; primary > 1 {
-			d.fail(&numberedError{8110, "Cannot add multiple PRIMARY KEY constraints to table '" + table + "'."})
-			return
-		}
 		for _, at := range key.cols {
 			if d.nullSaid[at] {
-				d.fail(&numberedError{8111, "Cannot define PRIMARY KEY constraint on nullable column in table '" + table + "'."})
+				d.fail(exec.ErrorList([]error{&numberedError{8111, "Cannot define PRIMARY KEY constraint on nullable column in table '" + table + "'."}, couldNotCreate}))
 				return
 			}
 			d.cols[at].Type.Nullable = false

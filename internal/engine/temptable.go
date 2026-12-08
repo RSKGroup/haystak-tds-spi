@@ -57,6 +57,8 @@ type tempDef struct {
 	nullSaid []bool
 	defNames []string
 	written  []string // each column's type as the statement wrote it, "" for a computed column
+	named    []nameAt // the names of its constraints and indexes, in the order written
+	bad      []error  // Msg 8166 and 8168 for the names, which SQL Server lists before any other error
 	err      error
 }
 
@@ -856,14 +858,24 @@ func tempColumns(sql string) (*tempDef, bool) {
 	label, _ := firstToken(strings.TrimSpace(sql[at+len("TABLE"):]))
 	label = strings.Trim(label, "[]\"")
 	variable := strings.HasPrefix(label, "#@")
+	unread := false
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
 		if !def.addPart(part, variable) {
-			return nil, false
+			unread = true // SQL Server reads the syntax of the rest before it reads the type
 		}
+	}
+	if def.err != nil {
+		return def, true
+	}
+	if unread {
+		return nil, false
 	}
 	table := label
 	if variable {
 		table = "@" + label[2:]
+	}
+	if def.err == nil {
+		def.bad = def.nameErrors()
 	}
 	def.settle(table)
 	return def, len(def.cols) > 0

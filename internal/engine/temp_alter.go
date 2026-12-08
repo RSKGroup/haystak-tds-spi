@@ -364,6 +364,7 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 			}
 			f.expr, f.col = strings.Join(words[i+1:at], " "), unbracket(words[at+1])
 			fors = append(fors, f)
+			nd.note(cname, 'D', false)
 			continue
 		}
 		if strings.EqualFold(words[0], "INDEX") {
@@ -389,6 +390,12 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 			}
 			withValues = append(withValues, wv)
 		}
+	}
+	if nd.err != nil {
+		return nd.err
+	}
+	if bad := nd.nameErrors(); len(bad) > 0 {
+		return exec.ErrorList(bad)
 	}
 	base := len(nt.cols)
 	for j, c := range nd.cols {
@@ -494,31 +501,12 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 	newChecks := len(nt.checks)
 	nt.checks = append(nt.checks, nd.checks...)
 	// the names
-	seen := map[string]bool{}
-	var named []string
-	for _, k := range nd.keys {
-		named = append(named, k.name)
-	}
-	for _, c := range nd.checks {
-		named = append(named, c.name)
-	}
-	for _, f := range fors {
-		named = append(named, f.name)
-	}
-	named = append(named, nd.defNames...)
-	for _, n := range named {
-		if n == "" {
-			continue
-		}
-		if seen[strings.ToLower(n)] {
-			return &numberedError{8168, "Cannot create, drop, enable, or disable more than one constraint, column, index, or trigger named '" + n + "' in this context. Duplicate names are not allowed."}
-		}
-		seen[strings.ToLower(n)] = true
+	for _, n := range nd.madeOrder() {
 		if s.objectNamed(n) {
-			return exec.ErrorList([]error{withState(2714, "There is already an object named '"+n+"' in the database.", 5), couldNotCreate})
+			return exec.ErrorList([]error{withState(2714, "There is already an object named '"+n+"' in the database.", 5), couldNotCreateIndex})
 		}
-		if kind, _ := nt.indexNamed(n); kind != 0 && n != "" {
-			return exec.ErrorList([]error{&numberedError{1913, "The operation failed because an index or statistics with name '" + n + "' already exists on table '" + tname + "'."}, couldNotCreate})
+		if kind, _ := nt.indexNamed(n); kind != 0 {
+			return exec.ErrorList([]error{&numberedError{1913, "The operation failed because an index or statistics with name '" + n + "' already exists on table '" + tname + "'."}, couldNotCreateIndex})
 		}
 	}
 	nt.nameConstraints()
@@ -806,7 +794,13 @@ func parseAlterColumn(p *lx) (*alterColumnSpec, error) {
 	spec := &alterColumnSpec{name: name, decl: decl, nullable: o.nullable, nullSaid: o.nullSaid || !o.nullable}
 	words := topWords(tail)
 	for i, w := range words {
-		if strings.EqualFold(w, "COLLATE") && i+1 < len(words) {
+		if !strings.EqualFold(w, "COLLATE") {
+			continue
+		}
+		if i > 0 { // it goes straight after the type, and once
+			return nil, &numberedError{156, "Incorrect syntax near the keyword 'COLLATE'."}
+		}
+		if i+1 < len(words) {
 			spec.exact = fold.CaseSensitive(words[i+1])
 		}
 	}
