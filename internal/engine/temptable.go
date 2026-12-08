@@ -514,8 +514,12 @@ func execTempInsertTail(ctx context.Context, b tds.Backend, s *tempStore, name s
 	}
 	if err != nil {
 		if known {
+			err = t.sourceTypesFirst(ctx, b, err, use, after)
 			err = sourceWidthError(err, len(cols) > 0)
 		}
+		return true, 0, err
+	}
+	if err := t.refuseColumns(raw, rs.Columns()[len(rs.Columns())-len(raw):]); err != nil { // raw is empty unless the table is known
 		return true, 0, err
 	}
 	got, data, err := materialize(rs)
@@ -531,8 +535,13 @@ func execTempInsertTail(ctx context.Context, b tds.Backend, s *tempStore, name s
 				return true, 0, err
 			}
 		}
+		if source == after {
+			if err := t.refuseColumns(t.targets(use), got); err != nil {
+				return true, 0, err
+			}
+		}
 	}
-	if data, err = checkSourceRows(s, name, raw, data); err != nil {
+	if data, err = checkSourceRows(s, name, raw, data, ansiWarnOffOf(ctx)); err != nil {
 		return true, 0, err
 	}
 	n, err := s.insertRowsOut(ctx, b, name, use, data, out)
@@ -542,7 +551,7 @@ func execTempInsertTail(ctx context.Context, b tds.Backend, s *tempStore, name s
 	return true, n, err
 }
 
-// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
+// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length and, for a binary column, of the type that goes in); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
 func castSource(ctx context.Context, s *tempStore, name string, cols []string, sel string) (string, []int) {
 	t, ok := s.get(name)
 	if !ok {
@@ -566,19 +575,17 @@ func castSource(ctx context.Context, s *tempStore, name string, cols []string, s
 		}
 	}
 	var raw []int
-	if !ansiWarnOffOf(ctx) {
-		for j, at := range target {
-			if _, _, ok := lengthBound(t.decls[at]); ok {
-				cells = append(cells, "src."+names[j])
-				raw = append(raw, at)
-			}
+	for j, at := range target {
+		if _, _, ok := lengthBound(t.decls[at]); ok || t.binaryTarget(at) != "" {
+			cells = append(cells, "src."+names[j])
+			raw = append(raw, at)
 		}
 	}
 	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")", raw
 }
 
-// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to, then the rows without those columns; the rows as they are where castSource added none.
-func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]any, error) {
+// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to (not under ANSI_WARNINGS OFF), then the rows without those columns; the rows as they are where castSource added none.
+func checkSourceRows(s *tempStore, name string, raw []int, data [][]any, off bool) ([][]any, error) {
 	t, ok := s.get(name)
 	if !ok || len(raw) == 0 {
 		return data, nil
@@ -586,6 +593,9 @@ func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]an
 	for i, row := range data {
 		keep := len(row) - len(raw)
 		for e, k := range raw {
+			if off {
+				continue
+			}
 			if err := t.truncation(k, row[keep+e]); err != nil {
 				return nil, err
 			}
@@ -759,6 +769,9 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	target := t.targets(cols)
 	if target == nil {
 		return false, 0, nil
+	}
+	if err := checkValueTypes(ctx, b, t, target, rows); err != nil {
+		return true, 0, err
 	}
 	if !ansiWarnOffOf(ctx) {
 		if err := checkValueLengths(ctx, b, t, target, rows); err != nil {

@@ -131,12 +131,10 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 		sel.WriteString(", " + v)
 	}
 	var raw []int
-	if !ansiWarnOffOf(ctx) {
-		for k, at := range targets {
-			if _, _, ok := lengthBound(declAt(t, at)); ok {
-				sel.WriteString(", (" + values[k] + ")")
-				raw = append(raw, k)
-			}
+	for k, at := range targets {
+		if _, _, ok := lengthBound(declAt(t, at)); ok || t.binaryTarget(at) != "" {
+			sel.WriteString(", (" + values[k] + ")")
+			raw = append(raw, k)
 		}
 	}
 	extra := 1 + len(list) + len(raw)
@@ -149,22 +147,32 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 	if m.Where != "" {
 		sel.WriteString(" WHERE " + m.Where)
 	}
+	bare := strings.Trim(qual, "[]\"")
+	var found []catalog.Column
+	var data [][]any
 	rs, err := selectQuery(withRowPos(ctx, name), b, sel.String())
-	if err != nil {
-		return true, 0, err
+	if err == nil {
+		found, data, err = materialize(rs)
 	}
-	found, data, err := materialize(rs)
 	if err != nil {
-		return true, 0, err
+		return true, 0, t.typesFirst(ctx, b, err, targets, values, bare)
+	}
+	for e, k := range raw {
+		if err := t.refuseForBinary(targets[k], found[1+len(targets)+e].Type); err != nil {
+			return true, 0, err
+		}
 	}
 	for _, row := range data {
 		for e, k := range raw {
+			if ansiWarnOffOf(ctx) {
+				break
+			}
 			if err := t.truncation(targets[k], row[1+len(targets)+e]); err != nil {
 				return true, 0, err
 			}
 		}
 	}
-	if err := t.refuseConstants(ctx, b, &m, targets, values, strings.Trim(qual, "[]\"")); err != nil {
+	if err := t.refuseConstants(ctx, b, &m, targets, values, bare); err != nil {
 		return true, 0, err
 	}
 	r := s.root()
