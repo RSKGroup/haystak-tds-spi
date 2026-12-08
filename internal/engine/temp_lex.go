@@ -167,7 +167,13 @@ func (p *lx) syntax() error {
 	return &numberedError{102, "Incorrect syntax near '" + p.written(t) + "'."}
 }
 
-func (p *lx) written(t tok) string { return p.src[t.at:t.end] }
+func (p *lx) written(t tok) string {
+	text := p.src[t.at:t.end]
+	if t.kind == 's' && len(text) >= 2 && text[0] == '\'' && text[len(text)-1] == '\'' {
+		return strings.ReplaceAll(text[1:len(text)-1], "''", "'")
+	}
+	return text
+}
 
 // text is the source between the start of token a and the end of token b-1.
 func (p *lx) text(a, b int) string {

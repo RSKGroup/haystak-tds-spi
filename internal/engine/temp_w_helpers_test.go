@@ -5,12 +5,15 @@ package engine_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/engine"
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
 )
 
 var (
@@ -81,6 +84,53 @@ func checkW(t *testing.T, cases []struct{ sql, want string }) {
 	t.Helper()
 	for _, c := range cases {
 		if got := wAnswer(t, c.sql); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}
+
+// wLevels is the number, class and state of each error of a batch as it goes out (number/class/state, joined with " "), or "ok" for a batch that runs.
+func wLevels(t *testing.T, sql string) string {
+	t.Helper()
+	sess := engine.NewSession(storedFixture(t, outerBareSetup...), "")
+	sess.StreamRows()
+	res, _, err := sess.ExecBatch(context.Background(), sql)
+	if err == nil {
+		for _, r := range res {
+			if r.Rows != nil {
+				for r.Rows.Next() {
+					if _, verr := r.Rows.Values(); verr != nil {
+						err = verr
+						break
+					}
+				}
+				if err == nil {
+					err = r.Rows.Err()
+				}
+				_ = r.Rows.Close()
+			}
+		}
+	}
+	if err == nil {
+		return "ok"
+	}
+	var parts []string
+	for _, e := range exec.SplitErrors(err) {
+		var num interface{ SQLNumber() int }
+		n := 0
+		if errors.As(e, &num) {
+			n = num.SQLNumber()
+		}
+		class, state := sqlerr.ClassState(e, n, e.Error())
+		parts = append(parts, fmt.Sprintf("%d/%d/%d", n, class, state))
+	}
+	return strings.Join(parts, " ")
+}
+
+func checkLevels(t *testing.T, cases []struct{ sql, want string }) {
+	t.Helper()
+	for _, c := range cases {
+		if got := wLevels(t, c.sql); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
 		}
 	}

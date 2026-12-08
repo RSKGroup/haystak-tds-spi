@@ -1110,6 +1110,9 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		}
 		return tds.SelectItem{Column: table + ".*", Alias: leadAlias}, nil
 	}
+	if p.nest == 0 && strings.EqualFold(t.text, "IDENTITY") {
+		return p.identityItem(leadAlias)
+	}
 	if t.kind == tIdent && isAggName(t.text) && p.peekN(1).kind == tLParen && !p.aggIsOperand() {
 		fn := aggOf(t.text)
 		p.next()
@@ -1837,8 +1840,39 @@ func (p *parser) datePartCall(name string) (*tds.ValueExpr, error) {
 	return &tds.ValueExpr{Kind: tds.ValFunc, Func: name, Args: args}, nil
 }
 
-// funcCall parses NAME(args), including reserved-keyword names like LEFT/RIGHT.
+// identityItem reads IDENTITY(...) at the head of a select item of the statement's own SELECT: SQL Server reads it only there, wants an alias after it (a syntax error at the next token otherwise), and refuses it unless the SELECT has an INTO clause (Msg 177).
+func (p *parser) identityItem(leadAlias string) (tds.SelectItem, error) {
+	p.next()
+	if p.peek().kind != tLParen {
+		return tds.SelectItem{}, p.syntaxNear()
+	}
+	for depth := 0; ; {
+		switch next := p.peek(); {
+		case next.kind == tLParen:
+			depth++
+		case next.kind == tRParen:
+			depth--
+		case next.kind == tEOF || !next.quoted && next.kind != tString && strings.EqualFold(next.text, "FROM"):
+			return tds.SelectItem{}, p.syntaxNear()
+		}
+		p.next()
+		if depth == 0 {
+			break
+		}
+	}
+	alias := aliasOr(leadAlias, p.optAlias())
+	if alias == "" {
+		return tds.SelectItem{}, p.syntaxNear()
+	}
+	p.holdBindErr(&sqlError{177, "The IDENTITY function can only be used when the SELECT statement has an INTO clause."})
+	return tds.SelectItem{Expr: &tds.ValueExpr{Kind: tds.ValLit}, Alias: alias}, nil
+}
+
+// funcCall parses NAME(args), including reserved-keyword names like LEFT/RIGHT; IDENTITY is no function of an expression, so SQL Server reads it as the keyword it is.
 func (p *parser) funcCall(name string) (*tds.ValueExpr, error) {
+	if strings.EqualFold(name, "IDENTITY") {
+		return nil, p.syntaxNear()
+	}
 	p.callName = p.next().text
 	return p.funcArgs(name)
 }
