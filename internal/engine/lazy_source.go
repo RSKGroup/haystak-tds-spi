@@ -505,9 +505,9 @@ func pushedArms(sub *tds.Query, f sourceFilter) *tds.Query {
 	return head
 }
 
-// plainArm is whether a, an arm of a union, is a select that takes a filter on its columns before it answers them: no distinct rows, join, limit, order, aggregate or window.
+// plainArm is whether a, an arm of a union, is a select that takes a filter on its columns before it answers them: no join, limit, order, aggregate or window. A filter on the columns a DISTINCT arm answers keeps the same rows before and after the distinct.
 func plainArm(a *tds.Query) bool {
-	if a.Distinct || len(a.Joins) > 0 || a.Pivot != nil || a.Unpivot != nil || a.Limit != 0 || a.LimitTop || a.Offset != 0 || len(a.OrderBy) > 0 || exec.IsAggregate(a) {
+	if len(a.Joins) > 0 || a.Pivot != nil || a.Unpivot != nil || a.Limit != 0 || a.LimitTop || a.Offset != 0 || len(a.OrderBy) > 0 || exec.IsAggregate(a) {
 		return false
 	}
 	for _, it := range a.Select {
