@@ -30,7 +30,13 @@ func Query(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
 
 // Exec runs a batch and returns the last result set, or rows-affected (>=0) for a write/DDL.
 func Exec(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
+	return execMode(ctx, b, sql, false)
+}
+
+// execMode is Exec, answering the rows before the one that fails when stream is set.
+func execMode(ctx context.Context, b tds.Backend, sql string, stream bool) (tds.Rows, int64, error) {
 	s := NewSession(b, currentDB(ctx))
+	s.stream = stream
 	s.ansiWarnOff, _ = ctx.Value(arithKey{}).(bool) // a statement run for another carries its session's setting
 	rs, aff, _, err := s.Exec(ctx, sql)
 	return rs, aff, err
@@ -180,7 +186,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, affected, err
 	}
 	db := currentDB(ctx)
-	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx)); handled {
+	if rs, handled, err := probe(sql, db, currentSPID(ctx), rowCountReader(ctx), lastErrorReader(ctx)); handled {
 		return rs, -1, err
 	}
 	if rs, handled, err := execProc(ctx, b, sql); handled {
@@ -834,6 +840,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
 	env.RowCount = rowCountReader(ctx)
+	env.LastError = lastErrorReader(ctx)
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -2118,7 +2125,7 @@ func hasTopLevelComma(s string) bool {
 	return false
 }
 
-func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, error) {
+func probe(sql, db string, spid int, rowCount, lastErr func() int64) (tds.Rows, bool, error) {
 	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
 	u = strings.ToUpper(strings.TrimSpace(u))
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
@@ -2134,7 +2141,7 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 	if i := strings.Index(e, " AS "); i >= 0 {
 		e = strings.TrimSpace(e[:i])
 	}
-	val, ok := probeValue(e, db, spid, rowCount)
+	val, ok := probeValue(e, db, spid, rowCount, lastErr)
 	if !ok {
 		return nil, false, nil
 	}
@@ -2151,7 +2158,7 @@ func probe(sql, db string, spid int, rowCount func() int64) (tds.Rows, bool, err
 
 // probeValue answers a bare-SELECT scalar (e.g. `SELECT @@VERSION`). The current-database ones resolve
 // here; every other recognized scalar sources its value from the funcs registry (its family file).
-func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
+func probeValue(e, db string, spid int, rowCount, lastErr func() int64) (any, bool) {
 	if db == "" {
 		db = "master"
 	}
@@ -2165,6 +2172,10 @@ func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
 	case "@@ROWCOUNT":
 		if rowCount != nil {
 			return rowCount(), true
+		}
+	case "@@ERROR":
+		if lastErr != nil {
+			return lastErr(), true
 		}
 	}
 	name, args := probeCall(e)

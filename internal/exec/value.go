@@ -812,6 +812,9 @@ func evalFunc(name string, a []any, env *Env) any {
 	if name == "@@ROWCOUNT" && env != nil && env.RowCount != nil {
 		return env.RowCount()
 	}
+	if name == "@@ERROR" && env != nil && env.LastError != nil {
+		return env.LastError()
+	}
 	if name == "OBJECT_ID" && env != nil && env.ObjectID != nil {
 		return objectIDOf(a, env.ObjectID)
 	}

@@ -97,15 +97,23 @@ type ErrorToken struct {
 
 // BuildRowsThenErrors is a result set whose rows SQL Server sent before it raised the errors: COLMETADATA, the ROWs, an ERROR token for each error, and a DONE(error) that counts the rows.
 func BuildRowsThenErrors(cols []catalog.Column, rows [][]any, errs []ErrorToken) []byte {
+	return BuildRowsThenErrorsMore(cols, rows, errs, false)
+}
+
+// BuildRowsThenErrorsMore is BuildRowsThenErrors for a statement the batch goes on after: its DONE says more follows.
+func BuildRowsThenErrorsMore(cols []catalog.Column, rows [][]any, errs []ErrorToken, more bool) []byte {
 	out := BuildResultSet(cols, rows, true)
 	out = out[:len(out)-13]
 	out = append(out, BuildErrors(errs)...)
 	out = out[:len(out)-13]
-	return append(out, done(DoneFinal|0x0002|DoneCount, 0, uint64(len(rows)))...)
+	return append(out, done(doneStatus(more)|0x0002|DoneCount, 0, uint64(len(rows)))...)
 }
 
 // BuildErrors is one ERROR token for each error, in order, and a DONE(error) after the last: SQL Server sends two errors for some statements (a position outside a UNION's select list is Msg 108 and then Msg 104).
-func BuildErrors(errs []ErrorToken) []byte {
+func BuildErrors(errs []ErrorToken) []byte { return BuildErrorsMore(errs, false) }
+
+// BuildErrorsMore is BuildErrors for a statement the batch goes on after: its DONE says more follows.
+func BuildErrorsMore(errs []ErrorToken, more bool) []byte {
 	var out []byte
 	for _, e := range errs {
 		var data []byte
@@ -122,7 +130,7 @@ func BuildErrors(errs []ErrorToken) []byte {
 		data = append(data, 0, 0, 0, 0)             // line number
 		out = append(out, mkToken(tokenError, data)...)
 	}
-	return append(out, done(DoneFinal|0x0002, 0, 0)...)
+	return append(out, done(doneStatus(more)|0x0002, 0, 0)...)
 }
 
 // InfoToken is one informational message SQL Server sends between the result sets of a batch: a PRINT, or an error of severity 10 or less. A State of 0 is state 1.

@@ -13,6 +13,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/procedures/control"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 )
@@ -56,6 +57,7 @@ type Session struct {
 	rows        rowCounter
 	home        string     // the database the session was made with, which a reset returns it to
 	temp        *tempStore // the #temp tables of the connection, made with the first batch
+	state       *sessState // XACT_ABORT and @@ERROR, shared with the batches nested in it
 	mu          sync.Mutex // one batch at a time runs on a session
 }
 
@@ -87,7 +89,7 @@ func (s *Session) Reset() {
 	s.db, s.rowCount = s.home, 0
 	s.fmtOnly, s.arithAbort, s.ansiWarnOff, s.noCount = false, false, false, false
 	s.rows.n.Store(0)
-	s.temp = nil
+	s.temp, s.state = nil, nil
 }
 
 // batchContext puts the connection's #temp tables in ctx for the batch that is about to run, and clears the table variables the last batch left; a batch nested in another finds its caller's already there.
@@ -100,13 +102,17 @@ func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
 		s.temp = newTempStore(nil)
 	}
 	s.temp.forgetVariables()
-	return context.WithValue(ctx, tempStoreKey{}, s.temp), true
+	if s.state == nil {
+		s.state = &sessState{}
+	}
+	return context.WithValue(context.WithValue(ctx, tempStoreKey{}, s.temp), sessStateKey{}, s.state), true
 }
 
 type Result struct {
 	Rows     tds.Rows
 	Affected int64
 	Info     *Info // a message the client reads between the result sets, with no rows of its own
+	Err      error // the error of a statement that ended with the batch going on: the client reads it in its place among the result sets
 }
 
 // Info is an informational message of a statement (a PRINT, or an error of severity 10 or less).
@@ -131,6 +137,14 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 	for len(res) > 0 && res[len(res)-1].Info != nil { // a message is no result set
 		res = res[:len(res)-1]
 	}
+	if err == nil {
+		for _, r := range res {
+			if r.Err != nil { // the statement failed and the batch went on: its caller reads the error
+				err = r.Err
+				break
+			}
+		}
+	}
 	if err != nil || len(res) == 0 {
 		return nil, -1, envDB, err
 	}
@@ -138,6 +152,7 @@ func (s *Session) Exec(ctx context.Context, sql string) (tds.Rows, int64, string
 	return last.Rows, last.Affected, envDB, nil
 }
 
+// ExecBatch runs a batch and answers each result set in order, the error of a statement that ended with the batch going on in its place; an error that ended the batch comes back as err, with the result sets before it.
 func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, error) {
 	ctx, top := s.batchContext(ctx)
 	if top {
@@ -147,38 +162,43 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
-		if err != nil {
-			return nil, "", err
-		}
 		res := make([]Result, len(rows))
 		for i, r := range rows {
-			if s.fmtOnly && r != nil {
-				r = &limitRows{Rows: r}
+			res[i] = resultOf(r)
+			if s.fmtOnly && r != nil && res[i].Rows != nil {
+				res[i].Rows = &limitRows{Rows: r}
 			}
-			res[i] = Result{Rows: r, Affected: -1}
 		}
 		envDB := "" // a control-flow batch that ran USE [db] must still report the context change
 		if s.db != dbBefore {
 			envDB = s.db
 		}
-		return res, envDB, nil
+		if err != nil {
+			setLastError(ctx, err)
+		}
+		res, err = endedBy(res, err)
+		return res, envDB, err
 	}
 	sql, err := batch.Resolve(sql) // bind + substitute DECLARE/SET @var batch variables
 	if err != nil {
+		setLastError(ctx, err)
 		return nil, "", err
 	}
 	var res []Result
 	envDB := ""
-	for _, stmt := range batch.Split(sql) { // a ';' inside a comment, string or [name] does not split
+	stmts := batch.Split(sql) // a ';' inside a comment, string or [name] does not split
+	for at, stmt := range stmts {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}
 		if db, ok := parseUse(stmt); ok {
 			s.db, envDB = db, db
 			resetRowCount(ctx)
+			setLastError(ctx, nil)
 			continue
 		}
 		if s.setOption(ctx, stmt) {
+			setLastError(ctx, nil)
 			continue
 		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
@@ -189,38 +209,116 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		}
 		rs, aff, err := queryOne(sctx, s.b, stmt)
 		if err != nil {
-			return nil, envDB, err
+			if compileFailed(err, stmt, stmts[:at]) {
+				res = nil // SQL Server found it before it ran anything, so no result set of the batch was sent
+			}
+			if rs != nil { // the sets a call sent before it failed
+				res, _ = s.sets(ctx, res, rs)
+			}
+			if !statementFailed(ctx, err) {
+				return res, envDB, err
+			}
+			res = append(res, Result{Affected: -1, Err: err})
+			continue
 		}
+		setLastError(ctx, nil)
 		countRows(sctx, aff, rs)
 		if rs != nil {
-			failed := false
-			for _, set := range setsOf(rs) {
-				if m, ok := set.(infoRows); ok {
-					if !s.fmtOnly {
-						res = append(res, Result{Affected: -1, Info: &m.info})
-					}
-					continue
-				}
-				if s.rowCount > 0 {
-					set = exec.CapStreamed(set, s.rowCount)
-				}
-				failed = failed || exec.Pending(set) != nil
-				if s.rowCount > 0 {
-					set = &limitRows{Rows: set, n: s.rowCount}
-				}
-				if s.fmtOnly {
-					set = &limitRows{Rows: set}
-				}
-				res = append(res, Result{Rows: set, Affected: -1})
-			}
-			if failed {
+			var stop bool
+			if res, stop = s.sets(ctx, res, rs); stop {
 				break
 			}
 		} else if aff >= 0 && !s.noCount {
 			res = append(res, Result{Affected: aff})
 		}
 	}
-	return res, envDB, nil
+	res, err = endedBy(res, nil)
+	return res, envDB, err
+}
+
+// endedBy is the batch's error when the last thing it answered was a statement's error: nothing ran after it, so it ended the batch as it ended the statement.
+func endedBy(res []Result, err error) ([]Result, error) {
+	if err == nil && len(res) > 0 {
+		if last := res[len(res)-1]; last.Err != nil && last.Rows == nil && last.Info == nil {
+			return res[:len(res)-1], last.Err
+		}
+	}
+	return res, err
+}
+
+// sets adds the result sets of a statement to the batch's results, and reports whether the batch ends with the last of them: one that fails on a row and does not go on.
+func (s *Session) sets(ctx context.Context, res []Result, rs tds.Rows) ([]Result, bool) {
+	stop := false
+	for _, set := range setsOf(rs) {
+		if m, ok := set.(infoRows); ok {
+			if !s.fmtOnly {
+				res = append(res, Result{Affected: -1, Info: &m.info})
+			}
+			continue
+		}
+		if m, ok := set.(errRows); ok {
+			res = append(res, Result{Affected: -1, Err: m.err})
+			continue
+		}
+		if s.rowCount > 0 {
+			set = exec.CapStreamed(set, s.rowCount)
+		}
+		if p := exec.Pending(set); p != nil && !statementFailed(ctx, p) {
+			stop = true
+		}
+		if s.rowCount > 0 {
+			set = &limitRows{Rows: set, n: s.rowCount}
+		}
+		if s.fmtOnly {
+			set = &limitRows{Rows: set}
+		}
+		res = append(res, Result{Rows: set, Affected: -1})
+	}
+	return res, stop
+}
+
+// resultOf is the result a set of a control-flow batch stands for: a message and the error of a statement have their own place among the result sets.
+func resultOf(r tds.Rows) Result {
+	switch m := r.(type) {
+	case infoRows:
+		return Result{Affected: -1, Info: &m.info}
+	case errRows:
+		return Result{Affected: -1, Err: m.err}
+	}
+	return Result{Rows: r, Affected: -1}
+}
+
+// compileFailed is whether SQL Server finds err while it reads the batch, before the first statement runs, so that no result set of the batch was sent: an error of class 15, one that binds a name or a type, and a column or a count of values that a table the batch did not make does not have. The text of an EXEC is read when it runs.
+func compileFailed(err error, stmt string, before []string) bool {
+	if lead := leadKeyword(stmt); lead == "EXEC" || lead == "EXECUTE" {
+		return false
+	}
+	if sqlerr.Compile(err) {
+		return true
+	}
+	if n := errorNumber(err); n == 207 || n == 213 {
+		for _, st := range before {
+			if makesNames(st) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// makesNames is whether a statement can make a table or a name that a later statement of the batch reads: SQL Server reads such a later statement when it gets there.
+func makesNames(stmt string) bool {
+	switch leadKeyword(stmt) {
+	case "CREATE", "ALTER", "DROP", "EXEC", "EXECUTE":
+		return true
+	case "SELECT", "WITH":
+		_, _, into := batch.SelectInto(stmt)
+		return into
+	case "DECLARE":
+		return strings.Contains(strings.ToUpper(stmt), " TABLE")
+	}
+	return false
 }
 
 // setOption applies a session setting that is not a variable (`SET ROWCOUNT n`, `SET FMTONLY`, `SET ARITHABORT`, `SET ANSI_WARNINGS`, `SET NOCOUNT`) and reports whether the statement was one; SQL Server leaves @@ROWCOUNT 0 after each, and after USE.
@@ -229,7 +327,7 @@ func (s *Session) setOption(ctx context.Context, sql string) bool {
 		s.rowCount = n
 	} else if on, ok := parseFmtOnly(sql); ok {
 		s.fmtOnly = on
-	} else if !s.setArith(sql) {
+	} else if !s.setArith(ctx, sql) {
 		return false
 	}
 	resetRowCount(ctx)
@@ -241,8 +339,8 @@ type arithKey struct{}
 // arithNull is whether a divide by zero or an overflow is NULL in this session, as SQL Server answers it with ARITHABORT and ANSI_WARNINGS both OFF.
 func (s *Session) arithNull() bool { return !s.arithAbort && s.ansiWarnOff }
 
-// setArith applies a `SET ARITHABORT`, `SET ANSI_WARNINGS` or `SET NOCOUNT` ON or OFF statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
-func (s *Session) setArith(sql string) bool {
+// setArith applies a `SET ARITHABORT`, `SET ANSI_WARNINGS`, `SET NOCOUNT` or `SET XACT_ABORT` ON or OFF statement (alone or in a list: `SET ARITHABORT, ANSI_WARNINGS OFF`) and reports whether it was one.
+func (s *Session) setArith(ctx context.Context, sql string) bool {
 	f := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
 	if len(f) < 3 || !strings.EqualFold(f[0], "SET") {
 		return false
@@ -260,6 +358,11 @@ func (s *Session) setArith(sql string) bool {
 			s.ansiWarnOff, found = !on, true
 		case "NOCOUNT":
 			s.noCount, found = on, true
+		case "XACT_ABORT":
+			if st := stateFrom(ctx); st != nil {
+				st.abort.Store(on)
+			}
+			found = true
 		}
 	}
 	return found

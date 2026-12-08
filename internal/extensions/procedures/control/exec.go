@@ -37,6 +37,33 @@ type state struct {
 	results []tds.Rows
 }
 
+type tryKey struct{}
+
+// InTry is whether ctx belongs to the body of a TRY block, whose errors the block catches whatever they would do to the batch outside it.
+func InTry(ctx context.Context) bool {
+	in, _ := ctx.Value(tryKey{}).(bool)
+	return in
+}
+
+// failureRunner is a runner that says whether the batch goes on after a statement's error (one that ends only its statement), and answers the place the error takes among the result sets.
+type failureRunner interface {
+	StatementFailed(ctx context.Context, err error) (tds.Rows, bool)
+}
+
+// failed ends a statement that raised err: where the runner says the batch goes on, the error becomes the statement's result and the next statement runs, else the error ends the batch.
+func (st *state) failed(ctx context.Context, run routines.Runner, err error) error {
+	if err == nil {
+		return nil
+	}
+	if f, ok := run.(failureRunner); ok {
+		if rows, goOn := f.StatementFailed(ctx, err); goOn {
+			st.results = append(st.results, rows)
+			return nil
+		}
+	}
+	return err
+}
+
 type scope struct {
 	vars  map[string]string // @name -> SQL-literal value
 	types map[string]string // @name -> declared type, so SET fits the value as DECLARE does
@@ -100,10 +127,10 @@ func readDone(ctx context.Context, run routines.Runner) {
 	}
 }
 
-// takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT.
+// takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT or @@ERROR.
 func takesRowCount(toks []tok, from int) bool {
 	for j := from + 1; j+1 < len(toks) && toks[j].kind != tSemi; j++ {
-		if toks[j].text == "=" && strings.EqualFold(toks[j+1].text, "@@ROWCOUNT") {
+		if toks[j].text == "=" && (strings.EqualFold(toks[j+1].text, "@@ROWCOUNT") || strings.EqualFold(toks[j+1].text, "@@ERROR")) {
 			return true
 		}
 	}
@@ -126,7 +153,7 @@ func RunAll(ctx context.Context, sql string, run routines.Runner) ([]tds.Rows, e
 	sc := &scope{vars: map[string]string{}, types: map[string]string{}}
 	st := &state{}
 	if err := execStmt(ctx, blk, sc, run, st); err != nil {
-		return nil, err
+		return st.results, err
 	}
 	return st.results, nil
 }
@@ -144,16 +171,15 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		}
 	case *Raw:
 		if handled, err := trySelectAssign(ctx, n.SQL, sc, run); err != nil || handled {
-			return err
+			return st.failed(ctx, run, err)
 		}
 		all, err := run.ExecAll(ctx, subst(n.SQL, sc))
-		if err != nil {
-			return err
-		}
 		st.results = append(st.results, all...)
+		return st.failed(ctx, run, err)
 	case *Waitfor:
 		return execWaitfor(ctx, n)
 	case *Declare:
+		var failed error
 		for _, v := range n.Vars {
 			if cols, ok := batch.TableColumns(v.typ); ok {
 				sc.vars[v.name] = batch.TableName(v.name)
@@ -162,26 +188,31 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 				}
 				continue
 			}
-			lit := nullLiteralForType(v.typ) // typed NULL so columns built from the (unset) var keep their SQL type
+			sc.vars[v.name] = nullLiteralForType(v.typ) // typed NULL so columns built from the (unset) var keep their SQL type
 			sc.types[v.name] = v.typ
-			if v.init != "" {
+			if v.init != "" && failed == nil { // after a failed value the rest of the statement is declared, with no value
 				l, err := evalLit(ctx, run, declaredExpr(v.init, v.typ), sc)
-				if err != nil {
-					return err
+				if err != nil { // the variable is declared all the same, NULL
+					if failed == nil {
+						failed = err
+					}
+					continue
 				}
-				lit = l
+				sc.vars[v.name] = l
 			}
-			sc.vars[v.name] = lit
+		}
+		if failed != nil {
+			return st.failed(ctx, run, failed)
 		}
 	case *Set:
 		lit, err := evalLit(ctx, run, declaredExpr(n.Expr, sc.types[n.Name]), sc)
 		if err != nil {
-			return err
+			return st.failed(ctx, run, err)
 		}
 		sc.vars[n.Name] = lit
 	case *Print:
 		if _, err := evalScalar(ctx, run, n.Expr, sc); err != nil { // evaluated; the message is not surfaced
-			return err
+			return st.failed(ctx, run, err)
 		}
 		readDone(ctx, run)
 	case *Return:
@@ -192,8 +223,10 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		st.flow = flowContinue
 	case *If:
 		b, err := evalBool(ctx, run, n.Cond, sc)
-		if err != nil {
-			return err
+		if err != nil { // a condition that raised an error is not true: the ELSE runs where the batch goes on
+			if err = st.failed(ctx, run, err); err != nil {
+				return err
+			}
 		}
 		if b {
 			return execStmt(ctx, n.Then, sc, run, st)
@@ -208,7 +241,9 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 			}
 			b, err := evalBool(ctx, run, n.Cond, sc)
 			if err != nil {
-				return err
+				if err = st.failed(ctx, run, err); err != nil {
+					return err
+				}
 			}
 			if !b {
 				break
@@ -227,10 +262,8 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 			}
 		}
 	case *Try:
-		mark := len(st.results)
-		if err := execStmt(ctx, n.Body, sc, run, st); err != nil {
+		if err := execStmt(context.WithValue(ctx, tryKey{}, true), n.Body, sc, run, st); err != nil {
 			st.flow = flowNone
-			st.results = st.results[:mark]
 			catchCtx := tds.WithError(ctx, errorInfoOf(err))
 			return execStmt(catchCtx, n.Catch, sc, run, st)
 		}
@@ -238,7 +271,7 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		args := strings.TrimSpace(n.Args)
 		if args == "" { // bare THROW: re-raise the current error (valid only inside a CATCH)
 			if cur := tds.ErrorFromContext(ctx); cur != nil {
-				return &ctrlError{cur}
+				return &ctrlError{info: cur}
 			}
 			return fmt.Errorf("control: THROW with no arguments is only valid in a CATCH block")
 		}
@@ -263,7 +296,7 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 				info.State = v
 			}
 		}
-		return &ctrlError{info}
+		return &ctrlError{info: info}
 	case *Raiserror:
 		inner := strings.TrimSpace(n.Args)
 		inner = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(inner, "("), ")"))
@@ -289,18 +322,30 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		if info.Severity < 11 { // severities below 11 are informational, like PRINT
 			return nil
 		}
-		return &ctrlError{info}
+		return st.failed(ctx, run, &ctrlError{info: info, raised: true})
 	}
 	return nil
 }
 
-type ctrlError struct{ info *tds.ErrorInfo }
+type ctrlError struct {
+	info   *tds.ErrorInfo
+	raised bool // a RAISERROR: it ends its statement, and SET XACT_ABORT leaves it alone
+}
 
 func (e *ctrlError) Error() string { return e.info.Message }
 
 func (e *ctrlError) SQLNumber() int  { return int(e.info.Number) }
 func (e *ctrlError) SQLState() uint8 { return uint8(e.info.State) }
 func (e *ctrlError) SQLClass() uint8 { return uint8(e.info.Severity) }
+func (e *ctrlError) Raised() bool    { return e.raised }
+
+// SQLFate is what the error does to its batch: a RAISERROR ends its statement, a THROW the batch.
+func (e *ctrlError) SQLFate() sqlerr.Fate {
+	if e.raised {
+		return sqlerr.Statement
+	}
+	return sqlerr.Batch
+}
 
 func errorInfoOf(err error) *tds.ErrorInfo {
 	if ce, ok := err.(*ctrlError); ok {

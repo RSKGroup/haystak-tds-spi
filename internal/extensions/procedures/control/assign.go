@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
+	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
 // Deferred (documented): DECLARE @t TABLE needs a Scanner+Writer overlay backend that presents the table
@@ -46,25 +47,39 @@ func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Ru
 	if tail != "" {
 		q += " " + tail
 	}
-	rows, err := run.Exec(ctx, subst(q, sc))
+	exec := run.Exec
+	if pr, ok := run.(partialRunner); ok {
+		exec = pr.ExecPartial
+	}
+	rows, err := exec(ctx, subst(q, sc))
 	if err != nil || rows == nil {
 		return true, err
 	}
 	defer rows.Close()
 	var last []any
+	var failed error
 	for rows.Next() {
 		v, err := rows.Values()
 		if err != nil {
-			return true, err
+			failed = err
+			break
 		}
 		last = v
 	}
-	for i, a := range asgs {
+	if failed == nil {
+		failed = rows.Err()
+	}
+	for i, a := range asgs { // the rows read before one that fails have set the variables
 		if i < len(last) {
 			sc.vars[a.name] = litOf(last[i])
 		}
 	}
-	return true, nil
+	return true, failed
+}
+
+// partialRunner is a runner that reads a query row by row, so that a variable takes the rows before the one that fails.
+type partialRunner interface {
+	ExecPartial(ctx context.Context, sql string) (tds.Rows, error)
 }
 
 // splitSelectFrom splits a select body into its select list and the FROM-onward tail at paren depth 0.

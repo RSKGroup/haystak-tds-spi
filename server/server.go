@@ -305,13 +305,11 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	results, envDB, err := sess.ExecBatch(qctx, sql)
 	if err != nil {
 		s.logf("query error: %v", err)
-		_ = s.send(conn, answer(errorResponse(err)))
-		return true
 	}
-	resp, err := buildResponse(results, envDB)
-	if err != nil {
-		s.logf("response error: %v", err)
-		_ = s.send(conn, answer(errorResponse(err)))
+	resp, rerr := buildBatchResponse(results, envDB, err)
+	if rerr != nil { // a set failed as it was read: the sets before it go out, then its error
+		s.logf("response error: %v", rerr)
+		_ = s.send(conn, answer(append(resp, errorResponse(rerr)...)))
 		return true
 	}
 	return s.send(conn, answer(resp)) == nil
@@ -319,19 +317,28 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 
 // buildResponse renders every result set in order (DONE_MORE between them), led by an ENVCHANGE on USE.
 func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
+	return buildBatchResponse(results, envDB, nil)
+}
+
+// buildBatchResponse is buildResponse for a batch an error ended: it follows the result sets before it, and the error of a statement the batch went on after takes its place among them; a set that fails as it is read comes back as the error with the bytes before it.
+func buildBatchResponse(results []engine.Result, envDB string, final error) ([]byte, error) {
 	var out []byte
 	if envDB != "" {
 		out = wire.EnvChangeDatabase(envDB)
 	}
-	if len(results) == 0 {
+	if len(results) == 0 && final == nil {
 		return append(out, wire.EmptyDone()...), nil
 	}
 	endsInMessage := false
 	for i, r := range results {
-		more := i < len(results)-1
+		more := i < len(results)-1 || final != nil
 		endsInMessage = r.Info != nil
 		if r.Info != nil {
 			out = append(out, wire.BuildInfo(wire.InfoToken{Number: uint32(r.Info.Number), Msg: r.Info.Message, Class: r.Info.Class, State: r.Info.State})...)
+			continue
+		}
+		if r.Err != nil {
+			out = append(out, wire.BuildErrorsMore(errorTokens(r.Err), more)...)
 			continue
 		}
 		if r.Rows == nil {
@@ -348,19 +355,23 @@ func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
 			v, err := r.Rows.Values()
 			if err != nil {
 				r.Rows.Close()
-				return nil, err
+				return out, err
 			}
 			data = append(data, v)
 		}
 		err := r.Rows.Err()
 		r.Rows.Close()
 		if err != nil && exec.IsAfterRows(err) {
-			return append(out, wire.BuildRowsThenErrors(cols, data, errorTokens(err))...), nil
+			out = append(out, wire.BuildRowsThenErrorsMore(cols, data, errorTokens(err), more)...)
+			continue
 		}
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		out = append(out, wire.BuildResultSet(cols, data, more)...)
+	}
+	if final != nil {
+		return append(out, errorResponse(final)...), nil
 	}
 	if endsInMessage {
 		out = append(out, wire.EmptyDone()...) // the DONE that closes the batch follows a message

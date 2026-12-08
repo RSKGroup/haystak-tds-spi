@@ -9,6 +9,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/procedures"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/views"
+	"github.com/RSKGroup/haystak-tds-spi/internal/sqlerr"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
@@ -22,6 +23,15 @@ type engineRunner struct {
 }
 
 func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
+	return r.exec(ctx, sql, false)
+}
+
+// ExecPartial is Exec for a query read row by row: the rows before the one that fails come out, and then its error.
+func (r engineRunner) ExecPartial(ctx context.Context, sql string) (tds.Rows, error) {
+	return r.exec(ctx, sql, true)
+}
+
+func (r engineRunner) exec(ctx context.Context, sql string, stream bool) (tds.Rows, error) {
 	if r.sess != nil {
 		if db, ok := parseUse(sql); ok {
 			r.sess.db = db
@@ -34,7 +44,7 @@ func (r engineRunner) Exec(ctx context.Context, sql string) (tds.Rows, error) {
 		ctx = WithDatabase(ctx, r.sess.db) // run against the live session db, not the batch-entry snapshot
 		ctx = context.WithValue(ctx, arithKey{}, r.sess.arithNull())
 	}
-	rows, _, err := Exec(ctx, r.b, sql)
+	rows, _, err := execMode(ctx, r.b, sql, stream)
 	return rows, err
 }
 
@@ -63,16 +73,40 @@ func (r engineRunner) ExecAll(ctx context.Context, sql string) ([]tds.Rows, erro
 		inheritArith(ns, ctx)
 	}
 	res, _, err := ns.ExecBatch(ctx, sql)
-	if err != nil {
-		return nil, err
+	return setsOfResults(res), err
+}
+
+// StatementFailed is whether the batch goes on after a statement of a control-flow batch raised err, and the place the error takes among its result sets.
+func (r engineRunner) StatementFailed(ctx context.Context, err error) (tds.Rows, bool) {
+	if !statementFailed(ctx, err) {
+		return nil, false
 	}
+	return errRows{err}, true
+}
+
+// setsOfResults is the result sets a nested batch answered with, for the statement that ran it: the error of a statement the batch went on after keeps its place.
+func setsOfResults(res []Result) []tds.Rows {
 	var sets []tds.Rows
 	for _, x := range res {
-		if x.Rows != nil {
+		switch {
+		case x.Rows != nil:
 			sets = append(sets, x.Rows)
+		case x.Err != nil:
+			sets = append(sets, errRows{x.Err})
 		}
 	}
-	return sets, nil
+	return sets
+}
+
+// nestedFailed is what the statement that ran a nested call (the text of an EXEC, a procedure) does with the error that ended the call: a name that is not found, or text that does not parse, ends that call only, so the statement's caller goes on, where SET XACT_ABORT is OFF (text that does not parse goes on either way).
+func nestedFailed(ctx context.Context, sets []tds.Rows, err error) ([]tds.Rows, error) {
+	if err != nil && sqlerr.Scope(err) {
+		if st := stateFrom(ctx); st == nil || !st.abort.Load() || sqlerr.Parse(err) {
+			setLastError(ctx, err)
+			return append(sets, errRows{err}), nil
+		}
+	}
+	return sets, err
 }
 
 func (r engineRunner) RunQuery(ctx context.Context, q *tds.Query) (tds.Rows, error) {
@@ -195,7 +229,10 @@ func execStoredProc(ctx context.Context, b tds.Backend, name string, args []proc
 	for i, a := range args {
 		ra[i] = routines.Arg{Name: a.name, Val: a.val}
 	}
-	return procedures.ExecProc(withScope(ctx), store, engineRunner{b: b}, name, ra)
+	restore := keepAbort(ctx)
+	sets, found, err := procedures.ExecProc(withScope(ctx), store, engineRunner{b: b}, name, ra)
+	sets, err = nestedFailed(ctx, sets, err)
+	return sets, found, restore(err)
 }
 
 // multiRows is the several result sets one statement sends (a stored procedure's); the cursor it carries is the last set, as a batch's last result is the one Exec answers.

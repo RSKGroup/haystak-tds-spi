@@ -502,6 +502,7 @@ type Env struct {
 	CurrentDB  string
 	SPID       int            // @@SPID; 0 = no session
 	RowCount   func() int64   // @@ROWCOUNT: the rows the session's last statement affected or sent; nil = 0
+	LastError  func() int64   // @@ERROR: the number of the error of the session's last statement, 0 when it ran clean; nil = 0
 	Error      *tds.ErrorInfo // the caught error inside a CATCH block (nil otherwise), for ERROR_*
 
 	colType   func(string) (types.Type, bool)             // the declared type of a source column, for CAST's default text
