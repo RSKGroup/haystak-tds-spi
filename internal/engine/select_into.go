@@ -99,10 +99,11 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		def.cols = append(def.cols, catalog.Column{Name: c.Name, Type: typ, Identity: i == numbered})
 		def.decls = append(def.decls, castable(declOf(typ)))
 		def.seed = append(def.seed, 1)
+		def.origin = append(def.origin, 1)
 		def.step = append(def.step, 1)
 		if i == numbered {
 			def.cols[i].Type.Nullable = false
-			def.seed[i], def.step[i] = next, ident.incr
+			def.seed[i], def.step[i], def.origin[i] = next, ident.incr, ident.seed
 			for r := range data {
 				data[r][i] = numbers[r]
 			}

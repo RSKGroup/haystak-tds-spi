@@ -27,6 +27,7 @@ type tempTable struct {
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
 	next  []int64  // the value the next row takes in each identity column
 	step  []int64  // the increment of each identity column
+	seed  []int64  // the value the first row of each identity column takes, which TRUNCATE TABLE goes back to
 	// computed is the expression of each computed column, "" for the others; nil for a table with none.
 	computed []string
 	rows     [][]any
@@ -49,6 +50,7 @@ type tempDef struct {
 	cols     []catalog.Column
 	decls    []string
 	seed     []int64
+	origin   []int64 // the seed of each column when it is not the next value, for a table SELECT INTO numbered
 	step     []int64
 	computed []string
 	keys     []tempKey
@@ -152,6 +154,10 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: id, cols: append([]catalog.Column(nil), t.Columns...)}
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+		nt.seed = append([]int64(nil), def.seed...)
+		if def.origin != nil {
+			nt.seed = append([]int64(nil), def.origin...)
+		}
 		nt.computed = def.computed
 		nt.keys, nt.checks, nt.exact = def.keys, def.checks, def.exact
 		for ki := range nt.keys {
@@ -178,6 +184,7 @@ func dup[T any](s []T) []T {
 func (t *tempTable) clone() *tempTable {
 	nt := *t
 	nt.cols, nt.decls, nt.next, nt.step = dup(t.cols), dup(t.decls), dup(t.next), dup(t.step)
+	nt.seed = dup(t.seed)
 	nt.computed, nt.rows, nt.keys, nt.checks = dup(t.computed), dup(t.rows), dup(t.keys), dup(t.checks)
 	nt.exact, nt.order, nt.keyNames, nt.checkNames = dup(t.exact), dup(t.order), dup(t.keyNames), dup(t.checkNames)
 	nt.indexes, nt.defNames = dup(t.indexes), dup(t.defNames)

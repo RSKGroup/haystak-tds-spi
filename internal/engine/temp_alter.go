@@ -132,9 +132,9 @@ func (t *tempTable) align() {
 		}
 	}
 	if len(t.next) != n || len(t.step) != n {
-		t.next, t.step = make([]int64, n), make([]int64, n)
+		t.next, t.step, t.seed = make([]int64, n), make([]int64, n), make([]int64, n)
 		for i := range t.next {
-			t.next[i], t.step[i] = 1, 1
+			t.next[i], t.step[i], t.seed[i] = 1, 1, 1
 		}
 	}
 	if len(t.computed) != n && len(t.computed) > 0 {
@@ -429,6 +429,7 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 	nt.cols = append(nt.cols, nd.cols...)
 	nt.decls = append(nt.decls, nd.decls...)
 	nt.next = append(nt.next, nd.seed...)
+	nt.seed = append(nt.seed, nd.seed...)
 	nt.step = append(nt.step, nd.step...)
 	nt.exact = append(nt.exact, nd.exact...)
 	nt.defNames = append(nt.defNames, nd.defNames...)
@@ -578,6 +579,7 @@ func (t *tempTable) removeColumn(k int) {
 	t.decls, t.computed, t.defNames = cut(t.decls), cut(t.computed), cut(t.defNames)
 	if len(t.next) == n {
 		t.next, t.step = append(t.next[:k:k], t.next[k+1:]...), append(t.step[:k:k], t.step[k+1:]...)
+		t.seed = append(t.seed[:k:k], t.seed[k+1:]...)
 	}
 	if len(t.exact) == n {
 		t.exact = append(t.exact[:k:k], t.exact[k+1:]...)

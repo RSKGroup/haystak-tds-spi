@@ -58,6 +58,8 @@ func execTempDDL(ctx context.Context, b tds.Backend, sql string) (bool, error) {
 		if w[1] == "TABLE" {
 			return alterTempTable(ctx, b, s, sql)
 		}
+	case "TRUNCATE":
+		return truncateTemp(ctx, b, s, sql)
 	}
 	return false, nil
 }
