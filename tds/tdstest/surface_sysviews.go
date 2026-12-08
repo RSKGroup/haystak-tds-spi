@@ -42,7 +42,7 @@ var sysviewCases = []Case{
 	{Element: "sys:table_types", SQL: "SELECT * FROM sys.table_types", Check: wantCols("name", "type_table_object_id")},
 	{Element: "sys:database_principals", SQL: "SELECT * FROM sys.database_principals", Check: checks(wantCols("name", "principal_id"), atLeastRows(1))},
 	{Element: "sys:server_principals", SQL: "SELECT * FROM sys.server_principals", Check: checks(wantCols("name", "principal_id"), atLeastRows(1))},
-	{Element: "sys:database_role_members", SQL: "SELECT * FROM sys.database_role_members", Check: checks(wantCols("role_principal_id", "member_principal_id"), exactRows(0))},
+	{Element: "sys:database_role_members", SQL: "SELECT * FROM sys.database_role_members", Check: checks(wantCols("role_principal_id", "member_principal_id"), atLeastRows(1))},
 	{Element: "sys:sysusers", SQL: "SELECT * FROM sys.sysusers", Check: checks(wantCols("uid", "name"), atLeastRows(1))},
 	{Element: "sys:sysindexes", SQL: "SELECT * FROM sys.sysindexes", Check: wantCols("id", "name", "indid")},
 	{Element: "sys:database_permissions", SQL: "SELECT * FROM sys.database_permissions", Check: checks(wantCols("permission_name", "state_desc"), exactRows(0))},

@@ -870,16 +870,32 @@ func serverPrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// databaseRoleMembersRows is sys.database_role_members: the live user's role memberships.
+// roleMembers are the memberships of the database as SQL Server lists them: db_owner holds dbo, and each role of the caller holds the caller; ordered by role and then member, once each.
+func roleMembers(p tds.Principal) [][2]int64 {
+	out := [][2]int64{{16384, 1}}
+	seen := map[[2]int64]bool{out[0]: true}
+	for _, r := range p.Roles {
+		m := [2]int64{roleID(p, r), userPrincipalID(p)}
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i][0] != out[j][0] {
+			return out[i][0] < out[j][0]
+		}
+		return out[i][1] < out[j][1]
+	})
+	return out
+}
+
+// databaseRoleMembersRows is sys.database_role_members: db_owner with dbo, and the live user's role memberships.
 func databaseRoleMembersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{intc("role_principal_id"), intc("member_principal_id")}
 	var rows [][]any
-	seen := map[int64]bool{}
-	for _, r := range p.Roles {
-		if id := roleID(p, r); !seen[id] {
-			seen[id] = true
-			rows = append(rows, []any{id, userPrincipalID(p)})
-		}
+	for _, m := range roleMembers(p) {
+		rows = append(rows, []any{m[0], m[1]})
 	}
 	return cols, rows
 }
