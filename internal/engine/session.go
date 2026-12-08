@@ -262,6 +262,10 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		note()
 		ran++
 		if db, ok := parseUse(stmt); ok {
+			if err := unknownDatabase(withHome(WithDatabase(ctx, s.db), s.home), s.b, db); err != nil {
+				setLastError(ctx, err)
+				return res, envDB, err
+			}
 			s.db, envDB = db, db
 			resetRowCount(ctx)
 			setLastError(ctx, nil)

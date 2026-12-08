@@ -24,10 +24,10 @@ var statementErrors = map[int]bool{
 	3701: true, 3705: true, 2812: true, 266: true, 3902: true, 3903: true, 6401: true, 3930: true,
 }
 
-// rollbackErrors end the batch and roll its transaction back.
+// rollbackErrors end the batch and roll its transaction back (a USE of a database that is not there among them).
 var rollbackErrors = map[int]bool{
 	245: true, 241: true, 8114: true, 8169: true, 295: true, 235: true, 289: true, 281: true,
-	3623: true, 2714: true, 3931: true,
+	3623: true, 2714: true, 3931: true, 911: true,
 }
 
 // FateOf is what err does to its batch: an error that knows its own says so with SQLFate (RAISERROR ends its statement, THROW its batch), the others by their number.
@@ -88,7 +88,7 @@ func Scope(err error) bool {
 	var numbered interface{ SQLNumber() int }
 	if errors.As(err, &numbered) {
 		n := numbered.SQLNumber()
-		return n == 207 || n == 208 || n == 213 || Compile(err)
+		return n != 911 && (n == 207 || n == 208 || n == 213 || Compile(err)) // a USE of a database that is not there ends the batch that ran it
 	}
 	return false
 }

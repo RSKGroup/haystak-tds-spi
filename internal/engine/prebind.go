@@ -78,12 +78,12 @@ func shadowContext(ctx context.Context, sh *tempStore) context.Context {
 
 // prebind is the error SQL Server answers for the statements of a batch when it reads them, before the first one runs; nil where there is none, or only one statement stands in the batch (it fails as it runs, the same).
 func (s *Session) prebind(ctx context.Context, stmts []string) error {
-	return bindStatements(WithDatabase(ctx, s.db), s.b, stmts, 2)
+	return bindStatements(withHome(WithDatabase(ctx, s.db), s.home), s.b, stmts, 2)
 }
 
 // prebindControl is prebind for a batch with control flow: the statements of every branch, with the batch's variables as the NULL of their type.
 func (s *Session) prebindControl(ctx context.Context, sql string) error {
-	return bindControl(WithDatabase(ctx, s.db), s.b, sql)
+	return bindControl(withHome(WithDatabase(ctx, s.db), s.home), s.b, sql)
 }
 
 // bindText binds the text of a batch that is not run now (the body of a procedure that is being made); a body of fewer than min statements has nothing to bind.
@@ -111,7 +111,7 @@ func bindStatements(ctx context.Context, b tds.Backend, stmts []string, min int)
 	}
 	var bind func(string) error
 	for _, stmt := range stmts {
-		if !strings.ContainsAny(stmt, "#@") {
+		if !strings.ContainsAny(stmt, "#@") && leadKeyword(stmt) != "USE" {
 			continue
 		}
 		if bind == nil {
@@ -128,7 +128,7 @@ func bindControl(ctx context.Context, b tds.Backend, sql string) error {
 	ts := tempStoreFrom(ctx)
 	var bind func(string) error
 	return control.Prebind(sql, func(stmt string) error {
-		if !strings.ContainsAny(stmt, "#@") {
+		if !strings.ContainsAny(stmt, "#@") && leadKeyword(stmt) != "USE" {
 			return nil
 		}
 		if bind == nil {
@@ -147,9 +147,13 @@ func bindError(err error) error {
 	return nil
 }
 
-// bindStatement binds one statement to the shadow: a table variable is made there, a query is described against it, an INSERT is read for its columns and its source, and an UPDATE or DELETE of a # table runs on the shadow's tables, which hold no row; the rest bind to nothing a # table has.
+// bindStatement binds one statement to the shadow: a USE of a database that is not there is Msg 911, a table variable is made there, a query is described against it, an INSERT is read for its columns and its source, and an UPDATE or DELETE of a # table runs on the shadow's tables, which hold no row; the rest bind to nothing a # table has.
 func bindStatement(ctx context.Context, b tds.Backend, stmt string) error {
 	switch leadKeyword(stmt) {
+	case "USE":
+		if db, ok := parseUse(stmt); ok {
+			return unknownDatabase(ctx, b, db)
+		}
 	case "CREATE":
 		if f := strings.Fields(stmt); len(f) > 2 && strings.EqualFold(f[1], "TABLE") && isVariableTable(strings.Trim(f[2], "[]\"")) {
 			_, _, _ = queryOne(ctx, b, stmt)
