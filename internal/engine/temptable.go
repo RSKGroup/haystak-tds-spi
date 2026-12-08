@@ -388,34 +388,75 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 		if end := matchParen(after); end > 0 {
 			cols = splitTopList(after[1:end])
 			after = strings.TrimSpace(after[end+1:])
+			for i, c := range cols {
+				cols[i] = listedName(c)
+			}
+		}
+	}
+	t, known := s.get(name)
+	if known && (hasWordPrefix(after, "EXEC") || hasWordPrefix(after, "EXECUTE")) {
+		if err := t.listErrors(cols); err != nil {
+			return true, 0, err
 		}
 	}
 	if hasWordPrefix(after, "VALUES") {
 		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]))
 	}
-	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") && len(cols) == 0 {
+	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") {
+		if known {
+			if errs := t.unknownNames(cols); len(errs) > 0 {
+				return true, 0, exec.ErrorList(errs)
+			}
+		}
 		n, err := s.insertRows(ctx, b, name, nil, [][]any{{}})
 		return true, n, err
 	}
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
 		return false, 0, nil
 	}
-	var raw []int
+	kind := fromExec
 	if hasWordPrefix(after, "SELECT") {
-		after, raw = castSource(ctx, s, name, cols, after)
+		kind = fromSelect
 	}
-	rs, _, err := queryOne(ctx, b, after)
+	source, use := after, cols
+	var raw []int
+	var rs tds.Rows
+	var err error
+	for {
+		if kind == fromSelect {
+			source, raw = castSource(ctx, s, name, use, after)
+		}
+		rs, _, err = queryOne(ctx, b, source)
+		if known && len(use) == 0 && t.identityColumn() >= 0 && exec.NameErrorNumber(err) == 8159 {
+			use = t.withoutIdentity() // one value too few for the table in order, so the identity column is left out
+			continue
+		}
+		break
+	}
+	if err != nil {
+		if known {
+			err = sourceWidthError(err, len(cols) > 0)
+		}
+		return true, 0, err
+	}
+	got, data, err := materialize(rs)
 	if err != nil {
 		return true, 0, err
 	}
-	_, data, err := materialize(rs)
-	if err != nil {
-		return true, 0, err
+	if known {
+		if use, err = t.shape(cols, len(got)-len(raw), kind); err != nil {
+			return true, 0, err
+		}
+		if kind == fromSelect {
+			if err := t.listErrors(cols); err != nil {
+				return true, 0, err
+			}
+		}
 	}
 	if data, err = checkSourceRows(s, name, raw, data); err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(ctx, b, name, cols, data)
+	n, err := s.insertRows(ctx, b, name, use, data)
 	if ne, ok := err.(*numberedError); ok && ne.number == 2628 && !hasWordPrefix(after, "SELECT") { // the rows of a procedure come with no table or column to name
 		err = &numberedError{8152, "String or binary data would be truncated."}
 	}
@@ -605,14 +646,35 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if !ok {
 		return false, 0, nil
 	}
+	errs := t.unknownNames(cols)
+	var counted error
+	for _, row := range rows {
+		if len(row) == 1 && row[0] == "" {
+			return true, 0, &numberedError{102, "Incorrect syntax near ')'."}
+		}
+		if len(row) != len(rows[0]) {
+			counted = &numberedError{10709, "The number of columns for each row in a table value constructor must be the same."}
+		}
+	}
+	var under []string
+	if counted == nil {
+		under, counted = t.shape(cols, len(rows[0]), fromValues)
+	}
+	if counted != nil {
+		errs = append(errs, counted)
+	}
+	if len(errs) == 0 {
+		if counted = t.repeated(cols); counted != nil {
+			errs = append(errs, counted)
+		}
+	}
+	if len(errs) > 0 {
+		return true, 0, exec.ErrorList(errs)
+	}
+	cols = under
 	target := t.targets(cols)
 	if target == nil {
 		return false, 0, nil
-	}
-	for _, row := range rows {
-		if len(row) != len(target) {
-			return false, 0, nil
-		}
 	}
 	if !ansiWarnOffOf(ctx) {
 		if err := checkValueLengths(ctx, b, t, target, rows); err != nil {
