@@ -1153,7 +1153,14 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 			}
 		}
 		sep := ""
-		if fn == tds.AggStringAgg {
+		oneArg := false
+		if fn == tds.AggStringAgg && distinct {
+			if err := p.distinctStringAgg(); err != nil {
+				return tds.SelectItem{}, err
+			}
+			oneArg = p.peek().kind == tRParen
+		}
+		if fn == tds.AggStringAgg && !oneArg {
 			if p.peek().kind != tComma {
 				if p.peek().kind == tRParen {
 					return tds.SelectItem{}, argCount
@@ -1189,6 +1196,9 @@ func (p *parser) selectItem() (tds.SelectItem, error) {
 		p.next()
 		var aggOrder []tds.OrderItem
 		if p.withinFollows() {
+			if oneArg {
+				return tds.SelectItem{}, p.syntaxNear()
+			}
 			if fn != tds.AggStringAgg {
 				if arg == "*" {
 					return tds.SelectItem{}, p.syntaxNear()
@@ -1941,6 +1951,11 @@ func (p *parser) funcArgs(name string) (*tds.ValueExpr, error) {
 					return nil, err
 				}
 				args = append(args, a)
+				if distinct && strings.EqualFold(name, "STRING_AGG") {
+					if err := p.distinctStringAgg(); err != nil {
+						return nil, err
+					}
+				}
 				if plain && name == "TRIM" && len(args) == 1 && p.isKeyword("FROM") {
 					str, err := p.trimFrom()
 					if err != nil {
@@ -2372,6 +2387,17 @@ var windowFuncNames = map[string]bool{
 	"ROW_NUMBER": true, "RANK": true, "DENSE_RANK": true, "NTILE": true, "CUME_DIST": true, "PERCENT_RANK": true,
 	"LAG": true, "LEAD": true, "FIRST_VALUE": true, "LAST_VALUE": true, "PERCENTILE_CONT": true, "PERCENTILE_DISC": true,
 	"COUNT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT_BIG": true, "STDEV": true, "STDEVP": true, "VAR": true, "VARP": true, "CHECKSUM_AGG": true,
+}
+
+// distinctStringAgg is what SQL Server says of STRING_AGG(DISTINCT x ...) after its one argument: it reads DISTINCT as no part of this call, so the comma that starts the separator is a syntax error (Msg 102), and a closing parenthesis is a call of one argument (Msg 313, found when the statement binds, so it is held). Nil where neither follows.
+func (p *parser) distinctStringAgg() error {
+	switch p.peek().kind {
+	case tComma:
+		return p.syntaxNear()
+	case tRParen:
+		p.holdBindErr(&sqlError{313, "An insufficient number of arguments were supplied for the procedure or function string_agg."})
+	}
+	return nil
 }
 
 func isAggName(s string) bool {
