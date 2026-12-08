@@ -30,7 +30,7 @@ func snapshotTables(s *tempStore) txSnapshot {
 	return snap
 }
 
-// restoreTables puts the tables back as the snapshot has them: a table the transaction made is gone, one it dropped is back, and the rows and columns of the others are the snapshot's; the identity counters of a table that is still there stay where the transaction left them, as SQL Server does not give a number back. s is the scope the rollback runs in.
+// restoreTables puts the tables back as the snapshot has them: a table the transaction made is gone, one it dropped is back, and the rows and columns of the others are the snapshot's; the identity counters stay where the transaction left them (a copy counts with its table), as SQL Server does not give a number back. s is the scope the rollback runs in.
 func restoreTables(s *tempStore, snap txSnapshot) {
 	for st, tabs := range snap {
 		st.mu.Lock()
@@ -41,9 +41,6 @@ func restoreTables(s *tempStore, snap txSnapshot) {
 		}
 		for k, c := range tabs {
 			fresh := c.clone()
-			if live, ok := st.tables[k]; ok && live.id == fresh.id && len(live.next) == len(fresh.next) {
-				fresh.next = slices.Clone(live.next)
-			}
 			if live, ok := st.tables[k]; ok {
 				*live = *fresh
 			} else {
@@ -65,12 +62,11 @@ func restoreTables(s *tempStore, snap txSnapshot) {
 	}
 }
 
-// clone is a copy of the table that shares nothing a statement changes: the rows, the columns and the identity counters; the keys it has seen are worked out again from the rows.
+// clone is a copy of the table that shares nothing a statement changes but the identity counters, which a rollback does not give back; the keys it has seen are worked out again from the rows.
 func (t *tempTable) clone() *tempTable {
 	c := *t
 	c.cols = slices.Clone(t.cols)
 	c.decls = slices.Clone(t.decls)
-	c.next = slices.Clone(t.next)
 	c.step = slices.Clone(t.step)
 	c.computed = slices.Clone(t.computed)
 	c.keys = slices.Clone(t.keys)

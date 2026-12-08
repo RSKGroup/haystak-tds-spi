@@ -21,13 +21,13 @@ const (
 var statementErrors = map[int]bool{
 	8134: true, 8115: true, 220: true, 232: true, 242: true, 535: true, 517: true,
 	2627: true, 2601: true, 515: true, 547: true, 2628: true, 8152: true, 512: true,
-	3701: true, 3705: true, 2812: true, 266: true, 3902: true, 3903: true, 6401: true,
+	3701: true, 3705: true, 2812: true, 266: true, 3902: true, 3903: true, 6401: true, 3930: true,
 }
 
 // rollbackErrors end the batch and roll its transaction back.
 var rollbackErrors = map[int]bool{
 	245: true, 241: true, 8114: true, 8169: true, 295: true, 235: true, 289: true, 281: true,
-	3623: true, 2714: true, 3930: true, 3931: true,
+	3623: true, 2714: true, 3931: true,
 }
 
 // FateOf is what err does to its batch: an error that knows its own says so with SQLFate (RAISERROR ends its statement, THROW its batch), the others by their number.

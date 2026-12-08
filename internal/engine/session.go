@@ -162,22 +162,12 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 	ctx, top := s.batchContext(ctx)
 	if top {
 		defer s.mu.Unlock()
-		if st := stateFrom(ctx); st != nil {
-			st.compiled.Store(false)
-		}
 	}
 	res, envDB, err := s.runBatch(ctx, sql, top)
 	if top {
 		res, err = s.batchTxEnd(ctx, res, err)
 	}
 	return res, envDB, err
-}
-
-// markCompiled notes that the error of the batch was found while SQL Server read it, which leaves a transaction alone.
-func markCompiled(ctx context.Context, top bool) {
-	if st := stateFrom(ctx); st != nil && top {
-		st.compiled.Store(true)
-	}
 }
 
 func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result, string, error) {
@@ -205,22 +195,29 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 	sql, err := batch.Resolve(sql) // bind + substitute DECLARE/SET @var batch variables
 	if err != nil {
 		setLastError(ctx, err)
-		markCompiled(ctx, top)
 		return nil, "", err
 	}
 	var res []Result
 	envDB := ""
 	stmts := batch.Split(sql) // a ';' inside a comment, string or [name] does not split
 	// SQL Server reads the whole batch before it runs a statement of it
-	if err := txSyntax(stmts); err != nil {
+	if err := txSyntax(sql, stmts); err != nil {
 		setLastError(ctx, err)
-		markCompiled(ctx, top)
 		return nil, "", err
+	}
+	semi := semicolons(sql, stmts)
+	ran, sentAt, seen := 0, 0, 0 // the statements run, the one that sent the last result, the results counted so far
+	note := func() {
+		if len(res) != seen {
+			seen, sentAt = len(res), ran
+		}
 	}
 	for at, stmt := range stmts {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}
+		note()
+		ran++
 		if db, ok := parseUse(stmt); ok {
 			s.db, envDB = db, db
 			resetRowCount(ctx)
@@ -231,7 +228,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 			setLastError(ctx, nil)
 			continue
 		}
-		if handled, ev, err := s.txStatement(ctx, stmt); handled {
+		if handled, ev, err := s.txStatement(ctx, stmt, semi[at]); handled {
 			if err != nil {
 				if !statementFailed(ctx, err) {
 					return res, envDB, err
@@ -246,6 +243,16 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 			}
 			continue
 		}
+		if st := stateFrom(ctx); st != nil && !s.fmtOnly && writesTemp(stmt) {
+			if _, doomed := st.tx.state(); doomed { // a transaction that cannot be committed takes no write
+				err := errDoomed()
+				if !statementFailed(ctx, err) {
+					return res, envDB, err
+				}
+				res = append(res, Result{Affected: -1, Err: err})
+				continue
+			}
+		}
 		sctx := context.WithValue(WithDatabase(ctx, s.db), streamKey{}, s.stream)
 		sctx = context.WithValue(sctx, arithKey{}, s.arithNull())
 		sctx = context.WithValue(sctx, ansiWarnKey{}, s.ansiWarnOff)
@@ -256,7 +263,6 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		if err != nil {
 			if compileFailed(err, stmt, stmts[:at]) {
 				res = nil // SQL Server found it before it ran anything, so no result set of the batch was sent
-				markCompiled(ctx, top)
 			}
 			if rs != nil { // the sets a call sent before it failed
 				res, _ = s.sets(ctx, res, rs)
@@ -278,7 +284,9 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 			res = append(res, Result{Affected: aff})
 		}
 	}
-	res, err = endedBy(res, nil)
+	if note(); sentAt == ran { // a statement that ran after the error and sent nothing has the batch go on
+		res, err = endedBy(res, nil)
+	}
 	return res, envDB, err
 }
 

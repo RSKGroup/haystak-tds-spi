@@ -19,12 +19,12 @@ type thrown struct{ numbered }
 
 func (thrown) SQLFate() Fate { return Batch }
 
-// What an error does to its batch, number by number, as SQL Server 2022 answers each in a batch that goes on after it (1563).
+// What an error does to its batch, number by number, as SQL Server 2022 answers each in a batch that goes on after it (1563; 3930 and 3931 are 1582's: a write in a transaction that cannot be committed ends its statement, a rollback to a savepoint of one ends the batch).
 func TestWhatAnErrorDoesToItsBatch(t *testing.T) {
 	for n, want := range map[int]Fate{
 		8134: Statement, 8115: Statement, 220: Statement, 232: Statement, 2627: Statement, 2601: Statement, 515: Statement, 547: Statement,
-		2628: Statement, 512: Statement, 3701: Statement, 2812: Statement, 266: Statement, 3902: Statement,
-		245: BatchRollback, 241: BatchRollback, 8114: BatchRollback, 8169: BatchRollback, 289: BatchRollback, 3623: BatchRollback, 2714: BatchRollback,
+		2628: Statement, 512: Statement, 3701: Statement, 2812: Statement, 266: Statement, 3902: Statement, 3903: Statement, 6401: Statement, 3930: Statement,
+		245: BatchRollback, 241: BatchRollback, 8114: BatchRollback, 8169: BatchRollback, 289: BatchRollback, 3623: BatchRollback, 2714: BatchRollback, 3931: BatchRollback,
 		207: Batch, 208: Batch, 50000: Batch, 102: Batch, 0: Batch,
 	} {
 		if got := FateOf(numbered(n)); got != want {

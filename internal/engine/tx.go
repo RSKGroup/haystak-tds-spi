@@ -72,7 +72,7 @@ func (x *txState) begin(store *tempStore, name string) (TxEvent, error) {
 		return TxEvent{Kind: TxBegin, Number: x.desc}, nil
 	}
 	x.seq++
-	x.desc, x.name, x.saves = x.seq, name, nil
+	x.desc, x.name = x.seq, name
 	x.base = snapshotTables(store)
 	return TxEvent{Kind: TxBegin, Edge: true, Number: x.desc}, nil
 }
@@ -95,7 +95,7 @@ func (x *txState) commit() (TxEvent, error) {
 	return ev, nil
 }
 
-// rollback undoes the transaction, or what came after the savepoint of the name: a name that is the outermost transaction's own (matched as written) or none at all ends the transaction.
+// rollback undoes the transaction, or what came after the savepoint of the name: a name that is the outermost transaction's own (matched as written) or none at all ends the transaction; a savepoint is gone once it has been rolled back to.
 func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -117,7 +117,7 @@ func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 			return TxEvent{}, txError(3931, "The current transaction cannot be committed and cannot be rolled back to a savepoint. Roll back the entire transaction.")
 		}
 		restoreTables(store, x.saves[at].snap)
-		x.saves = x.saves[:at+1]
+		x.saves = x.saves[:at] // the savepoint goes with the ones after it
 		return TxEvent{Kind: TxRollback, Number: x.desc}, nil
 	}
 	return x.undoAll(store), nil
@@ -308,7 +308,7 @@ func (t txTok) is(word string) bool { return t.kind == 'w' && strings.EqualFold(
 func (t txTok) isTran() bool { return t.is("TRAN") || t.is("TRANSACTION") }
 
 // parseTx reads BEGIN [DISTRIBUTED] TRAN[SACTION], COMMIT, ROLLBACK and SAVE TRAN[SACTION] as SQL Server's grammar has them; ok is false for a statement that is none of them, and err is the syntax error of one that is written wrong.
-func parseTx(stmt string) (t txStmt, ok bool, err error) {
+func parseTx(stmt string, semi bool) (t txStmt, ok bool, err error) {
 	toks := txTokens(stmt)
 	if len(toks) == 0 || toks[0].kind != 'w' {
 		return t, false, nil
@@ -319,6 +319,8 @@ func parseTx(stmt string) (t txStmt, ok bool, err error) {
 		switch {
 		case at < len(toks):
 			text = toks[at].text
+		case semi: // the statement ends where the batch has its ';'
+			text = ";"
 		case len(toks) > 0:
 			text = toks[len(toks)-1].text
 		}
@@ -340,9 +342,6 @@ func parseTx(stmt string) (t txStmt, ok bool, err error) {
 		return "", false
 	}
 	end := func() error {
-		if peek().kind == ';' {
-			at++
-		}
 		if at < len(toks) {
 			return near()
 		}
@@ -371,7 +370,7 @@ func parseTx(stmt string) (t txStmt, ok bool, err error) {
 			}
 		}
 		if t.mark && !t.named {
-			return t, true, txError(3901, "Transaction mark name must be specified for a marked transaction.")
+			return t, true, txError(3901, "The transaction name must be specified when it is used with the mark option.")
 		}
 	case "COMMIT", "ROLLBACK":
 		t.kind = TxCommit
@@ -422,27 +421,57 @@ func unquoteName(n string) string {
 	return n
 }
 
-// txSyntax is the syntax error of the first transaction statement of the batch that is written wrong, which SQL Server finds before it runs any statement of the batch.
-func txSyntax(stmts []string) error {
-	for _, st := range stmts {
+// txSyntax is the syntax error of the first transaction statement of the batch (or SET XACT_ABORT) that is written wrong, which SQL Server finds before it runs any statement of the batch.
+func txSyntax(sql string, stmts []string) error {
+	semi := semicolons(sql, stmts)
+	for i, st := range stmts {
 		switch leadKeyword(st) {
 		case "BEGIN", "COMMIT", "ROLLBACK", "SAVE":
-			if _, ok, err := parseTx(st); ok && err != nil && sqlerr.Parse(err) {
+			if _, ok, err := parseTx(st, semi[i]); ok && err != nil && sqlerr.Parse(err) {
 				return err
+			}
+		case "SET":
+			if f := strings.Fields(st); len(f) > 1 && strings.EqualFold(f[1], "XACT_ABORT") && !(len(f) == 3 && (strings.EqualFold(f[2], "ON") || strings.EqualFold(f[2], "OFF"))) {
+				return &numberedError{102, "Incorrect syntax near 'XACT_ABORT'."}
 			}
 		}
 	}
 	return nil
 }
 
+// semicolons is for each statement whether the batch has a ';' right after it.
+func semicolons(sql string, stmts []string) []bool {
+	out := make([]bool, len(stmts))
+	pos := 0
+	for i, st := range stmts {
+		k := strings.Index(sql[pos:], st)
+		if st == "" || k < 0 {
+			continue
+		}
+		pos += k + len(st)
+		j := pos
+		for j < len(sql) {
+			if sql[j] == ' ' || sql[j] == '\t' || sql[j] == '\r' || sql[j] == '\n' {
+				j++
+			} else if e := batch.SkipComment(sql, j); e > j {
+				j = e
+			} else {
+				break
+			}
+		}
+		out[i] = j < len(sql) && sql[j] == ';'
+	}
+	return out
+}
+
 // txStatement runs a transaction statement of the batch; handled is false for any other. The statement is not run under SET FMTONLY ON, which runs none.
-func (s *Session) txStatement(ctx context.Context, stmt string) (handled bool, ev *TxEvent, err error) {
+func (s *Session) txStatement(ctx context.Context, stmt string, semi bool) (handled bool, ev *TxEvent, err error) {
 	switch leadKeyword(stmt) {
 	case "BEGIN", "COMMIT", "ROLLBACK", "SAVE":
 	default:
 		return false, nil, nil
 	}
-	t, ok, err := parseTx(stmt)
+	t, ok, err := parseTx(stmt, semi)
 	if !ok {
 		return false, nil, nil
 	}
@@ -482,24 +511,21 @@ func (s *Session) Transact(ctx context.Context, kind TxKind, name string) (TxEve
 	if top {
 		defer s.mu.Unlock()
 	}
-	if st := stateFrom(ctx); st != nil {
-		st.compiled.Store(false)
-	}
 	ev, err := applyTx(ctx, kind, name)
 	if err != nil {
-		return TxEvent{}, s.endTx(ctx, err)
+		return TxEvent{}, err
 	}
 	setLastError(ctx, nil)
 	return ev, nil
 }
 
-// endTx is err as the batch it ended leaves the transaction: rolled back where SQL Server rolls it back for an error that ends a batch (one it rolls back for whatever the setting, or any but a RAISERROR under SET XACT_ABORT ON), and left alone for an error it found while it read the batch.
+// endTx is err as the batch it ended leaves the transaction: rolled back where SQL Server rolls it back for an error that ends a batch (one it rolls back for whatever the setting, or any but a RAISERROR and a syntax error under SET XACT_ABORT ON).
 func (s *Session) endTx(ctx context.Context, err error) error {
 	st := stateFrom(ctx)
-	if st == nil || err == nil || st.compiled.Load() {
+	if st == nil || err == nil {
 		return err
 	}
-	if n, _ := st.tx.state(); n > 0 && (sqlerr.FateOf(err) == sqlerr.BatchRollback || st.abort.Load() && !sqlerr.Immune(err) && !sqlerr.Parse(err)) {
+	if sqlerr.FateOf(err) == sqlerr.BatchRollback || st.abort.Load() && !sqlerr.Immune(err) && !sqlerr.Parse(err) {
 		if number := st.tx.rollbackAll(tempStoreFrom(ctx)); number != 0 {
 			return &rolledBack{err, number}
 		}
@@ -507,24 +533,27 @@ func (s *Session) endTx(ctx context.Context, err error) error {
 	return err
 }
 
-// batchTxEnd is what the end of a batch does to its transaction: the error that ended it may roll it back, and an uncommittable transaction still open is rolled back with a message of its own.
+// batchTxEnd is what the end of a batch does to its transaction: the error that ended it may roll it back, and an uncommittable transaction still open is rolled back with a message of its own, after the error that ended the batch if there was one.
 func (s *Session) batchTxEnd(ctx context.Context, res []Result, err error) ([]Result, error) {
 	st := stateFrom(ctx)
 	if st == nil {
 		return res, err
 	}
 	if err != nil {
-		return res, s.endTx(ctx, err)
+		err = s.endTx(ctx, err)
+		if _, doomed := st.tx.state(); doomed {
+			number := st.tx.rollbackAll(tempStoreFrom(ctx))
+			err = &rolledBack{&afterError{err, []error{errUncommittable()}}, number}
+		}
+		return res, err
 	}
 	if n := len(res); n > 0 && res[n-1].pend != nil { // the last set fails as it is read, and the error ends the batch
-		if got := s.endTx(ctx, res[n-1].pend); RolledBack(got) != 0 {
-			res[n-1].Rolled = RolledBack(got)
-		}
+		res[n-1].Rolled = RolledBack(s.endTx(ctx, res[n-1].pend))
 		return res, nil
 	}
-	if n, doomed := st.tx.state(); n > 0 && doomed {
+	if _, doomed := st.tx.state(); doomed {
 		number := st.tx.rollbackAll(tempStoreFrom(ctx))
-		return res, &rolledBack{txError(3998, "Uncommittable transaction is detected at the end of the batch. The transaction is rolled back."), number}
+		return res, &rolledBack{errUncommittable(), number}
 	}
 	return res, nil
 }
@@ -534,4 +563,140 @@ func (s *Session) closeTx() {
 	if s.state != nil && s.temp != nil {
 		s.state.tx.rollbackAll(s.temp)
 	}
+}
+
+// writesTemp is whether the statement writes to a # or ## table, which SQL Server refuses in a transaction that cannot be committed (Msg 3930); a table variable and a read are not.
+func writesTemp(stmt string) bool {
+	toks := txTokens(stmt)
+	i := 0
+	for i < len(toks) && toks[i].kind == ';' {
+		i++
+	}
+	if i >= len(toks) || toks[i].kind != 'w' {
+		return false
+	}
+	lead := strings.ToUpper(toks[i].text)
+	i++
+	is := func(w string) bool { return i < len(toks) && toks[i].is(w) }
+	skip := func(w string) {
+		if is(w) {
+			i++
+		}
+	}
+	top := func() { // TOP n, TOP (n), TOP n PERCENT
+		if !is("TOP") {
+			return
+		}
+		i++
+		if i < len(toks) && toks[i].text == "(" {
+			for depth := 0; i < len(toks); i++ {
+				if toks[i].text == "(" {
+					depth++
+				} else if toks[i].text == ")" {
+					if depth--; depth == 0 {
+						i++
+						break
+					}
+				}
+			}
+		} else {
+			i++
+		}
+		skip("PERCENT")
+	}
+	switch lead {
+	case "INSERT":
+		top()
+		skip("INTO")
+		return tempName(toks, i)
+	case "UPDATE":
+		top()
+		return tempName(toks, i)
+	case "DELETE", "MERGE":
+		top()
+		skip("FROM")
+		skip("INTO")
+		return tempName(toks, i)
+	case "TRUNCATE", "ALTER":
+		skip("TABLE")
+		return tempName(toks, i)
+	case "CREATE":
+		if is("TABLE") {
+			i++
+			return tempName(toks, i)
+		}
+		for ; i < len(toks); i++ { // CREATE [UNIQUE] [CLUSTERED] INDEX name ON table
+			if toks[i].is("ON") {
+				return tempName(toks, i+1)
+			}
+		}
+	case "DROP":
+		if !is("TABLE") {
+			return false
+		}
+		i++
+		if is("IF") {
+			i += 2
+		}
+		for {
+			if tempName(toks, i) {
+				return true
+			}
+			for i < len(toks) && toks[i].text != "," {
+				i++
+			}
+			if i >= len(toks) {
+				return false
+			}
+			i++
+		}
+	case "SELECT":
+		for depth := 0; i < len(toks); i++ {
+			switch {
+			case toks[i].text == "(":
+				depth++
+			case toks[i].text == ")":
+				depth--
+			case depth == 0 && toks[i].is("INTO"):
+				return tempName(toks, i+1)
+			}
+		}
+	}
+	return false
+}
+
+// tempName is whether the table name that starts at toks[i] (schema- and database-qualified, bracketed or not) is a # or ## table's.
+func tempName(toks []txTok, i int) bool {
+	last := ""
+	for i < len(toks) && (toks[i].kind == 'w' || toks[i].kind == 'b') {
+		last = unquoteName(toks[i].text)
+		if i++; i < len(toks) && toks[i].text == "." {
+			for i < len(toks) && toks[i].text == "." {
+				i++
+			}
+			continue
+		}
+		break
+	}
+	return strings.HasPrefix(last, "#") && !isVariableTable(last) // a table variable is #@ in the batch once its name is bound
+}
+
+// afterError is err and the errors SQL Server sends after it in the same answer.
+type afterError struct {
+	error
+	then []error
+}
+
+func (e *afterError) Unwrap() error { return e.error }
+
+func (e *afterError) Following() []error {
+	var inner interface{ Following() []error }
+	if errors.As(e.error, &inner) {
+		return append(inner.Following(), e.then...)
+	}
+	return e.then
+}
+
+func errUncommittable() error {
+	return txError(3998, "Uncommittable transaction is detected at the end of the batch. The transaction is rolled back.")
 }

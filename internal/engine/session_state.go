@@ -18,9 +18,7 @@ import (
 type sessState struct {
 	abort   atomic.Bool  // SET XACT_ABORT ON
 	lastErr atomic.Int64 // @@ERROR: the number of the last statement's error, 0 when it ran clean
-	// compiled is set when the batch's error was found while SQL Server read it, before it ran a statement; such an error leaves the transaction alone.
-	compiled atomic.Bool
-	tx       txState // the transaction of the connection
+	tx      txState      // the transaction of the connection
 }
 
 type sessStateKey struct{}
