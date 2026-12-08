@@ -33,7 +33,10 @@ type Try struct{ Body, Catch Stmt }
 
 // Throw is THROW [n, msg, state]; Raiserror is RAISERROR(msg, sev, state) (error-model wave).
 type Throw struct{ Args string }
-type Raiserror struct{ Args string }
+type Raiserror struct {
+	Args     string // the arguments between the parentheses
+	SetError bool   // WITH SETERROR
+}
 
 type declVar struct{ name, typ, init string }
 
@@ -132,7 +135,7 @@ func (p *parser) stmt() (Stmt, error) {
 			return &Throw{Args: p.readToStmtBound()}, nil
 		case "RAISERROR":
 			p.advance()
-			return &Raiserror{Args: p.readToStmtBound()}, nil
+			return p.raiserror(), nil
 		case "RETURN":
 			p.advance()
 			p.readToStmtBound()
@@ -158,6 +161,47 @@ func (p *parser) stmt() (Stmt, error) {
 	}
 	return &Raw{SQL: p.rawStmt()}, nil
 }
+
+// raiserror reads what follows RAISERROR: the parenthesized arguments and the options of WITH (LOG, NOWAIT, SETERROR).
+func (p *parser) raiserror() *Raiserror {
+	r := &Raiserror{}
+	if p.eof() || p.peek().kind != tParenL {
+		r.Args = p.readToStmtBound()
+		return r
+	}
+	var ts []tok
+	for depth := 0; !p.eof(); {
+		t := p.peek()
+		switch t.kind {
+		case tParenL:
+			depth++
+		case tParenR:
+			depth--
+		}
+		p.advance()
+		if depth == 0 {
+			break
+		}
+		ts = append(ts, t)
+	}
+	r.Args = render(ts[1:]) // the first token is the opening parenthesis
+	if !p.eof() && eqKw(p.peek(), "WITH") {
+		p.advance()
+		for !p.eof() && p.peek().kind == tWord && raiserrorOptions[strings.ToUpper(p.peek().text)] {
+			r.SetError = r.SetError || eqKw(p.peek(), "SETERROR")
+			p.advance()
+			if !p.eof() && p.peek().kind == tOther && p.peek().text == "," {
+				p.advance()
+			}
+		}
+	}
+	if !p.eof() && p.peek().kind == tSemi {
+		p.advance()
+	}
+	return r
+}
+
+var raiserrorOptions = map[string]bool{"LOG": true, "NOWAIT": true, "SETERROR": true}
 
 func (p *parser) block() (Stmt, error) {
 	p.advance() // BEGIN

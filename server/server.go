@@ -379,9 +379,12 @@ func buildBatchResponse(results []engine.Result, envDB string, final error) ([]b
 	endsInMessage := false
 	for i, r := range results {
 		more := i < len(results)-1 || final != nil
-		endsInMessage = r.Info != nil
+		endsInMessage = r.Info != nil && r.Info.Command == 0
 		if r.Info != nil {
 			out = append(out, wire.BuildInfo(wire.InfoToken{Number: uint32(r.Info.Number), Msg: r.Info.Message, Class: r.Info.Class, State: r.Info.State})...)
+			if r.Info.Command != 0 { // a PRINT or a RAISERROR is a statement of its own, which its DONE closes
+				out = append(out, wire.DoneCommand(r.Info.Command, more)...)
+			}
 			continue
 		}
 		if r.Err != nil {

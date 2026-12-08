@@ -250,9 +250,11 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		}
 		sc.vars[n.Name] = lit
 	case *Print:
-		if _, err := evalScalar(ctx, run, n.Expr, sc); err != nil { // evaluated; the message is not surfaced
+		text, err := printText(ctx, run, n.Expr, sc)
+		if err != nil {
 			return st.failed(ctx, run, err)
 		}
+		st.message(ctx, run, routines.Message{State: 1, Text: text, Command: routines.CmdPrint})
 		readDone(ctx, run)
 	case *Return:
 		st.flow = flowReturn
@@ -340,31 +342,7 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		}
 		return &ctrlError{info: info}
 	case *Raiserror:
-		inner := strings.TrimSpace(n.Args)
-		inner = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(inner, "("), ")"))
-		info := &tds.ErrorInfo{Number: 50000, Severity: 16, State: 1}
-		parts := splitTopCommas(inner)
-		if len(parts) >= 1 {
-			m, err := evalStrArg(ctx, run, parts[0], sc)
-			if err != nil {
-				return err
-			}
-			info.Message = m
-		}
-		if len(parts) >= 2 {
-			if v, err := evalIntArg(ctx, run, parts[1], sc); err == nil {
-				info.Severity = v
-			}
-		}
-		if len(parts) >= 3 {
-			if v, err := evalIntArg(ctx, run, parts[2], sc); err == nil {
-				info.State = v
-			}
-		}
-		if info.Severity < 11 { // severities below 11 are informational, like PRINT
-			return nil
-		}
-		return st.failed(ctx, run, &ctrlError{info: info, raised: true})
+		return raiserror(ctx, n, sc, run, st)
 	}
 	return nil
 }

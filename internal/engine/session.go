@@ -126,6 +126,7 @@ type Info struct {
 	State   uint8
 	Class   uint8
 	Message string
+	Command uint16 // the command of the DONE that follows the message; 0 for none, which leaves the message to the DONE that ends the batch
 }
 
 // infoRows is the place of a message among the result sets a statement sends; it has no columns and no rows.
@@ -175,12 +176,16 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
-		res := make([]Result, len(rows))
-		for i, r := range rows {
-			res[i] = resultOf(r)
-			if s.fmtOnly && r != nil && res[i].Rows != nil {
-				res[i].Rows = &limitRows{Rows: r}
+		res := make([]Result, 0, len(rows))
+		for _, r := range rows {
+			x := resultOf(r)
+			if s.fmtOnly && x.Info != nil { // a message is no part of the format of a result
+				continue
 			}
+			if s.fmtOnly && r != nil && x.Rows != nil {
+				x.Rows = &limitRows{Rows: r}
+			}
+			res = append(res, x)
 		}
 		envDB := "" // a control-flow batch that ran USE [db] must still report the context change
 		if s.db != dbBefore {

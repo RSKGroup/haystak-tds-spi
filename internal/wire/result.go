@@ -143,13 +143,9 @@ type InfoToken struct {
 
 // BuildInfo is the INFO token of a message; the DONE that ends the batch follows the last token of the response.
 func BuildInfo(i InfoToken) []byte {
-	state := i.State
-	if state == 0 {
-		state = 1
-	}
 	var data []byte
 	data = binary.LittleEndian.AppendUint32(data, i.Number)
-	data = append(data, state, i.Class)
+	data = append(data, i.State, i.Class)
 	data = append(data, usVarchar(i.Msg)...)
 	data = append(data, bVarchar("haystak")...) // server name
 	data = append(data, bVarchar("")...)        // proc name

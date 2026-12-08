@@ -55,6 +55,14 @@ func (r engineRunner) Caught(ctx context.Context, err error) {
 	}
 }
 
+// Message is the place a message takes among the result sets; the statement that read its arguments left @@ERROR 0, and a RAISERROR WITH SETERROR makes it 50000.
+func (r engineRunner) Message(ctx context.Context, m routines.Message) tds.Rows {
+	if st := stateFrom(ctx); st != nil && m.SetError {
+		st.lastErr.Store(50000)
+	}
+	return infoRows{Info{Number: m.Number, State: m.State, Class: m.Class, Message: m.Text, Command: m.Command}}
+}
+
 // ReadDone is what the control package calls once an IF or WHILE condition or a PRINT has read its expression: SQL Server leaves @@ROWCOUNT 0.
 func (r engineRunner) ReadDone(ctx context.Context) { resetRowCount(ctx) }
 
@@ -102,6 +110,8 @@ func setsOfResults(res []Result) []tds.Rows {
 			sets = append(sets, errRows{x.Err})
 		case x.Tx != nil:
 			sets = append(sets, txRows{*x.Tx})
+		case x.Info != nil:
+			sets = append(sets, infoRows{*x.Info})
 		}
 	}
 	return sets
