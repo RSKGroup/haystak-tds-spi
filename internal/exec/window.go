@@ -155,7 +155,8 @@ func computeWindow(w *tds.WindowSpec, idx map[string]int, rows [][]any, env *Env
 func partExact(w *tds.WindowSpec, pIdx []int, env *Env) []bool {
 	var out []bool
 	for k := range pIdx {
-		if k < len(w.PartitionExprs) && w.PartitionExprs[k] != nil && env.operandKind(w.PartitionExprs[k]) != collNone {
+		expr := k < len(w.PartitionExprs) && w.PartitionExprs[k] != nil
+		if expr && env.operandKind(w.PartitionExprs[k]) != collNone || !expr && k < len(w.PartitionBy) && env.kindOfCol(w.PartitionBy[k]) != collNone {
 			if out == nil {
 				out = make([]bool, len(pIdx))
 			}

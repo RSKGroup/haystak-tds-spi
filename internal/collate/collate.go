@@ -19,7 +19,10 @@ var carries = map[string]bool{
 }
 
 // Of is the name of the collation an explicit COLLATE gives the text ve answers, or "" where there is none.
-func Of(ve *tds.ValueExpr) string {
+func Of(ve *tds.ValueExpr) string { return of(ve, nil) }
+
+// of is Of where a column of the source reads as the COLLATE col gives it, "" for a column that has none; col is nil where no column carries one.
+func of(ve *tds.ValueExpr, col func(string) string) string {
 	if ve == nil {
 		return ""
 	}
@@ -27,28 +30,32 @@ func Of(ve *tds.ValueExpr) string {
 		return ve.Collate
 	}
 	switch ve.Kind {
+	case tds.ValCol:
+		if col != nil {
+			return col(ve.Col)
+		}
 	case tds.ValBinary:
-		return first(ve.Left, ve.Right)
+		return first(col, ve.Left, ve.Right)
 	case tds.ValCast:
-		return Of(ve.Left)
+		return of(ve.Left, col)
 	case tds.ValFunc:
 		if carries[strings.ToUpper(ve.Func)] {
-			return first(ve.Args...)
+			return first(col, ve.Args...)
 		}
 	case tds.ValCase:
 		for _, w := range ve.Whens {
-			if c := Of(w.Result); c != "" {
+			if c := of(w.Result, col); c != "" {
 				return c
 			}
 		}
-		return Of(ve.Else)
+		return of(ve.Else, col)
 	}
 	return ""
 }
 
-func first(list ...*tds.ValueExpr) string {
+func first(col func(string) string, list ...*tds.ValueExpr) string {
 	for _, ve := range list {
-		if c := Of(ve); c != "" {
+		if c := of(ve, col); c != "" {
 			return c
 		}
 	}

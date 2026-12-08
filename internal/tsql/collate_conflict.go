@@ -10,10 +10,7 @@ import (
 )
 
 // opConflictName is how SQL Server names a comparison in Msg 468.
-var opConflictName = map[tds.Op]string{
-	tds.OpEq: "equal to", tds.OpNe: "not equal to", tds.OpLt: "less than", tds.OpLe: "less than or equal to",
-	tds.OpGt: "greater than", tds.OpGe: "greater than or equal to",
-}
+var opConflictName = exec.ConflictOps
 
 // operandLabel is the COLLATE an operand carries as a comparison reads it.
 var operandLabel = collate.OfOperand

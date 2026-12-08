@@ -49,15 +49,17 @@ func exactOutput(cols []catalog.Column, sel []tds.SelectItem, env *Env) []bool {
 		return nil
 	}
 	var exact []bool
+	if len(sel) == 0 {
+		sel = []tds.SelectItem{{Column: "*"}} // SELECT * has no items
+	}
 	for _, it := range sel {
-		n := 1
 		if isStar(it) {
-			n = len(starColumns(cols, it.Column))
+			for _, at := range starColumns(cols, it.Column) {
+				exact = append(exact, env.kindOfCol(cols[at].Name) != collNone)
+			}
+			continue
 		}
-		on := env.kindOfCol(it.Column) != collNone
-		for ; n > 0; n-- {
-			exact = append(exact, on)
-		}
+		exact = append(exact, env.kindOfCol(it.Column) != collNone)
 	}
 	return anyTrue(exact)
 }
@@ -169,6 +171,12 @@ func Conflict(op string, labels ...string) error {
 		}
 	}
 	return err
+}
+
+// ConflictOps is how SQL Server names a comparison in Msg 468.
+var ConflictOps = map[tds.Op]string{
+	tds.OpLike: "like", tds.OpEq: "equal to", tds.OpNe: "not equal to", tds.OpLt: "less than", tds.OpLe: "less than or equal to",
+	tds.OpGt: "greater than", tds.OpGe: "greater than or equal to",
 }
 
 // SetOpName is how SQL Server names a set operation in a collation conflict.

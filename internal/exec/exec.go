@@ -59,8 +59,10 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	if env == nil {
 		env = &Env{}
 	}
+	carry := &carrier{cols: cols, idx: idx, labels: env.SrcLabels, alias: q.FromAlias}
 	{
 		e := *env
+		e.SrcLabels = nil
 		e.colType = func(name string) (types.Type, bool) { return colTypeOf(cols, idx)(name) }
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
@@ -74,7 +76,13 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 				e.markKind(cols[i].Name, settled(collationOrder(label), isNationalType(cols[i].Type)))
 			}
 		}
+		e.markCarried(carry)
 		env = &e
+	}
+	if len(carry.labels) > 0 {
+		if q = carry.carryQuery(q); carry.err != nil {
+			return nil, carry.err
+		}
 	}
 	typeSubSelects(cols, idx, q, env)
 	if err := staticChecks(q, env); err != nil {
@@ -516,6 +524,9 @@ type Env struct {
 	collated []*tds.ValueExpr    // the operands of the statement a COLLATE follows, which say how a text is ordered
 	kinds    map[string]collKind // the synthetic columns of this SELECT whose texts a COLLATE orders, and how
 	hoisted  map[string]collKind // the columns a grouped query with windows hands its second stage, and how a COLLATE orders each
+
+	// SrcLabels is for each column of the rows the statement reads the COLLATE it carries, "" where none, nil where no column does, and shorter where the columns after the last that carries one do not: a column of a derived table or a WITH name answers the COLLATE of the select item it came from.
+	SrcLabels []string
 
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
