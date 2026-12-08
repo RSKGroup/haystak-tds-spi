@@ -394,7 +394,7 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 		}
 		for _, o := range append(append([]catalog.Column(nil), nt.cols...), nd.cols[:j]...) {
 			if strings.EqualFold(o.Name, c.Name) {
-				return &numberedError{2705, "Column names in each table must be unique. Column name '" + c.Name + "' in table '" + tname + "' is specified more than once."}
+				return withState(2705, "Column names in each table must be unique. Column name '"+c.Name+"' in table '"+tname+"' is specified more than once.", 4)
 			}
 		}
 	}
@@ -510,7 +510,7 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 		}
 		seen[strings.ToLower(n)] = true
 		if s.objectNamed(n) {
-			return exec.ErrorList([]error{&numberedError{2714, "There is already an object named '" + n + "' in the database."}, couldNotCreate})
+			return exec.ErrorList([]error{withState(2714, "There is already an object named '"+n+"' in the database.", 5), couldNotCreate})
 		}
 		if kind, _ := nt.indexNamed(n); kind != 0 && n != "" {
 			return exec.ErrorList([]error{&numberedError{1913, "The operation failed because an index or statistics with name '" + n + "' already exists on table '" + tname + "'."}, couldNotCreate})
@@ -853,7 +853,7 @@ func (nt *tempTable) alterColumn(ctx context.Context, b tds.Backend, ref objRef,
 	if col.Identity {
 		switch n := convName(typ); {
 		case n != "int" && n != "bigint" && n != "smallint" && n != "tinyint" && !(n == "decimal" && typ.Scale == 0):
-			return &numberedError{2749, "Identity column '" + col.Name + "' must be of data type int, bigint, smallint, tinyint, or decimal or numeric with a scale of 0, unencrypted, and constrained to be nonnullable."}
+			return withState(2749, "Identity column '"+col.Name+"' must be of data type int, bigint, smallint, tinyint, or decimal or numeric with a scale of 0, unencrypted, and constrained to be nonnullable.", 3)
 		case spec.nullSaid && spec.nullable:
 			return &numberedError{8147, "Could not create IDENTITY attribute on nullable column '" + col.Name + "', table '" + ref.name() + "'."}
 		}

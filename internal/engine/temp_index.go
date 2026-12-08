@@ -533,11 +533,13 @@ func dropTempIndex(ctx context.Context, b tds.Backend, s *tempStore, sql string)
 		return false, nil
 	}
 	for _, it := range items {
-		missing := &numberedError{3701, "Cannot drop the index '" + it.table.text + "." + it.index + "', because it does not exist or you do not have permission."}
+		missing := func(state uint8) error {
+			return withState(3701, "Cannot drop the index '"+it.table.text+"."+it.index+"', because it does not exist or you do not have permission.", state)
+		}
 		t, ok := s.get(it.table.name())
 		if !ok {
 			if !ifExists {
-				return true, missing
+				return true, missing(6)
 			}
 			continue
 		}
@@ -545,14 +547,14 @@ func dropTempIndex(ctx context.Context, b tds.Backend, s *tempStore, sql string)
 		switch kind {
 		case 0:
 			if !ifExists {
-				return true, missing
+				return true, missing(7)
 			}
 		case 'k':
-			what := "UNIQUE KEY"
+			what, state := "UNIQUE KEY", uint8(5)
 			if t.keys[at].kind == 'P' {
-				what = "PRIMARY KEY"
+				what, state = "PRIMARY KEY", 4
 			}
-			return true, &numberedError{3723, "An explicit DROP INDEX is not allowed on index '" + it.table.text + "." + it.index + "'. It is being used for " + what + " constraint enforcement."}
+			return true, withState(3723, "An explicit DROP INDEX is not allowed on index '"+it.table.text+"."+it.index+"'. It is being used for "+what+" constraint enforcement.", state)
 		default:
 			nt := t.clone()
 			if kind == 'i' {
