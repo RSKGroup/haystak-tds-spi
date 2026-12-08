@@ -23,6 +23,12 @@ func Join(lcols []catalog.Column, lrows [][]any, jt tds.JoinType, rcols []catalo
 	if name := ambiguousInCond(cols, on); name != "" {
 		return nil, nil, &sqlError{209, "Ambiguous column name '" + bareName(name) + "'."}
 	}
+	if env != nil && len(env.SrcLabels) > 0 {
+		carry := &carrier{cols: cols, idx: idx, labels: env.SrcLabels}
+		if on = carry.expr(on); carry.err != nil {
+			return nil, nil, carry.err
+		}
+	}
 	env = joinEnv(env, cols, idx)
 	rightMatched := make([]bool, len(rrows))
 	var out [][]any

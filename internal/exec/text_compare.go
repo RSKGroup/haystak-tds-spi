@@ -229,7 +229,7 @@ func foldPair(p *tds.Predicate) (truth, bool) {
 	}
 	switch {
 	case p.Op == tds.OpLike:
-		return likeTruth(l, r, p.CaseSensitive, foldKind(p, national), p.Escape), true
+		return likeTruth(l, r, p.CaseSensitive, foldKind(p, national), windowsCI(p.Collate), p.Escape, national || listNational(p, 0)), true
 	case compareVerb(p.Op) != "":
 		return cmpTruth(p.Op, l, r, p.CaseSensitive, national), true
 	}

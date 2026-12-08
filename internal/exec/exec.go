@@ -59,8 +59,10 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	if env == nil {
 		env = &Env{}
 	}
+	carry := &carrier{cols: cols, idx: idx, labels: env.SrcLabels, alias: q.FromAlias}
 	{
 		e := *env
+		e.SrcLabels = nil
 		e.colType = func(name string) (types.Type, bool) { return colTypeOf(cols, idx)(name) }
 		e.colFrom = columnSource(q, cols, idx, e.CurrentDB)
 		e.srcTypes(cols, idx)
@@ -74,7 +76,13 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 				e.markKind(cols[i].Name, settled(collationOrder(label), isNationalType(cols[i].Type)))
 			}
 		}
+		e.markCarried(carry)
 		env = &e
+	}
+	if len(carry.labels) > 0 {
+		if q = carry.carryQuery(q); carry.err != nil {
+			return nil, carry.err
+		}
 	}
 	typeSubSelects(cols, idx, q, env)
 	if err := staticChecks(q, env); err != nil {
@@ -520,6 +528,9 @@ type Env struct {
 	kinds    map[string]collKind // the synthetic columns of this SELECT whose texts a COLLATE orders, and how
 	hoisted  map[string]collKind // the columns a grouped query with windows hands its second stage, and how a COLLATE orders each
 
+	// SrcLabels is for each column of the rows the statement reads the COLLATE it carries, "" where none, nil where no column does, and shorter where the columns after the last that carries one do not: a column of a derived table or a WITH name answers the COLLATE of the select item it came from.
+	SrcLabels []string
+
 	srcCols []catalog.Column // the columns an expression reads, to type the branches of a CASE that are not chosen
 	srcIdx  map[string]int
 	plans   *typePlans
@@ -614,7 +625,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), windowsCI(p.Collate), p.Escape, env.likeNationalOf(p)), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {
@@ -747,10 +758,14 @@ func subValues(idx map[string]int, row []any, cols []catalog.Column, p *tds.Pred
 }
 
 // Like is T-SQL's LIKE under the default case-insensitive collation, as a catalog procedure reads a name pattern.
-func Like(s, pattern string) bool { return likeMatch(s, pattern, false, collNone, 0) }
+func Like(s, pattern string) bool { return likeMatch(s, pattern, false, collNone, false, 0) }
 
-// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none); a range of an exact collation follows the order kind says.
-func likeMatch(s, pattern string, exact bool, kind collKind, esc rune) bool {
+// likeMatch is T-SQL's LIKE (% _ [set] [a-f] [^set], esc before a character makes it literal; 0 for none); a range of an exact collation follows the order kind says, and one of a case-insensitive condition the Windows order, of the characters as they were written, where windows is true.
+func likeMatch(s, pattern string, exact bool, kind collKind, windows bool, esc rune) bool {
+	var ostr, opat []rune
+	if windows && !exact {
+		ostr, opat = []rune(s), []rune(pattern)
+	}
 	if !exact {
 		s, pattern = fold.Key(s), fold.Key(pattern)
 		if esc >= 'A' && esc <= 'Z' {
@@ -775,7 +790,12 @@ func likeMatch(s, pattern string, exact bool, kind collKind, esc rune) bool {
 			case c == '_':
 				matched, pi = true, pi+1
 			case c == '[':
-				if in, n := likeClass(pat[pi:], str[si], esc, exact, kind); n > 0 {
+				var rest []rune
+				var co rune
+				if ostr != nil {
+					rest, co = opat[pi:], ostr[si]
+				}
+				if in, n := likeClass(pat[pi:], str[si], esc, exact, kind, rest, co); n > 0 {
 					matched, pi = in, pi+n
 				} else {
 					matched, pi = str[si] == '[', pi+1
@@ -800,23 +820,29 @@ func likeMatch(s, pattern string, exact bool, kind collKind, esc rune) bool {
 	return pi == len(pat)
 }
 
-// likeClass matches c against the [set] opening p (n its length, 0 if unclosed); esc makes ^ - ] plain members.
-func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind) (in bool, n int) {
+// likeClass matches c against the [set] opening p (n its length, 0 if unclosed); esc makes ^ - ] plain members. rest, the same set of the pattern as it was written, and co, the character as it was written, are given where a range reads the Windows order, which tells a capital letter by its code point.
+func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind, rest []rune, co rune) (in bool, n int) {
 	i := 1
 	neg := i < len(p) && p[i] == '^'
 	if neg {
 		i++
 	}
 	start := i
-	var set []rune
+	var set, written []rune
 	var plain []bool
 	for i < len(p) && (p[i] != ']' || i == start) {
 		if esc != 0 && p[i] == esc && i+1 < len(p) {
 			set, plain = append(set, p[i+1]), append(plain, true)
+			if rest != nil {
+				written = append(written, rest[i+1])
+			}
 			i += 2
 			continue
 		}
 		set, plain = append(set, p[i]), append(plain, false)
+		if rest != nil {
+			written = append(written, rest[i])
+		}
 		i++
 	}
 	if i >= len(p) {
@@ -824,7 +850,11 @@ func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind) (in bool, 
 	}
 	for k := 0; k < len(set); k++ {
 		if k+2 < len(set) && set[k+1] == '-' && !plain[k+1] {
-			in = in || inRange(c, set[k], set[k+2], exact, kind)
+			if rest != nil {
+				in = in || inRange(co, written[k], written[k+2], false, kind, true)
+			} else {
+				in = in || inRange(c, set[k], set[k+2], exact, kind, false)
+			}
 			k += 2
 			continue
 		}
@@ -833,9 +863,11 @@ func likeClass(p []rune, c rune, esc rune, exact bool, kind collKind) (in bool, 
 	return in != neg, i + 1
 }
 
-// inRange is whether c lies from lo to hi: in the order of the default collation, by the order of the COLLATE where kind is one, otherwise by code point.
-func inRange(c, lo, hi rune, exact bool, kind collKind) bool {
+// inRange is whether c lies from lo to hi: in the Windows order where windows is true (a condition that is not case-sensitive reads it for an nvarchar and under a Windows collation); else, where the condition is not case-sensitive, in the order of the default collation; else by the order of the COLLATE where kind is one, otherwise by code point.
+func inRange(c, lo, hi rune, exact bool, kind collKind, windows bool) bool {
 	switch {
+	case windows:
+		return fold.CompareCharCI(c, lo) >= 0 && fold.CompareCharCI(c, hi) <= 0
 	case !exact:
 		return fold.CompareRune(c, lo) >= 0 && fold.CompareRune(c, hi) <= 0
 	case kind == collNone:

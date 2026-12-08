@@ -164,6 +164,9 @@ func (p *parser) queryBody() (*tds.Query, error) {
 	if p.frameErr != nil {
 		return nil, p.frameErr
 	}
+	if p.collateErr != nil {
+		return nil, p.collateErr
+	}
 	if len(ctes) > 0 && !p.hasOption && bareSelect(q) {
 		return nil, &sqlError{422, "Common table expression defined but not used."}
 	}
@@ -402,12 +405,13 @@ type parser struct {
 	callName   string // the function name as the statement wrote it, set where a call is read
 	windowName string // callName of the call whose OVER is read next, which the window's error messages repeat
 
-	plainCall bool   // the call being read is a name with no schema before it
-	castFn    string // PARSE or TRY_PARSE while the type of one is read
-	bindErr   error  // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
-	frameErr  error  // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
-	orderErr  error  // the first nested query with an ORDER BY and no TOP or OFFSET (1033), which SQL Server raises before any other bind error
-	colErr    error  // the first sub-select that answers a value or a list with more or fewer than one column (116)
+	plainCall  bool   // the call being read is a name with no schema before it
+	castFn     string // PARSE or TRY_PARSE while the type of one is read
+	bindErr    error  // the first error SQL Server raises when it binds a window function (10752, 4112, 10758, 10756, 10759), held until the statement has parsed
+	frameErr   error  // the first window frame that is not valid (4193, 4194), which SQL Server raises after the rest of the window's checks
+	orderErr   error  // the first nested query with an ORDER BY and no TOP or OFFSET (1033), which SQL Server raises before any other bind error
+	collateErr error  // the first collation conflict (468) of two COLLATE labels in one operation, held until the statement has parsed
+	colErr     error  // the first sub-select that answers a value or a list with more or fewer than one column (116)
 
 	offsets map[*tds.Query]bool // the SELECTs that wrote an OFFSET
 
@@ -3312,6 +3316,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 	collate := func() {
 		cs = cs || p.collateCS
 	}
+	leftLabel := operandLabel(left)
 	col := ""
 	var leftExpr *tds.ValueExpr
 	if left.Kind == tds.ValCol {
@@ -3365,24 +3370,33 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			}
 			p.next()
 			p.holdOneColumn(sub)
+			p.holdSub("equal to", leftLabel, sub)
 			return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs, Collate: p.collationRead(start)}}), nil
 		}
 		if p.peek().kind == tLParen {
 			if sub, ok := p.nestedQuery(); ok {
 				p.holdOneColumn(sub)
+				p.holdSub("equal to", leftLabel, sub)
 				return wrap(&tds.Expr{Pred: &tds.Predicate{Column: col, LeftExpr: leftExpr, Op: tds.OpIn, Sub: sub, CaseSensitive: cs, Collate: p.collationRead(start)}}), nil
 			}
 		}
 		var vals []any
 		var exprs []*tds.ValueExpr
 		var nationals []bool
+		labels := []string{leftLabel}
 		for {
 			national := p.peek().kind == tString && p.peek().national
+			held := len(p.collated)
 			v, ve, err := p.inMember()
 			if err != nil {
 				return nil, err
 			}
 			collate()
+			if ve == nil && len(p.collated) > held {
+				labels = append(labels, p.collated[len(p.collated)-1].Collate)
+			} else {
+				labels = append(labels, operandLabel(ve))
+			}
 			vals = append(vals, v)
 			exprs = append(exprs, ve)
 			nationals = append(nationals, national)
@@ -3395,6 +3409,9 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			return nil, p.syntaxNear()
 		}
 		p.next()
+		if leftLabel != "" {
+			p.holdConflict("equal to", labels...)
+		}
 		if !slices.ContainsFunc(exprs, func(e *tds.ValueExpr) bool { return e != nil }) {
 			in := mk(tds.OpIn, vals)
 			if slices.Contains(nationals, true) {
@@ -3431,13 +3448,24 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			mark := &tds.ValueExpr{Kind: tds.ValLit, Lit: string(esc)}
+			if err := p.collateOperand(mark); err != nil {
+				return nil, err
+			}
+			collate()
+			p.holdConflict("like", leftLabel, operandLabel(pat), mark.Collate)
 			e := mk(tds.OpLike, pat)
 			e.Pred.Escape = esc
 			return wrap(e), nil
 		}
+		p.holdConflict("like", leftLabel, operandLabel(pat))
 		// A literal pattern stays a string, the form a backend may push; any other is evaluated per row.
 		if s, ok := pat.Lit.(string); ok && pat.Kind == tds.ValLit {
-			return wrap(mk(tds.OpLike, s)), nil
+			e := mk(tds.OpLike, s)
+			if pat.National {
+				e.Pred.ValueNational = []bool{true}
+			}
+			return wrap(e), nil
 		}
 		return wrap(mk(tds.OpLike, pat)), nil
 
@@ -3448,6 +3476,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			return nil, err
 		}
 		collate()
+		p.holdConflict("greater than or equal to", leftLabel, operandLabel(lo))
 		if err := p.expectKeyword("AND"); err != nil {
 			return nil, err
 		}
@@ -3456,6 +3485,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 			return nil, err
 		}
 		collate()
+		p.holdConflict("less than or equal to", leftLabel, operandLabel(hi))
 		return wrap(&tds.Expr{And: []*tds.Expr{mk(tds.OpGe, boundValue(lo)), mk(tds.OpLe, boundValue(hi))}}), nil
 	}
 
@@ -3477,6 +3507,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.holdSub(opConflictName[op], leftLabel, sub)
 		return quantified(col, leftExpr, op, word, sub, cs, p.collationRead(start)), nil
 	}
 	at := p.pos
@@ -3486,6 +3517,7 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		return nil, err
 	}
 	collate()
+	p.holdConflict(opConflictName[op], leftLabel, operandLabel(rhs))
 	if whole != nil && op == tds.OpEq && p.pos-at == width {
 		rhs = whole
 	}

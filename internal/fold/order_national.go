@@ -63,6 +63,28 @@ func natLookup(r rune) (natChar, bool) {
 	return natChar{}, false
 }
 
+// natRune is the weights of the character r: up to two elements (two for a ligature or a sharp s), or none and the rank of a character that counts only by its place, or none and rank 0 for a character that weighs nothing at all.
+func natRune(r rune) (el [2]elem, n int, rank uint8) {
+	c, ok := natLookup(r)
+	switch {
+	case !ok:
+		if weighsNothing(r) {
+			return el, 0, 0
+		}
+		el[0] = elem{p: foreign + uint32(unicode.ToLower(r)), t: capital(r)}
+		return el, 1, 0
+	case c.sp == natExpands:
+		x := natExpand[r]
+		t := capital(r)
+		el[0], el[1] = elem{p: uint32(x[0].p), s: uint16(x[0].s), t: t}, elem{p: uint32(x[1].p), s: uint16(x[1].s), t: t}
+		return el, 2, 0
+	case c.p != 0:
+		el[0] = elem{p: uint32(c.p), s: uint16(c.s), t: capital(r)}
+		return el, 1, 0
+	}
+	return el, 0, c.sp
+}
+
 // natElems appends the weights of s and the places of its special characters; the trailing spaces are not kept, they pad.
 func natElems(s string, el []elem, sps []special) ([]elem, []special) {
 	for i := 0; i < len(s); {
@@ -73,18 +95,10 @@ func natElems(s string, el []elem, sps []special) ([]elem, []special) {
 			continue
 		}
 		i += n
-		c, ok := natLookup(r)
-		switch {
-		case !ok:
-			el = append(el, elem{p: foreign + uint32(unicode.ToLower(r)), t: capital(r)})
-		case c.sp == natExpands:
-			x := natExpand[r]
-			t := capital(r)
-			el = append(el, elem{p: uint32(x[0].p), s: uint16(x[0].s), t: t}, elem{p: uint32(x[1].p), s: uint16(x[1].s), t: t})
-		case c.p != 0:
-			el = append(el, elem{p: uint32(c.p), s: uint16(c.s), t: capital(r)})
-		case c.sp != 0:
-			sps = append(sps, special{len(el), c.sp})
+		x, k, rank := natRune(r)
+		el = append(el, x[:k]...)
+		if k == 0 && rank != 0 {
+			sps = append(sps, special{len(el), rank})
 		}
 	}
 	for len(el) > 0 && el[len(el)-1].p == natSpace.p && el[len(el)-1].s == natSpace.s {
@@ -188,6 +202,21 @@ func CompareChar(a, b rune) int {
 	}
 	if ta, tb := at(fa, 0, natSpace).t, at(fb, 0, natSpace).t; ta != tb {
 		return cmpUint(uint32(ta), uint32(tb))
+	}
+	return compareElems(ea[len(fa):], eb[len(fb):], natSpace)
+}
+
+// CompareCharCI orders two characters as a range of LIKE does where the condition is case-insensitive and the text an nvarchar, or a varchar under a Windows collation: as CompareChar does without the case of a letter, so a capital and its small letter are one.
+func CompareCharCI(a, b rune) int {
+	var ba, bb [2]elem
+	ea, _ := natElems(string(a), ba[:0], nil)
+	eb, _ := natElems(string(b), bb[:0], nil)
+	if len(ea) > 1 && len(eb) > 1 {
+		return cmpUint(uint32(a), uint32(b))
+	}
+	fa, fb := ea[:min(1, len(ea))], eb[:min(1, len(eb))]
+	if c := compareElems(fa, fb, natSpace); c != 0 {
+		return c
 	}
 	return compareElems(ea[len(fa):], eb[len(fb):], natSpace)
 }

@@ -143,6 +143,11 @@ func (e *Env) predicateKind(p *tds.Predicate) collKind {
 	return settled(k, isNationalType(e.collatedType(left)) || right != nil && isNationalType(e.collatedType(right)))
 }
 
+// windowsCI is whether a COLLATE name is a Windows collation that ignores case (Latin1_General_CI_AS), which orders the characters of a LIKE range by the Windows rules; a SQL_ one orders a varchar as the default collation does.
+func windowsCI(name string) bool {
+	return name != "" && !fold.CaseSensitive(name) && !strings.HasPrefix(strings.ToUpper(name), "SQL_") && !strings.EqualFold(name, "database_default") && !strings.EqualFold(name, "catalog_default")
+}
+
 // orderedTruth is the truth of `v op rhs` for two texts a COLLATE orders; false in the second result where they are no two texts or no COLLATE orders them.
 func (e *Env) orderedTruth(p *tds.Predicate, op tds.Op, v, rhs any) (truth, bool) {
 	a, ok := v.(string)

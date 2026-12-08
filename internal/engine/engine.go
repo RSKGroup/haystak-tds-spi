@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RSKGroup/haystak-tds-spi/internal/collate"
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/infoschema"
@@ -297,6 +298,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 
 	armCols := make([][]catalog.Column, len(arms))
 	armSel := make([][]tds.SelectItem, len(arms))
+	armCarry := make([][]tds.SelectItem, len(arms)) // the select items with the COLLATE each takes from a derived table it reads, which the set operation reads the COLLATE of its columns from
 	armRows := make([][][]any, len(arms))
 	for i, a := range arms {
 		arm := *a
@@ -324,15 +326,19 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			}
 		}
 		armCols[i], armSel[i], armRows[i] = cols, arm.Select, data
+		armCarry[i] = collate.Carrying(&arm)
 		if st := recursionFrom(ctx); st != nil && st.pending != nil && !probing(ctx) {
 			if !concatenation(ops, order, offset, limit, percent) {
 				return nil, st.pending
 			}
 			// UNION ALL sends the rows of each arm as it reads them: an arm that ran into the limit ends the answer.
 			arms, ops = arms[:i+1], ops[:i]
-			armCols, armSel, armRows = armCols[:i+1], armSel[:i+1], armRows[:i+1]
+			armCols, armSel, armRows, armCarry = armCols[:i+1], armSel[:i+1], armRows[:i+1], armCarry[:i+1]
 			break
 		}
+	}
+	if err := exec.UnionConflict(armCols, armCarry, ops); err != nil {
+		return nil, err
 	}
 	armCols, err := exec.UnionGUIDs(armCols, armSel, armRows)
 	if err != nil {
@@ -348,7 +354,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 	for j := range outCols {
 		outCols[j].Type.NonNull = setNonNull(armCols, ops, j)
 	}
-	labels := exec.UnionLabels(armCols, armSel)
+	labels := exec.UnionLabels(armCols, armCarry)
 	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
 	var sources []catalog.Column
 	if len(order) > 0 {
@@ -637,7 +643,9 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		if err != nil {
 			return nil, err
 		}
-		return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
+		env := subEnv(ctx, b, q, false)
+		env.SrcLabels = derivedLabels(q.FromSub, cols)
+		return exec.ApplyWith(cols, data, q, env)
 	}
 
 	if q.FromFunc != nil && len(q.Joins) == 0 {
@@ -1402,6 +1410,10 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 	if err != nil {
 		return nil, err
 	}
+	var labels []string // for each column joined so far the COLLATE it carries
+	if q.FromSub != nil {
+		labels = derivedLabels(q.FromSub, cols)
+	}
 	cols = qualify(cols, fromAlias)
 	for ji, j := range joins {
 		// Each join may scan a whole table, so this is the loop an abandoned query burns in:
@@ -1422,6 +1434,7 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		}
 		var rcols []catalog.Column
 		var rrows [][]any
+		var rlabels []string
 		switch cte := joinedCTE(q, j); {
 		case cte != nil:
 			noteCTERead(ctx, j.Table)
@@ -1459,12 +1472,21 @@ func joinQuery(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, erro
 		if err := fromClash(ctx, q, ji+2); err != nil {
 			return nil, err
 		}
+		switch cte := joinedCTE(q, j); {
+		case cte != nil:
+			rlabels = derivedLabels(cte, rcols)
+		case j.FromSub != nil:
+			rlabels = derivedLabels(j.FromSub, rcols)
+		}
 		rcols = qualify(rcols, jAlias)
+		labels = joinedLabels(labels, len(cols), rlabels, len(rcols))
+		env.SrcLabels = labels
 		cols, rows, err = exec.Join(cols, rows, j.Type, rcols, rrows, j.On, env)
 		if err != nil {
 			return nil, err
 		}
 	}
+	env.SrcLabels = labels
 	return exec.ApplyWith(cols, rows, q, env)
 }
 
