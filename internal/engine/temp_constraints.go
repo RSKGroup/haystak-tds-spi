@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,18 @@ type tempKey struct {
 	want    []string
 	cols    []int
 	cluster bool
+	include []int  // the columns an index carries beyond its key
+	filter  string // the WHERE of a filtered index: only the rows it holds are kept unique
+	ord     int    // the order the index was made in among the table's indexes
+}
+
+// tempIndex is an index CREATE INDEX made that is not unique: it keeps no rule, only its name and columns.
+type tempIndex struct {
+	name    string
+	cols    []int
+	include []int
+	cluster bool
+	ord     int
 }
 
 // tempCheck is a CHECK constraint: its expression and the one column the expression names, -1 when it names none or several.
@@ -32,6 +45,7 @@ type tempCheck struct {
 	name string
 	expr string
 	col  int
+	off  bool // NOCHECK CONSTRAINT: the table does not test its rows against it
 }
 
 func unbracket(s string) string { return strings.Trim(strings.TrimSpace(s), "[]\"") }
@@ -96,6 +110,7 @@ func (d *tempDef) columnRules(k int, tail string, variable bool) {
 				i++
 			}
 		case "DEFAULT":
+			d.defNames[k] = name
 			name = ""
 		case "PRIMARY":
 			if i+1 < len(words) && strings.EqualFold(words[i+1], "KEY") {
@@ -310,7 +325,7 @@ func stripStrings(s string) string {
 	return string(b)
 }
 
-// keyOrder is the order SQL Server tries the unique keys of a row in: the clustered one, then the others from the last written to the first.
+// keyOrder is the order SQL Server tries the unique keys of a row in: the clustered one, then the others by the order they were made in (ord), which is the last written to the first for the keys of one CREATE TABLE or ALTER TABLE.
 func keyOrder(keys []tempKey) []int {
 	var out []int
 	for ki, k := range keys {
@@ -319,12 +334,14 @@ func keyOrder(keys []tempKey) []int {
 			break
 		}
 	}
-	for ki := len(keys) - 1; ki >= 0; ki-- {
-		if !keys[ki].cluster {
-			out = append(out, ki)
+	var rest []int
+	for ki, k := range keys {
+		if !k.cluster || (len(out) > 0 && out[0] != ki) {
+			rest = append(rest, ki)
 		}
 	}
-	return out
+	sort.SliceStable(rest, func(i, j int) bool { return keys[rest[i]].ord < keys[rest[j]].ord })
+	return append(out, rest...)
 }
 
 func hashOf(parts ...string) uint32 {
@@ -364,9 +381,21 @@ func (t *tempTable) shaped(prefix, col, digits string) string {
 	return prefix + "__" + in + "__" + col + digits
 }
 
+// nameConstraints gives each key, CHECK and DEFAULT written without a name the name SQL Server would draw; those that have one are left.
 func (t *tempTable) nameConstraints() {
-	t.keyNames = make([]string, len(t.keys))
+	for len(t.keyNames) < len(t.keys) {
+		t.keyNames = append(t.keyNames, "")
+	}
+	for len(t.checkNames) < len(t.checks) {
+		t.checkNames = append(t.checkNames, "")
+	}
+	if len(t.defNames) != len(t.cols) {
+		t.defNames = append(t.defNames[:min(len(t.defNames), len(t.cols))], make([]string, len(t.cols)-min(len(t.defNames), len(t.cols)))...)
+	}
 	for ki, k := range t.keys {
+		if t.keyNames[ki] != "" {
+			continue
+		}
 		if k.name != "" {
 			t.keyNames[ki] = k.name
 			continue
@@ -379,11 +408,14 @@ func (t *tempTable) nameConstraints() {
 		if k.kind == 'P' {
 			prefix = "PK"
 		}
-		digits := fmt.Sprintf("%08X%08X", hashOf(cols...), hashOf(strconv.FormatInt(t.id, 10), strconv.Itoa(ki)))
+		t.seq++
+		digits := fmt.Sprintf("%08X%08X", hashOf(cols...), hashOf(strconv.FormatInt(t.id, 10), strconv.Itoa(t.seq)))
 		t.keyNames[ki] = t.shaped(prefix, "", digits)
 	}
-	t.checkNames = make([]string, len(t.checks))
 	for ci, c := range t.checks {
+		if t.checkNames[ci] != "" {
+			continue
+		}
 		if c.name != "" {
 			t.checkNames[ci] = c.name
 			continue
@@ -392,7 +424,14 @@ func (t *tempTable) nameConstraints() {
 		if c.col >= 0 {
 			col = t.cols[c.col].Name
 		}
-		t.checkNames[ci] = t.shaped("CK", col, fmt.Sprintf("%08X", hashOf(strconv.FormatInt(t.id, 10), "check", strconv.Itoa(ci))))
+		t.seq++
+		t.checkNames[ci] = t.shaped("CK", col, fmt.Sprintf("%08X", hashOf(strconv.FormatInt(t.id, 10), "check", strconv.Itoa(t.seq))))
+	}
+	for k, c := range t.cols {
+		if c.Default != "" && t.defNames[k] == "" {
+			t.seq++
+			t.defNames[k] = t.shaped("DF", c.Name, fmt.Sprintf("%08X", hashOf(strconv.FormatInt(t.id, 10), "default", strconv.Itoa(t.seq))))
+		}
 	}
 }
 
@@ -504,13 +543,44 @@ func (t *tempTable) keySets(ctx context.Context, b tds.Backend) ([]map[string]st
 	}
 	sets := make([]map[string]struct{}, len(t.keys))
 	for ki := range t.keys {
+		in, err := t.members(ctx, b, ki, rows)
+		if err != nil {
+			return nil, err
+		}
 		sets[ki] = make(map[string]struct{}, len(rows))
-		for _, row := range rows {
-			sets[ki][t.keyString(ki, row)] = struct{}{}
+		for i, row := range rows {
+			if in == nil || in[i] {
+				sets[ki][t.keyString(ki, row)] = struct{}{}
+			}
 		}
 	}
 	t.seen = sets
 	return sets, nil
+}
+
+// members is, for each of the rows, whether the key ki holds it: every row, as nil, unless the key is a filtered index, which holds the rows its WHERE is true for.
+func (t *tempTable) members(ctx context.Context, b tds.Backend, ki int, rows [][]any) ([]bool, error) {
+	filter := t.keys[ki].filter
+	if filter == "" || len(rows) == 0 {
+		return nil, nil
+	}
+	pq, err := tsql.Parse("SELECT CASE WHEN (" + filter + ") THEN 1 ELSE 0 END AS [m] FROM [" + t.name + "]")
+	if err != nil {
+		return nil, err
+	}
+	rs, err := exec.ApplyWith(t.cols, rows, pq, subEnv(ctx, b, pq, false))
+	if err != nil {
+		return nil, err
+	}
+	_, vals, err := materialize(rs)
+	if err != nil {
+		return nil, err
+	}
+	in := make([]bool, len(rows))
+	for i, row := range vals {
+		in[i] = fmt.Sprint(row[0]) == "1"
+	}
+	return in, nil
 }
 
 // failedChecks is, for each row, the first CHECK it fails or -1; a check that is NULL for the row is passed.
@@ -525,6 +595,9 @@ func (t *tempTable) failedChecks(ctx context.Context, b tds.Backend, rows [][]an
 	items := make([]string, len(t.checks))
 	for i, c := range t.checks {
 		items[i] = "CASE WHEN NOT (" + c.expr + ") THEN 0 ELSE 1 END AS [c" + strconv.Itoa(i) + "]"
+		if c.off {
+			items[i] = "1 AS [c" + strconv.Itoa(i) + "]"
+		}
 	}
 	pq, err := tsql.Parse("SELECT " + strings.Join(items, ", ") + " FROM [" + t.name + "]")
 	if err != nil {
@@ -629,14 +702,21 @@ func (t *tempTable) enforceInsert(ctx context.Context, b tds.Backend, rows [][]a
 	}
 	fresh := make([]map[string]struct{}, len(t.keys))
 	adds := make([][]string, len(t.keys))
+	held := make([][]bool, len(t.keys))
 	for ki := range fresh {
 		fresh[ki] = map[string]struct{}{}
+		if held[ki], err = t.members(ctx, b, ki, eval); err != nil {
+			return nil, err
+		}
 	}
 	for r, row := range rows {
 		if err := t.nullViolation(row, "INSERT"); err != nil {
 			return nil, err
 		}
 		for _, ki := range t.order {
+			if held[ki] != nil && !held[ki][r] {
+				continue
+			}
 			key := t.keyString(ki, eval[r])
 			if _, dup := seen[ki][key]; dup {
 				return nil, t.duplicate(ctx, b, ki, eval[r])
@@ -708,14 +788,30 @@ func (t *tempTable) enforceUpdate(ctx context.Context, b tds.Backend, at []int, 
 		}
 		for _, ki := range touched {
 			l := keyLog{ki: ki}
-			for _, row := range evalOld {
+			inOld, err := t.members(ctx, b, ki, evalOld)
+			if err != nil {
+				undo()
+				return err
+			}
+			for i, row := range evalOld {
+				if inOld != nil && !inOld[i] {
+					continue
+				}
 				k := t.keyString(ki, row)
 				delete(t.seen[ki], k)
 				l.removed = append(l.removed, k)
 			}
 			logs = append(logs, l)
 			last := &logs[len(logs)-1]
+			inNew, err := t.members(ctx, b, ki, evalNew)
+			if err != nil {
+				undo()
+				return err
+			}
 			for i, row := range evalNew {
+				if inNew != nil && !inNew[i] {
+					continue
+				}
 				k := t.keyString(ki, row)
 				if _, dup := t.seen[ki][k]; dup {
 					undo()
@@ -753,11 +849,17 @@ func (t *tempTable) touchedKeys(targets []int) []int {
 	}
 	var out []int
 	for _, ki := range t.order {
+		touched := false
 		for _, c := range t.keys[ki].cols {
-			if set[c] {
-				out = append(out, ki)
-				break
+			touched = touched || set[c]
+		}
+		if f := t.keys[ki].filter; f != "" {
+			for c := range set {
+				touched = touched || hasWord(f, t.cols[c].Name)
 			}
+		}
+		if touched {
+			out = append(out, ki)
 		}
 	}
 	return out
@@ -774,8 +876,15 @@ func (t *tempTable) forgetKeys(ctx context.Context, b tds.Backend, rows [][]any)
 		return
 	}
 	for ki := range t.keys {
-		for _, row := range eval {
-			delete(t.seen[ki], t.keyString(ki, row))
+		in, err := t.members(ctx, b, ki, eval)
+		if err != nil {
+			t.seen = nil
+			return
+		}
+		for i, row := range eval {
+			if in == nil || in[i] {
+				delete(t.seen[ki], t.keyString(ki, row))
+			}
 		}
 	}
 }

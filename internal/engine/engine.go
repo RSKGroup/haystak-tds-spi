@@ -170,6 +170,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if describing(ctx) && writesUnderDescribe(sql) {
 		return nil, -1, nil
 	}
+	if handled, err := execTempDDL(ctx, b, sql); handled {
+		return nil, -1, err
+	}
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, -1, err
 	}

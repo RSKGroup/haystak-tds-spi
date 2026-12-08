@@ -38,6 +38,10 @@ type tempTable struct {
 	keyNames   []string
 	checkNames []string
 	seen       []map[string]struct{}
+	// indexes are the plain indexes CREATE INDEX made, defNames the name of each column's DEFAULT constraint ("" for none), seq the count of names drawn for constraints made without one.
+	indexes  []tempIndex
+	defNames []string
+	seq      int
 }
 
 // tempDef is the columns of a CREATE TABLE as written.
@@ -51,6 +55,8 @@ type tempDef struct {
 	checks   []tempCheck
 	exact    []bool
 	nullSaid []bool
+	defNames []string
+	written  []string // each column's type as the statement wrote it, "" for a computed column
 	err      error
 }
 
@@ -144,13 +150,66 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
 		nt.computed = def.computed
 		nt.keys, nt.checks, nt.exact = def.keys, def.checks, def.exact
+		for ki := range nt.keys {
+			nt.keys[ki].ord = -ki
+		}
 		nt.order = keyOrder(nt.keys)
+		nt.defNames = def.defNames
 		nt.nameConstraints()
 	}
 	h := s.home(t.Name)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tables[normTemp(t.Name)] = nt
+}
+
+func dup[T any](s []T) []T {
+	if s == nil {
+		return nil
+	}
+	return append([]T(nil), s...)
+}
+
+// clone is a copy of the table that a statement can change and the store take only if the statement succeeds; the rows are shared until a statement changes one.
+func (t *tempTable) clone() *tempTable {
+	nt := *t
+	nt.cols, nt.decls, nt.next, nt.step = dup(t.cols), dup(t.decls), dup(t.next), dup(t.step)
+	nt.computed, nt.rows, nt.keys, nt.checks = dup(t.computed), dup(t.rows), dup(t.keys), dup(t.checks)
+	nt.exact, nt.order, nt.keyNames, nt.checkNames = dup(t.exact), dup(t.order), dup(t.keyNames), dup(t.checkNames)
+	nt.indexes, nt.defNames = dup(t.indexes), dup(t.defNames)
+	nt.seen = nil
+	return &nt
+}
+
+// objectNamed is whether a constraint of the name stands on a temporary table the statement can see: the constraints of all of them share the names of the database's objects.
+func (s *tempStore) objectNamed(name string) bool {
+	for o := s; o != nil; o = o.parent {
+		o.mu.Lock()
+		for _, t := range o.tables {
+			for ki, k := range t.keys {
+				if k.kind != 'I' && strings.EqualFold(t.keyNames[ki], name) {
+					o.mu.Unlock()
+					return true
+				}
+			}
+			for _, n := range append(append([]string(nil), t.checkNames...), t.defNames...) {
+				if n != "" && strings.EqualFold(n, name) {
+					o.mu.Unlock()
+					return true
+				}
+			}
+		}
+		o.mu.Unlock()
+	}
+	return false
+}
+
+// replace puts the changed copy of a table in the place of the table.
+func (s *tempStore) replace(t, nt *tempTable) {
+	r := s.root()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	*t = *nt
 }
 
 // drop removes the nearest table of the name and reports whether there was one.
@@ -636,64 +695,9 @@ func tempColumns(sql string) (*tempDef, bool) {
 	label = strings.Trim(label, "[]\"")
 	variable := strings.HasPrefix(label, "#@")
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
-		part = strings.TrimSpace(part)
-		if part == "" {
+		if !def.addPart(part, variable) {
 			return nil, false
 		}
-		var name, rest string
-		if part[0] == '[' {
-			e := strings.IndexByte(part, ']')
-			if e < 0 {
-				return nil, false
-			}
-			name, rest = part[1:e], part[e+1:]
-		} else {
-			name, rest = firstToken(part)
-			switch strings.ToUpper(name) {
-			case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
-				def.tableRule(part, variable)
-				continue
-			}
-		}
-		word, tail := firstToken(strings.TrimSpace(rest))
-		if strings.EqualFold(word, "AS") {
-			expr := computedExpr(strings.TrimSpace(tail))
-			def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
-			def.decls = append(def.decls, "")
-			def.seed = append(def.seed, 1)
-			def.step = append(def.step, 1)
-			def.computed = append(def.computed, expr)
-			def.exact = append(def.exact, false)
-			def.nullSaid = append(def.nullSaid, false)
-			continue
-		}
-		decl := strings.Trim(word, "[]")
-		tail = strings.TrimSpace(tail)
-		if strings.HasPrefix(tail, "(") {
-			e := batch.CloseParen(tail, 0)
-			if e < 0 {
-				return nil, false
-			}
-			decl += tail[:e+1]
-			tail = tail[e+1:]
-		}
-		typ := systypes.FromDeclared(decl)
-		if typ.Kind == types.Unknown {
-			return nil, false
-		}
-		if strings.Contains(decl, "(") && typ.Kind == types.Time {
-			typ.ScaleDeclared = true
-		}
-		o := columnOptions(tail)
-		typ.Nullable = o.nullable
-		def.cols = append(def.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
-		def.decls = append(def.decls, castable(decl))
-		def.seed = append(def.seed, o.seed)
-		def.step = append(def.step, o.step)
-		def.computed = append(def.computed, "")
-		def.exact = append(def.exact, false)
-		def.nullSaid = append(def.nullSaid, o.nullSaid)
-		def.columnRules(len(def.cols)-1, tail, variable)
 	}
 	table := label
 	if variable {
@@ -701,6 +705,73 @@ func tempColumns(sql string) (*tempDef, bool) {
 	}
 	def.settle(table)
 	return def, len(def.cols) > 0
+}
+
+// addPart reads one part of a column list: a column with its type and constraints, a computed column, or a constraint of the table; false for one it cannot read whole (a type it does not know).
+func (def *tempDef) addPart(part string, variable bool) bool {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return false
+	}
+	var name, rest string
+	if part[0] == '[' {
+		e := strings.IndexByte(part, ']')
+		if e < 0 {
+			return false
+		}
+		name, rest = part[1:e], part[e+1:]
+	} else {
+		name, rest = firstToken(part)
+		switch strings.ToUpper(name) {
+		case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
+			def.tableRule(part, variable)
+			return true
+		}
+	}
+	word, tail := firstToken(strings.TrimSpace(rest))
+	if strings.EqualFold(word, "AS") {
+		expr := computedExpr(strings.TrimSpace(tail))
+		def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
+		def.decls = append(def.decls, "")
+		def.seed = append(def.seed, 1)
+		def.step = append(def.step, 1)
+		def.computed = append(def.computed, expr)
+		def.exact = append(def.exact, false)
+		def.nullSaid = append(def.nullSaid, false)
+		def.defNames = append(def.defNames, "")
+		def.written = append(def.written, "")
+		return true
+	}
+	decl := strings.Trim(word, "[]")
+	tail = strings.TrimSpace(tail)
+	if strings.HasPrefix(tail, "(") {
+		e := batch.CloseParen(tail, 0)
+		if e < 0 {
+			return false
+		}
+		decl += tail[:e+1]
+		tail = tail[e+1:]
+	}
+	typ := systypes.FromDeclared(decl)
+	if typ.Kind == types.Unknown {
+		return false
+	}
+	if strings.Contains(decl, "(") && typ.Kind == types.Time {
+		typ.ScaleDeclared = true
+	}
+	o := columnOptions(tail)
+	typ.Nullable = o.nullable
+	def.cols = append(def.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
+	def.decls = append(def.decls, castable(decl))
+	def.seed = append(def.seed, o.seed)
+	def.step = append(def.step, o.step)
+	def.computed = append(def.computed, "")
+	def.exact = append(def.exact, false)
+	def.nullSaid = append(def.nullSaid, o.nullSaid)
+	def.defNames = append(def.defNames, "")
+	def.written = append(def.written, decl)
+	def.columnRules(len(def.cols)-1, tail, variable)
+	return true
 }
 
 // columnOptions is what the text after a column's type says: NOT NULL, PRIMARY KEY, IDENTITY(seed, step) and DEFAULT.

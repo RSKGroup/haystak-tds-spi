@@ -111,3 +111,6 @@ USE USER VALUES VARYING VIEW WAITFOR WHEN WHERE WHILE WITH WRITETEXT`) {
 	}
 	return m
 }()
+
+// Reserved is whether SQL Server names the word as a keyword in its syntax errors.
+func Reserved(word string) bool { return reservedWords[strings.ToUpper(word)] }
