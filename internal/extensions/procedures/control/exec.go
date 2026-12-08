@@ -84,20 +84,14 @@ var controlLead = map[string]bool{
 // BEGIN TRAN(SACTION) is not control flow, and only a keyword at a statement boundary (depth 0) counts.
 func HasControlFlow(sql string) bool {
 	toks := lex(sql)
-	depth, atStart := 0, true
+	depth := 0
 	for i, t := range toks {
 		switch t.kind {
 		case tParenL:
 			depth++
-			atStart = false
 		case tParenR:
 			if depth > 0 {
 				depth--
-			}
-			atStart = false
-		case tSemi:
-			if depth == 0 {
-				atStart = true
 			}
 		case tWord:
 			if depth == 0 {
@@ -105,8 +99,8 @@ func HasControlFlow(sql string) bool {
 				if !(kw == "BEGIN" && beginsTran(toks, i)) && controlLead[kw] && !dropIf(toks, i) {
 					return true
 				}
-				// SELECT @v = … is a variable assignment (procedural), not a result-set query.
-				if atStart && kw == "SELECT" && i+2 < len(toks) && strings.HasPrefix(toks[i+1].text, "@") && toks[i+2].text == "=" {
+				// SELECT @v = … is a variable assignment (procedural), not a result-set query, wherever it starts a statement.
+				if kw == "SELECT" && selectAssigns(toks, i) {
 					return true
 				}
 				// A variable that takes @@ROWCOUNT takes it where it is set; a batch that is not run in order would read it at the variable's use.
@@ -114,12 +108,39 @@ func HasControlFlow(sql string) bool {
 					return true
 				}
 			}
-			atStart = false
-		default:
-			atStart = false
 		}
 	}
 	return false
+}
+
+// assignOps are the operators that set a variable in a select list: = and the compound forms.
+var assignOps = map[string]bool{"=": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true, "&=": true, "|=": true, "^=": true}
+
+// selectAssigns is whether the SELECT at toks[i] sets a variable: SELECT [DISTINCT | ALL] [TOP n [PERCENT]] @v = e.
+func selectAssigns(toks []tok, i int) bool {
+	j := i + 1
+	if j < len(toks) && (eqKw(toks[j], "DISTINCT") || eqKw(toks[j], "ALL")) {
+		j++
+	}
+	if j < len(toks) && eqKw(toks[j], "TOP") {
+		j++
+		if j < len(toks) && toks[j].kind == tParenL {
+			for depth := 0; j < len(toks); j++ {
+				if toks[j].kind == tParenL {
+					depth++
+				} else if toks[j].kind == tParenR {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+		}
+		j++
+		if j < len(toks) && eqKw(toks[j], "PERCENT") {
+			j++
+		}
+	}
+	return j+1 < len(toks) && strings.HasPrefix(toks[j].text, "@") && assignOps[toks[j+1].text]
 }
 
 // readDoneRunner is a runner that keeps @@ROWCOUNT: a condition and a PRINT leave it 0 once they have read their expression.

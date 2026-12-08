@@ -5,6 +5,7 @@ package control
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
@@ -23,18 +24,19 @@ func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Ru
 		return false, nil
 	}
 	list, tail := splitSelectFrom(strings.TrimSpace(s[len("SELECT "):]))
+	mods, list := splitSelectModifiers(list)
 	type asg struct{ name, expr string }
 	var asgs []asg
 	for _, it := range splitTopCommas(list) {
-		it = strings.TrimSpace(it)
-		eq := topEq(it)
-		if !strings.HasPrefix(it, "@") || eq < 0 {
+		m := assignItem.FindStringSubmatch(strings.TrimSpace(it))
+		if m == nil {
 			return false, nil // not an assignment select
 		}
-		asgs = append(asgs, asg{
-			name: strings.ToLower(strings.TrimPrefix(strings.TrimSpace(it[:eq]), "@")),
-			expr: strings.TrimSpace(it[eq+1:]),
-		})
+		name, expr := strings.ToLower(m[1]), strings.TrimSpace(m[3])
+		if m[2] != "" { // @v += e is @v + (e)
+			expr = "@" + m[1] + " " + m[2] + " (" + expr + ")"
+		}
+		asgs = append(asgs, asg{name: name, expr: expr})
 	}
 	if len(asgs) == 0 {
 		return false, nil
@@ -43,7 +45,7 @@ func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Ru
 	for i, a := range asgs {
 		exprs[i] = declaredExpr(a.expr, sc.types[a.name])
 	}
-	q := "SELECT " + strings.Join(exprs, ", ")
+	q := "SELECT " + mods + strings.Join(exprs, ", ")
 	if tail != "" {
 		q += " " + tail
 	}
@@ -75,6 +77,53 @@ func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Ru
 		}
 	}
 	return true, failed
+}
+
+// assignItem is one item of a select list that sets a variable: @v = e, or a compound @v += e.
+var assignItem = regexp.MustCompile(`(?s)^@([A-Za-z_#$@][\w#$@]*)\s*([-+*/%&|^]?)=(.*)$`)
+
+// splitSelectModifiers cuts DISTINCT, ALL and TOP n [PERCENT] off the front of a select list; mods is what was cut, with a trailing space.
+func splitSelectModifiers(list string) (mods, rest string) {
+	rest = strings.TrimSpace(list)
+	cut := func(n int) {
+		if n > 0 {
+			mods += strings.TrimSpace(rest[:n]) + " "
+		}
+		rest = strings.TrimSpace(rest[n:])
+	}
+	word := func(s string) int { // the length of the first word of s
+		for i := 0; i < len(s); i++ {
+			if isSpaceByte(s[i]) || s[i] == '(' {
+				return i
+			}
+		}
+		return len(s)
+	}
+	if n := word(rest); strings.EqualFold(rest[:n], "DISTINCT") || strings.EqualFold(rest[:n], "ALL") {
+		cut(n)
+	}
+	if n := word(rest); strings.EqualFold(rest[:n], "TOP") {
+		cut(n)
+		if strings.HasPrefix(rest, "(") {
+			depth, i := 0, 0
+			for ; i < len(rest); i++ {
+				if rest[i] == '(' {
+					depth++
+				} else if rest[i] == ')' {
+					if depth--; depth == 0 {
+						break
+					}
+				}
+			}
+			cut(min(i+1, len(rest)))
+		} else {
+			cut(word(rest))
+		}
+		if n := word(rest); strings.EqualFold(rest[:n], "PERCENT") {
+			cut(n)
+		}
+	}
+	return mods, rest
 }
 
 // partialRunner is a runner that reads a query row by row, so that a variable takes the rows before the one that fails.
