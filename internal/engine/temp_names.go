@@ -93,7 +93,7 @@ func (d *tempDef) takenName(s *tempStore) error {
 	return nil
 }
 
-// refusal is the error SQL Server gives for the CREATE TABLE as read, nil for one it makes: the names first (Msg 8166 and 8168, which the errors that follow are added to), then the errors of the keys, the computed columns, the CHECKs and the DEFAULTs, then, for a # table, the first name a table of the session already has.
+// refusal is the error SQL Server gives for the CREATE TABLE as read, nil for one it makes: Msg 8147 and the names first (Msg 8166 and 8168, which the errors that follow are added to), then the errors of the keys, the computed columns, the CHECKs and the DEFAULTs, then, for a # table, the first name a table of the session already has.
 func (d *tempDef) refusal(ctx context.Context, b tds.Backend, s *tempStore, variable bool) error {
 	rest := d.err
 	if rest == nil {
@@ -105,12 +105,11 @@ func (d *tempDef) refusal(ctx context.Context, b tds.Backend, s *tempStore, vari
 	if rest == nil {
 		rest = refuseDefaults(ctx, b, d.cols, d.decls)
 	}
-	if len(d.bad) > 0 {
-		errs := d.bad
+	if head := append(append([]error(nil), d.lead...), d.bad...); len(head) > 0 {
 		if rest != nil {
-			errs = append(append([]error(nil), errs...), exec.SplitErrors(rest)...)
+			head = append(head, exec.SplitErrors(rest)...)
 		}
-		return exec.ErrorList(errs)
+		return exec.ErrorList(head)
 	}
 	if rest != nil || variable {
 		return rest

@@ -15,7 +15,6 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/internal/tsql"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
-	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
@@ -291,10 +290,17 @@ type defaultFor struct {
 
 // declError is the error SQL Server gives a declared type it cannot make a column of, nil for a type it can.
 func declError(col string, pos int, decl string) error {
-	typ := systypes.FromDeclared(decl)
-	word := declWord(decl)
-	if typ.Kind == types.Unknown {
-		return &numberedError{2715, "Column, parameter, or variable #" + strconv.Itoa(pos) + ": Cannot find data type " + word + "."}
+	if systypes.FromDeclared(decl).Kind == types.Unknown {
+		return &numberedError{2715, "Column, parameter, or variable #" + strconv.Itoa(pos) + ": Cannot find data type " + declWord(decl) + "."}
+	}
+	return sizeError(col, pos, decl)
+}
+
+// sizeError is the error SQL Server gives the size, precision or scale a declared type is written with, nil for one it takes; a name it does not know is read as a text type.
+func sizeError(col string, pos int, decl string) error {
+	kind := strings.TrimPrefix(strings.ToLower(declWord(decl)), "sys.")
+	if !isSQLType(decl) {
+		kind = "varchar"
 	}
 	open := strings.IndexByte(decl, '(')
 	if open < 0 {
@@ -305,10 +311,10 @@ func declError(col string, pos int, decl string) error {
 	if err != nil {
 		return nil
 	}
-	switch strings.ToLower(word) {
+	switch kind {
 	case "char", "varchar", "binary", "varbinary", "nchar", "nvarchar":
 		limit := 8000
-		if strings.ToLower(word)[0] == 'n' {
+		if kind[0] == 'n' {
 			limit = 4000
 		}
 		switch {
@@ -328,7 +334,7 @@ func declError(col string, pos int, decl string) error {
 		}
 	case "time", "datetime2", "datetimeoffset":
 		if n > 7 {
-			return &numberedError{1002, "Line 1: Specified scale " + strconv.Itoa(n) + " is invalid."}
+			return withClass(1002, "Line 1: Specified scale "+strconv.Itoa(n)+" is invalid.", 15, 1)
 		}
 	}
 	return nil
@@ -373,15 +379,18 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 		if !constraintStart(words[0]) {
 			colParts++
 		}
-		before := len(nd.cols)
+		before, seen := len(nd.cols), len(nd.shape)
 		if !nd.addPart(part, false) {
 			colName, rest := firstToken(strings.TrimSpace(part))
 			colName = strings.Trim(colName, "[]\"")
-			if word, _ := firstToken(strings.TrimSpace(rest)); word == "" {
+			word, _ := firstToken(strings.TrimSpace(rest))
+			switch {
+			case word == "":
 				return &numberedError{173, "The definition for column '" + colName + "' must include a data type."}
-			} else {
+			case len(nd.shape) == seen:
 				return &numberedError{2715, "Column, parameter, or variable #" + strconv.Itoa(len(nt.cols)+colParts) + ": Cannot find data type " + declWord(word) + "."}
 			}
+			continue // a type SQL Server does not know is found with the columns in order
 		}
 		if len(nd.cols) > before {
 			wv := false
@@ -394,30 +403,22 @@ func (nt *tempTable) alterAdd(ctx context.Context, b tds.Backend, s *tempStore, 
 	if nd.err != nil {
 		return nd.err
 	}
-	if bad := nd.nameErrors(); len(bad) > 0 {
-		return exec.ErrorList(bad)
-	}
 	base := len(nt.cols)
-	for j, c := range nd.cols {
-		if nd.written[j] != "" {
-			if err := declError(c.Name, base+j+1, nd.written[j]); err != nil {
-				return err
-			}
-		}
-		for _, o := range append(append([]catalog.Column(nil), nt.cols...), nd.cols[:j]...) {
-			if strings.EqualFold(o.Name, c.Name) {
-				return withState(2705, "Column names in each table must be unique. Column name '"+c.Name+"' in table '"+tname+"' is specified more than once.", 4)
-			}
-		}
+	if err := nd.sizeError(base); err != nil {
+		return err
 	}
-	identities := 0
-	for _, c := range append(append([]catalog.Column(nil), nt.cols...), nd.cols...) {
+	if head := append(nd.nullIdentities(tname), nd.nameErrors()...); len(head) > 0 {
+		return exec.ErrorList(head)
+	}
+	existing, identities := make([]string, base), 0
+	for k, c := range nt.cols {
+		existing[k] = c.Name
 		if c.Identity {
 			identities++
 		}
 	}
-	if identities > 1 {
-		return &numberedError{2744, "Multiple identity columns specified for table '" + tname + "'. Only one identity column per table is allowed."}
+	if err := nd.shapeError(tname, existing, identities); err != nil {
+		return err
 	}
 	rows := len(nt.rows)
 	for j, c := range nd.cols {

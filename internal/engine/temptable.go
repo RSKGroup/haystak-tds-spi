@@ -59,6 +59,8 @@ type tempDef struct {
 	written  []string // each column's type as the statement wrote it, "" for a computed column
 	named    []nameAt // the names of its constraints and indexes, in the order written
 	bad      []error  // Msg 8166 and 8168 for the names, which SQL Server lists before any other error
+	lead     []error  // Msg 8147 for each IDENTITY column that says NULL, listed before the names
+	shape    []columnAt
 	err      error
 }
 
@@ -885,15 +887,19 @@ func tempColumns(sql string) (*tempDef, bool) {
 	if def.err != nil {
 		return def, true
 	}
-	if unread {
-		return nil, false
-	}
 	table := label
 	if variable {
 		table = "@" + label[2:]
 	}
-	if def.err == nil {
-		def.bad = def.nameErrors()
+	if def.err = def.sizeError(0); def.err != nil {
+		return def, true
+	}
+	def.lead, def.bad = def.nullIdentities(table), def.nameErrors()
+	if def.err = def.shapeError(table, nil, 0); def.err != nil {
+		return def, true
+	}
+	if unread {
+		return nil, false
 	}
 	def.settle(table)
 	return def, len(def.cols) > 0
@@ -921,6 +927,10 @@ func (def *tempDef) addPart(part string, variable bool) bool {
 		}
 	}
 	word, tail := firstToken(strings.TrimSpace(rest))
+	if r := strings.TrimSpace(rest); strings.HasPrefix(r, "[") && strings.Contains(r, "]") {
+		e := strings.IndexByte(r, ']')
+		word, tail = r[:e+1], r[e+1:] // a name with a blank in it
+	}
 	if strings.EqualFold(word, "AS") {
 		expr := computedExpr(strings.TrimSpace(tail))
 		def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
@@ -932,6 +942,7 @@ func (def *tempDef) addPart(part string, variable bool) bool {
 		def.nullSaid = append(def.nullSaid, false)
 		def.defNames = append(def.defNames, "")
 		def.written = append(def.written, "")
+		def.shape = append(def.shape, columnAt{name: name})
 		return true
 	}
 	decl := strings.Trim(word, "[]")
@@ -944,14 +955,18 @@ func (def *tempDef) addPart(part string, variable bool) bool {
 		decl += tail[:e+1]
 		tail = tail[e+1:]
 	}
+	if w, _ := firstToken(strings.TrimSpace(tail)); strings.EqualFold(w, "AS") && def.err == nil {
+		def.err = &numberedError{156, "Incorrect syntax near the keyword 'AS'."} // a computed column has no type
+	}
 	typ := systypes.FromDeclared(decl)
+	o := columnOptions(tail)
 	if typ.Kind == types.Unknown {
+		def.shape = append(def.shape, columnAt{name: name, decl: decl, known: isSQLType(decl), identity: o.identity, nullSaid: o.nullSaid})
 		return false
 	}
 	if strings.Contains(decl, "(") && typ.Kind == types.Time {
 		typ.ScaleDeclared = true
 	}
-	o := columnOptions(tail)
 	typ.Nullable = o.nullable
 	def.cols = append(def.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
 	def.decls = append(def.decls, castable(decl))
@@ -962,6 +977,7 @@ func (def *tempDef) addPart(part string, variable bool) bool {
 	def.nullSaid = append(def.nullSaid, o.nullSaid)
 	def.defNames = append(def.defNames, "")
 	def.written = append(def.written, decl)
+	def.shape = append(def.shape, columnAt{name: name, decl: decl, known: true, identity: o.identity, nullSaid: o.nullSaid})
 	def.columnRules(len(def.cols)-1, tail, variable)
 	return true
 }
