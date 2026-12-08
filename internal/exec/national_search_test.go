@@ -30,7 +30,7 @@ func TestNationalSearchesAnswerAsSQLServerDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone) }
+	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone, true) }
 	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	n, bad := 0, 0
@@ -65,7 +65,7 @@ func TestNationalSearchesAnswerAsSQLServerDoes(t *testing.T) {
 
 // A NUL in a pattern is no escape where none is written, and a byte that is no UTF-8 weighs as itself.
 func TestANationalPatternWithoutAnEscapeReadsEveryCharacterAsItIs(t *testing.T) {
-	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone) }
+	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone, true) }
 	if !likeNational("ab", "a\x00%", 0, in) {
 		t.Error("a NUL in a pattern was read as the escape")
 	}

@@ -25,17 +25,17 @@ func TestARangeOfALikeIsMatchedInTheOrderOfItsCollation(t *testing.T) {
 		{"default", false, collNone, "aAbBcC", "d"},
 	} {
 		for _, r := range c.in {
-			if !likeMatch(string(r), "[a-c]", c.exact, c.kind, 0) {
+			if !likeMatch(string(r), "[a-c]", c.exact, c.kind, false, 0) {
 				t.Errorf("%s: %q is out of [a-c]", c.name, r)
 			}
 		}
 		for _, r := range c.out {
-			if likeMatch(string(r), "[a-c]", c.exact, c.kind, 0) {
+			if likeMatch(string(r), "[a-c]", c.exact, c.kind, false, 0) {
 				t.Errorf("%s: %q is in [a-c]", c.name, r)
 			}
 		}
 	}
-	if likeMatch("B", "[^a-c]", true, collDict, 0) || !likeMatch("C", "[^a-c]", true, collDict, 0) {
+	if likeMatch("B", "[^a-c]", true, collDict, false, 0) || !likeMatch("C", "[^a-c]", true, collDict, false, 0) {
 		t.Errorf("[^a-c] under a dictionary order takes B and not C")
 	}
 }

@@ -103,16 +103,16 @@ func inTruth(v any, list []any, exact bool, national func(i int) bool) truth {
 	return out
 }
 
-// likeTruth matches v against pat; trailing blanks of v are ignored, those of the pattern are significant, and both count for an nvarchar.
-func likeTruth(v, pat any, exact bool, kind collKind, esc rune, national bool) truth {
+// likeTruth matches v against pat; trailing blanks of v are ignored, those of the pattern are significant, and both count for an nvarchar. A character range of a case-insensitive condition reads the Windows order for an nvarchar and where windows says the COLLATE is a Windows one.
+func likeTruth(v, pat any, exact bool, kind collKind, windows bool, esc rune, national bool) truth {
 	if v == nil || pat == nil {
 		return truthUnknown
 	}
 	s, p := toStr(v), toStr(pat)
 	if national && !exact {
-		return truthOf(likeNational(s, p, esc, func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, kind) }))
+		return truthOf(likeNational(s, p, esc, func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, kind, true) }))
 	}
-	return truthOf(likeMatch(s, p, exact, kind, esc) || (fold.Pad(s) != s && likeMatch(fold.Pad(s), p, exact, kind, esc)))
+	return truthOf(likeMatch(s, p, exact, kind, windows, esc) || (fold.Pad(s) != s && likeMatch(fold.Pad(s), p, exact, kind, windows, esc)))
 }
 
 func nullTruth(op tds.Op, v any) truth {

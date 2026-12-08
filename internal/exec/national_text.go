@@ -113,7 +113,7 @@ func nationalPatIndex(pattern, s string) int64 {
 			us = append(us, u)
 		}
 	}
-	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone) }
+	in := func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, collNone, true) }
 	for i := 0; i <= len(us); i++ {
 		if matchNationalLike(us[i:], items, in) {
 			if i == len(us) {

@@ -203,6 +203,21 @@ func CompareChar(a, b rune) int {
 	return compareElems(ea[len(fa):], eb[len(fb):], natSpace)
 }
 
+// CompareCharCI orders two characters as a range of LIKE does where the condition is case-insensitive and the text an nvarchar, or a varchar under a Windows collation: as CompareChar does without the case of a letter, so a capital and its small letter are one.
+func CompareCharCI(a, b rune) int {
+	var ba, bb [2]elem
+	ea, _ := natElems(string(a), ba[:0], nil)
+	eb, _ := natElems(string(b), bb[:0], nil)
+	if len(ea) > 1 && len(eb) > 1 {
+		return cmpUint(uint32(a), uint32(b))
+	}
+	fa, fb := ea[:min(1, len(ea))], eb[:min(1, len(eb))]
+	if c := compareElems(fa, fb, natSpace); c != 0 {
+		return c
+	}
+	return compareElems(ea[len(fa):], eb[len(fb):], natSpace)
+}
+
 func keyNational(s string) string {
 	var ba [32]elem
 	var sa [4]special
