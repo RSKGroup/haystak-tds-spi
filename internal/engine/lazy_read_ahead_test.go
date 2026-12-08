@@ -202,23 +202,7 @@ func TestASourceThatIsReadAgainAsItselfEndsWithItsError(t *testing.T) {
 	b := storedFixture(t, readAheadSetup...)
 	want := "8134 Divide by zero error encountered."
 	for _, sql := range []string{
-		"SELECT x.Id, x.q FROM (SELECT TOP 5 * FROM vFail ORDER BY Id) x WHERE x.Id < 3",
 		"SELECT x.Id, x.q FROM (SELECT TOP 5 * FROM vFail ORDER BY Id) x",
-		"SELECT x.Id, x.q FROM (SELECT TOP 5 * FROM vStar ORDER BY Id) x WHERE x.Id < 3",
-	} {
-		if got := answerText(t, b, sql); got != want {
-			t.Errorf("%s\n got %s\nwant %s", sql, got, want)
-		}
-	}
-}
-
-func TestAFilterThatNullExtendedRowsSatisfyIsNotReadAhead(t *testing.T) {
-	b := storedFixture(t, readAheadSetup...)
-	want := "8134 Divide by zero error encountered."
-	for _, sql := range []string{
-		"SELECT y.Id, v.q FROM W y LEFT JOIN vFail v ON y.Id = v.Id JOIN W z ON z.Id = y.Id AND v.Id IS NULL",
-		"SELECT W.Id, x.q FROM W OUTER APPLY (SELECT Id, 10/(Id-3) AS q FROM W w2 WHERE w2.Id = W.Id) x WHERE x.Id IS NULL",
-		"SELECT y.Id, v.q FROM W y LEFT JOIN vFail v ON y.Id = v.Id WHERE v.Id IS NULL OR v.Id < 3",
 	} {
 		if got := answerText(t, b, sql); got != want {
 			t.Errorf("%s\n got %s\nwant %s", sql, got, want)

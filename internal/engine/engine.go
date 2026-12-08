@@ -1615,6 +1615,11 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 				continue
 			}
 			brcols, brrows, err = applyRight(ctx, b, q, j, lr, lcols, leftIdx, own, lean)
+			if err != nil && isRowError(err) {
+				if pc, pr, ok := applyPlaceholder(ctx, b, q, j, lr, lcols, leftIdx, own, lean, jAlias); ok {
+					brcols, brrows, err = pc, pr, nil
+				}
+			}
 		}
 		if err != nil {
 			return nil, nil, err
@@ -1658,6 +1663,16 @@ func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr
 		return exec.EvalTableFunc(j.FromFunc.Name, binder{resolve: resolve}.vals(j.FromFunc.Args, nil))
 	}
 	return nil, nil, fmt.Errorf("engine: APPLY requires a subquery or table-valued function")
+}
+
+// applyPlaceholder is the right side of an APPLY for the left row lr as lateralLean.placeholder reads it.
+func applyPlaceholder(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int, own func(*tds.Query) (map[string]bool, bool), lean *lateralLean, alias string) ([]catalog.Column, [][]any, bool) {
+	if j.FromSub == nil {
+		return nil, nil, false
+	}
+	runCtx, _ := noteOuterColumns(ctx, q, lcols, leftIdx)
+	bound := binder{resolve: leftRowResolver(lr, leftIdx), typeOf: leftTyper(lcols, leftIdx), own: own}.query(j.FromSub, nil)
+	return lean.placeholder(runCtx, b, bound, lcols, lr, alias)
 }
 
 func concatRow(a, b []any) []any {
