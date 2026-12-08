@@ -267,6 +267,32 @@ func dateAddText(ve *tds.ValueExpr, args []any, env *Env) error {
 	return err
 }
 
+// dateTextArgs reads each text date of YEAR, MONTH, DAY, DATEPART, DATENAME, DATEDIFF, DATEDIFF_BIG, EOMONTH and DATETRUNC as SQL Server does, as a datetime2: error 241 for a text no date reads. The value is left as it is.
+func dateTextArgs(ve *tds.ValueExpr, args []any, env *Env) error {
+	var at []int
+	switch ve.Func {
+	case "YEAR", "MONTH", "DAY", "EOMONTH":
+		at = []int{0}
+	case "DATEPART", "DATENAME", "DATETRUNC":
+		at = []int{1}
+	case "DATEDIFF", "DATEDIFF_BIG":
+		at = []int{1, 2}
+	}
+	for _, i := range at {
+		if i >= len(args) {
+			continue
+		}
+		text, isText := args[i].(string)
+		if !isText {
+			continue
+		}
+		if _, err := castDate(&tds.ValueExpr{Kind: tds.ValCast, Cast: "DATETIME2", Left: ve.Args[i]}, text, 0, env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dateAddResult gives the result of DATEADD the range and the rounding of its type: a datetime is kept in 1/300 s ticks and a smalldatetime in minutes, a datetime2 and a datetimeoffset in their own scale, and a result outside the type is error 517.
 func dateAddResult(ve *tds.ValueExpr, args []any, out any, env *Env) (any, error) {
 	fn, at, ok := datePartCall(ve)
