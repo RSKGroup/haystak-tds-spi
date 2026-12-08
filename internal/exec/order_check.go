@@ -227,7 +227,7 @@ func orderError(q *tds.Query, env *Env, c *orderErrors) error {
 					c.addErr(err)
 					continue
 				}
-				(&groupCheck{q: q, env: env, c: c, grouping: true}).walk(8127, false).value(o.Expr, false)
+				(&groupCheck{q: q, env: env, c: c, grouping: true}).walk(8127, true).value(o.Expr, false)
 				if len(q.GroupExprs) > 0 {
 					continue
 				}
