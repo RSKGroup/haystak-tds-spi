@@ -3403,7 +3403,11 @@ func (p *parser) predicate() (*tds.Expr, error) {
 		}
 		// A literal pattern stays a string, the form a backend may push; any other is evaluated per row.
 		if s, ok := pat.Lit.(string); ok && pat.Kind == tds.ValLit {
-			return wrap(mk(tds.OpLike, s)), nil
+			e := mk(tds.OpLike, s)
+			if pat.National {
+				e.Pred.ValueNational = []bool{true}
+			}
+			return wrap(e), nil
 		}
 		return wrap(mk(tds.OpLike, pat)), nil
 

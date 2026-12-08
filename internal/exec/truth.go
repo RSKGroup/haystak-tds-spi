@@ -103,12 +103,15 @@ func inTruth(v any, list []any, exact bool, national func(i int) bool) truth {
 	return out
 }
 
-// likeTruth matches v against pat; trailing blanks of v are ignored, those of the pattern are significant.
-func likeTruth(v, pat any, exact bool, kind collKind, esc rune) truth {
+// likeTruth matches v against pat; trailing blanks of v are ignored, those of the pattern are significant, and both count for an nvarchar.
+func likeTruth(v, pat any, exact bool, kind collKind, esc rune, national bool) truth {
 	if v == nil || pat == nil {
 		return truthUnknown
 	}
 	s, p := toStr(v), toStr(pat)
+	if national && !exact {
+		return truthOf(likeNational(s, p, esc, func(c, lo, hi rune) bool { return inRange(c, lo, hi, false, kind) }))
+	}
 	return truthOf(likeMatch(s, p, exact, kind, esc) || (fold.Pad(s) != s && likeMatch(fold.Pad(s), p, exact, kind, esc)))
 }
 

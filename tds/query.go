@@ -40,7 +40,7 @@ type Predicate struct {
 	// SubType is the type of the one column a sub-select of an OpIn, OpAny or OpAll answered, kept where the engine reads it into Value; nil where it is not known, as for a backend that builds a predicate itself, which is read as it was.
 	SubType *types.Type
 
-	// ValueNational[i] is true where member i of an OpIn Value was written N'...', an nvarchar where a bare text is a varchar; nil, as a backend that ignores it sees, reads every text as a varchar.
+	// ValueNational[i] is true where member i of an OpIn Value, or the pattern of an OpLike (i is 0), was written N'...', an nvarchar where a bare text is a varchar; nil, as a backend that ignores it sees, reads every text as a varchar.
 	ValueNational []bool
 
 	// CaseSensitive is set by a _CS_ COLLATE. False means ASCII case-insensitive, which a pushing backend must match.

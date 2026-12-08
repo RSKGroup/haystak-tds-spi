@@ -611,7 +611,7 @@ func evalPred(idx map[string]int, row []any, p *tds.Predicate, env *Env) (truth,
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape, env.likeNationalOf(p)), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {

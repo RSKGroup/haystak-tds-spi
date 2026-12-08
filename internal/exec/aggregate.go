@@ -714,7 +714,7 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 			}
 			pat = pv
 		}
-		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape), nil
+		return likeTruth(v, pat, p.CaseSensitive, env.predicateKind(p), p.Escape, env.likeNationalOf(p)), nil
 	default:
 		rhs := p.Value
 		switch r := rhs.(type) {

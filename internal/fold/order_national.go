@@ -63,6 +63,25 @@ func natLookup(r rune) (natChar, bool) {
 	return natChar{}, false
 }
 
+// natRune is the weights of the character r: up to two elements (two for a ligature or a sharp s), or none and the rank of a character that counts only by its place.
+func natRune(r rune) (el [2]elem, n int, rank uint8) {
+	c, ok := natLookup(r)
+	switch {
+	case !ok:
+		el[0] = elem{p: foreign + uint32(unicode.ToLower(r)), t: capital(r)}
+		return el, 1, 0
+	case c.sp == natExpands:
+		x := natExpand[r]
+		t := capital(r)
+		el[0], el[1] = elem{p: uint32(x[0].p), s: uint16(x[0].s), t: t}, elem{p: uint32(x[1].p), s: uint16(x[1].s), t: t}
+		return el, 2, 0
+	case c.p != 0:
+		el[0] = elem{p: uint32(c.p), s: uint16(c.s), t: capital(r)}
+		return el, 1, 0
+	}
+	return el, 0, c.sp
+}
+
 // natElems appends the weights of s and the places of its special characters; the trailing spaces are not kept, they pad.
 func natElems(s string, el []elem, sps []special) ([]elem, []special) {
 	for i := 0; i < len(s); {
@@ -73,18 +92,10 @@ func natElems(s string, el []elem, sps []special) ([]elem, []special) {
 			continue
 		}
 		i += n
-		c, ok := natLookup(r)
-		switch {
-		case !ok:
-			el = append(el, elem{p: foreign + uint32(unicode.ToLower(r)), t: capital(r)})
-		case c.sp == natExpands:
-			x := natExpand[r]
-			t := capital(r)
-			el = append(el, elem{p: uint32(x[0].p), s: uint16(x[0].s), t: t}, elem{p: uint32(x[1].p), s: uint16(x[1].s), t: t})
-		case c.p != 0:
-			el = append(el, elem{p: uint32(c.p), s: uint16(c.s), t: capital(r)})
-		case c.sp != 0:
-			sps = append(sps, special{len(el), c.sp})
+		x, k, rank := natRune(r)
+		el = append(el, x[:k]...)
+		if k == 0 && rank != 0 {
+			sps = append(sps, special{len(el), rank})
 		}
 	}
 	for len(el) > 0 && el[len(el)-1].p == natSpace.p && el[len(el)-1].s == natSpace.s {

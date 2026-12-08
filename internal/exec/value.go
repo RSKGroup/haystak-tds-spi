@@ -358,6 +358,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		if err := floatArgs(ve, args, env); err != nil {
 			return nil, err
 		}
+		if out, ok := nationalTextFunc(ve, args, env); ok {
+			return out, nil
+		}
 		out := evalFunc(ve.Func, args, env)
 		if err, raised := out.(error); raised {
 			return nil, err
