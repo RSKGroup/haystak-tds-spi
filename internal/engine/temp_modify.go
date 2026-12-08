@@ -105,14 +105,15 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 		}
 		pos, source = qual+"."+pos, m.From
 	}
+	var others []string
+	for _, src := range batch.FromSources(m.From) {
+		if !strings.EqualFold(src, strings.Trim(qual, "[]\"")) {
+			others = append(others, src)
+		}
+	}
 	var out *outputSpec
 	if m.Output != "" {
-		out = &outputSpec{items: m.Output, into: m.Into, old: true, new: m.Update}
-		for _, src := range batch.FromSources(m.From) {
-			if !strings.EqualFold(src, strings.Trim(qual, "[]\"")) {
-				out.sources = append(out.sources, src)
-			}
-		}
+		out = &outputSpec{items: m.Output, into: m.Into, old: true, new: m.Update, sources: others}
 		if err := out.bind(s, t); err != nil {
 			return true, 0, err
 		}
@@ -162,6 +163,9 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 				return true, 0, err
 			}
 		}
+	}
+	if err := t.refuseConstants(ctx, b, &m, targets, values, strings.Trim(qual, "[]\"")); err != nil {
+		return true, 0, err
 	}
 	r := s.root()
 	r.mu.Lock()

@@ -390,7 +390,7 @@ func execTempInsert(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	if s == nil {
 		return false, 0, nil, nil
 	}
-	rest := strings.TrimSpace(sql)
+	rest := strings.TrimSpace(batch.StripComments(sql))
 	if !hasWordPrefix(rest, "INSERT") {
 		return false, 0, nil, nil
 	}
