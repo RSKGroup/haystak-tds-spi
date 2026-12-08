@@ -49,7 +49,7 @@ func qualifierOf(col string) string {
 // sourceQuals names q's FROM and JOIN sources; exposed keeps only the alias where one is given, as SQL Server does.
 func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 	m := map[string]bool{}
-	add := func(alias, schema, table string) {
+	add := func(alias, db, schema, table string) {
 		if alias != "" {
 			m[strings.ToLower(alias)] = true
 			if exposed {
@@ -62,17 +62,20 @@ func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 				schema = "dbo"
 			}
 			m[strings.ToLower(schema+"."+table)] = true
+			if db != "" {
+				m[strings.ToLower(db+"."+schema+"."+table)] = true
+			}
 		}
 	}
-	add(q.FromAlias, q.Schema, q.Table)
+	add(q.FromAlias, q.Database, q.Schema, q.Table)
 	for _, j := range q.Joins {
-		add(j.Alias, j.Schema, j.Table)
+		add(j.Alias, j.Database, j.Schema, j.Table)
 	}
 	if q.Pivot != nil {
-		add(q.Pivot.Alias, "", "")
+		add(q.Pivot.Alias, "", "", "")
 	}
 	if q.Unpivot != nil {
-		add(q.Unpivot.Alias, "", "")
+		add(q.Unpivot.Alias, "", "", "")
 	}
 	return m
 }
