@@ -204,6 +204,10 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		return nil, "", err
 	}
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
+		if err := s.prebindControl(ctx, sql); err != nil {
+			setLastError(ctx, err)
+			return nil, "", err
+		}
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
 		res := make([]Result, 0, len(rows))
@@ -237,6 +241,10 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 	stmts := batch.Split(sql) // a ';' inside a comment, string or [name] does not split
 	// SQL Server reads the whole batch before it runs a statement of it
 	if err := txSyntax(sql, stmts); err != nil {
+		setLastError(ctx, err)
+		return nil, "", err
+	}
+	if err := s.prebind(ctx, stmts); err != nil { // and binds it to the tables that are there
 		setLastError(ctx, err)
 		return nil, "", err
 	}

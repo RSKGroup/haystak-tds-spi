@@ -16,30 +16,31 @@ import (
 // variable to the engine through the Runner seam -- its own architectural addition. GOTO needs a
 // program-counter executor for non-structured jumps and is a discouraged pattern.
 
-// trySelectAssign handles `SELECT @a = expr [, @b = expr2] [FROM …]`: it runs the right-hand expressions
-// and binds the variables to the last row's values. Returns handled=false for an ordinary SELECT.
-func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Runner) (bool, error) {
+// assignment is one `@v = expr` item of a SELECT that sets variables.
+type assignment struct{ name, expr string }
+
+// assignQuery reads `SELECT @a = expr [, @b = expr2] [FROM ...]` as the query that answers the values and the variables they go to; false for an ordinary SELECT.
+func assignQuery(sql string, sc *scope) (string, []assignment, bool) {
 	s := strings.TrimSpace(sql)
 	if !hasPrefixFold(s, "SELECT ") {
-		return false, nil
+		return "", nil, false
 	}
 	list, tail := splitSelectFrom(strings.TrimSpace(s[len("SELECT "):]))
 	mods, list := splitSelectModifiers(list)
-	type asg struct{ name, expr string }
-	var asgs []asg
+	var asgs []assignment
 	for _, it := range splitTopCommas(list) {
 		m := assignItem.FindStringSubmatch(strings.TrimSpace(it))
 		if m == nil {
-			return false, nil // not an assignment select
+			return "", nil, false // not an assignment select
 		}
 		name, expr := strings.ToLower(m[1]), strings.TrimSpace(m[3])
 		if m[2] != "" { // @v += e is @v + (e)
 			expr = "@" + m[1] + " " + m[2] + " (" + expr + ")"
 		}
-		asgs = append(asgs, asg{name: name, expr: expr})
+		asgs = append(asgs, assignment{name: name, expr: expr})
 	}
 	if len(asgs) == 0 {
-		return false, nil
+		return "", nil, false
 	}
 	exprs := make([]string, len(asgs))
 	for i, a := range asgs {
@@ -48,6 +49,16 @@ func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Ru
 	q := "SELECT " + mods + strings.Join(exprs, ", ")
 	if tail != "" {
 		q += " " + tail
+	}
+	return q, asgs, true
+}
+
+// trySelectAssign handles `SELECT @a = expr [, @b = expr2] [FROM …]`: it runs the right-hand expressions
+// and binds the variables to the last row's values. Returns handled=false for an ordinary SELECT.
+func trySelectAssign(ctx context.Context, sql string, sc *scope, run routines.Runner) (bool, error) {
+	q, asgs, ok := assignQuery(sql, sc)
+	if !ok {
+		return false, nil
 	}
 	exec := run.Exec
 	if pr, ok := run.(partialRunner); ok {

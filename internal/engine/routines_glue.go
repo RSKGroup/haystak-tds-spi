@@ -147,6 +147,11 @@ func handleRoutineDDL(ctx context.Context, b tds.Backend, sql string) (bool, err
 	if handled, err := views.HandleDDL(ctx, store, db, sql); handled {
 		return true, err
 	}
+	if text, ok := procedures.BindText(sql); ok { // SQL Server binds the body to the tables that are there when it reads the statement
+		if err := bindText(ctx, b, text, 1); err != nil {
+			return true, err
+		}
+	}
 	return procedures.HandleDDL(ctx, store, db, sql)
 }
 
