@@ -203,7 +203,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		setLastError(ctx, err)
 		return nil, "", err
 	}
-	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
+	if !batch.RoutineHead(sql) && routines.AssignFrom(ctx) == nil && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		if err := s.prebindControl(ctx, sql); err != nil {
 			setLastError(ctx, err)
 			return nil, "", err

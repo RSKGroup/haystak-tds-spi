@@ -93,13 +93,7 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 			}
 			def, ok := tempColumns(sql)
 			if ok {
-				if def.err != nil {
-					return 0, true, def.err
-				}
-				if err := def.typeComputed(ctx, b); err != nil {
-					return 0, true, err
-				}
-				if err := def.checkChecks(ctx, b); err != nil {
+				if err := def.refusal(ctx, b, s, strings.HasPrefix(normTemp(t.Name), "#@")); err != nil {
 					return 0, true, err
 				}
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
@@ -180,6 +174,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if describing(ctx) && writesUnderDescribe(sql) {
 		return nil, -1, nil
 	}
+	if handled, err := execTempDDL(ctx, b, sql); handled {
+		return nil, -1, err
+	}
 	if handled, err := dropIfExists(ctx, b, sql); handled {
 		return nil, ddlDone, err
 	}
@@ -199,10 +196,16 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 	if handled, err := handleRoutineDDL(ctx, b, sql); handled {
 		return nil, ddlDone, err
 	}
-	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
+	if handled, affected, rs, err := execTempInsertSource(ctx, b, sql); handled {
+		if rs != nil {
+			return rs, -1, err
+		}
 		return nil, affected, err
 	}
-	if handled, affected, err := execTempModify(ctx, b, sql); handled {
+	if handled, affected, rs, err := execTempModify(ctx, b, sql); handled {
+		if rs != nil {
+			return rs, -1, err
+		}
 		return nil, affected, err
 	}
 	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {
@@ -343,11 +346,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		return nil, err
 	}
 	for j := range outCols {
-		for _, ac := range armCols {
-			if j >= len(ac) || !ac[j].Type.NonNull {
-				outCols[j].Type.NonNull = false
-			}
-		}
+		outCols[j].Type.NonNull = setNonNull(armCols, ops, j)
 	}
 	labels := exec.UnionLabels(armCols, armSel)
 	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
@@ -382,6 +381,28 @@ func concatenation(ops []tds.SetOp, order []tds.OrderItem, offset, limit int, pe
 		}
 	}
 	return len(order) == 0 && offset == 0 && limit == 0 && !percent
+}
+
+// setNonNull is whether column j of a set operation is described NOT NULL: an INTERSECT is when either side is, an EXCEPT when its left side is, and a UNION or a UNION ALL when both are; INTERSECT binds first.
+func setNonNull(armCols [][]catalog.Column, ops []tds.SetOp, j int) bool {
+	nn := func(i int) bool { return armCols[i][j].Type.NonNull }
+	terms := []bool{nn(0)}
+	var outer []tds.SetOp
+	for i, op := range ops {
+		if op == tds.SetIntersect {
+			terms[len(terms)-1] = terms[len(terms)-1] || nn(i+1)
+			continue
+		}
+		terms = append(terms, nn(i+1))
+		outer = append(outer, op)
+	}
+	result := terms[0]
+	for i, op := range outer {
+		if op != tds.SetExcept {
+			result = result && terms[i+1]
+		}
+	}
+	return result
 }
 
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT

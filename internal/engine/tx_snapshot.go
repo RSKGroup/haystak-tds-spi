@@ -62,8 +62,8 @@ func restoreTables(s *tempStore, snap txSnapshot) {
 	}
 }
 
-// shape is a copy of the table with its columns and its rules and none of its rows, for a statement to be read against; it shares only the identity counters, which no statement it is read for moves.
-func (t *tempTable) shape() *tempTable {
+// rowless is a copy of the table with its columns and its rules and none of its rows, for a statement to be read against; it shares only the identity counters, which no statement it is read for moves.
+func (t *tempTable) rowless() *tempTable {
 	c := *t
 	c.cols = slices.Clone(t.cols)
 	c.decls = slices.Clone(t.decls)
@@ -75,13 +75,23 @@ func (t *tempTable) shape() *tempTable {
 	c.order = slices.Clone(t.order)
 	c.keyNames = slices.Clone(t.keyNames)
 	c.checkNames = slices.Clone(t.checkNames)
+	c.seed = slices.Clone(t.seed)
+	c.defNames = slices.Clone(t.defNames)
+	c.indexes = make([]tempIndex, len(t.indexes))
+	for i, x := range t.indexes {
+		x.cols, x.include = slices.Clone(x.cols), slices.Clone(x.include)
+		c.indexes[i] = x
+	}
+	if t.indexes == nil {
+		c.indexes = nil
+	}
 	c.rows, c.seen = nil, nil
 	return &c
 }
 
 // txClone is a copy of the table for a transaction's snapshot; it shares nothing a statement changes but the identity counters, which a rollback does not give back; the keys it has seen are worked out again from the rows.
 func (t *tempTable) txClone() *tempTable {
-	c := t.shape()
+	c := t.rowless()
 	c.rows = make([][]any, len(t.rows))
 	for i, r := range t.rows {
 		c.rows[i] = slices.Clone(r)

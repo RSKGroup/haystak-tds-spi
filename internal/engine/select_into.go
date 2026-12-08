@@ -46,6 +46,16 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	if s.exists(name) {
 		return true, 0, nameTaken(name, false)
 	}
+	var ident *identityCall
+	if strings.Contains(strings.ToUpper(sql), "IDENTITY") {
+		var err error
+		if sql, ident, err = takeIdentity(sql, name); err != nil {
+			return true, 0, err
+		}
+		if ident != nil {
+			_, rest, _ = batch.SelectInto(sql)
+		}
+	}
 	rs, err := selectQuery(ctx, b, rest)
 	if err != nil || rs == nil {
 		return true, 0, err
@@ -61,7 +71,21 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 	}
 	def := &tempDef{}
 	seen := map[string]bool{}
-	for _, c := range cols {
+	numbered := -1
+	var numbers []int64
+	var next int64
+	if ident != nil {
+		for i, c := range cols {
+			if strings.EqualFold(c.Name, ident.alias) {
+				numbered = i
+				break
+			}
+		}
+		if numbers, next, err = ident.number(len(data)); err != nil {
+			return true, 0, err
+		}
+	}
+	for i, c := range cols {
 		key := strings.ToLower(c.Name)
 		if seen[key] {
 			return true, 0, &numberedError{2705, "Column names in each table must be unique. Column name '" + c.Name + "' in table '" + name + "' is specified more than once."}
@@ -71,11 +95,19 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		if typ.Kind == types.Unknown {
 			typ = types.Type{Kind: types.Int32, Name: "int", NonNull: false}
 		}
-		typ.Nullable, typ.NonNull = !typ.NonNull, false
-		def.cols = append(def.cols, catalog.Column{Name: c.Name, Type: typ})
+		typ.Nullable, typ.NonNull = !typ.NonNull || c.Identity, false // a column that carries an identity stays nullable
+		def.cols = append(def.cols, catalog.Column{Name: c.Name, Type: typ, Identity: i == numbered})
 		def.decls = append(def.decls, castable(declOf(typ)))
 		def.seed = append(def.seed, 1)
+		def.origin = append(def.origin, 1)
 		def.step = append(def.step, 1)
+		if i == numbered {
+			def.cols[i].Type.Nullable = false
+			def.seed[i], def.step[i], def.origin[i] = next, ident.incr, ident.seed
+			for r := range data {
+				data[r][i] = numbers[r]
+			}
+		}
 	}
 	s.create(&catalog.Table{Name: name, Columns: def.cols}, def)
 	n, err := s.insertRows(ctx, b, name, nil, data)

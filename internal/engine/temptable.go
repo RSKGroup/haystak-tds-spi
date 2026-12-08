@@ -27,6 +27,7 @@ type tempTable struct {
 	decls []string // the declared type of each column as written, "" where the statement's own reading of it is all there is
 	next  []int64  // the value the next row takes in each identity column
 	step  []int64  // the increment of each identity column
+	seed  []int64  // the value the first row of each identity column takes, which TRUNCATE TABLE goes back to
 	// computed is the expression of each computed column, "" for the others; nil for a table with none.
 	computed []string
 	rows     [][]any
@@ -38,6 +39,10 @@ type tempTable struct {
 	keyNames   []string
 	checkNames []string
 	seen       []map[string]struct{}
+	// indexes are the plain indexes CREATE INDEX made, defNames the name of each column's DEFAULT constraint ("" for none), seq the count of names drawn for constraints made without one.
+	indexes  []tempIndex
+	defNames []string
+	seq      int
 }
 
 // tempDef is the columns of a CREATE TABLE as written.
@@ -45,12 +50,19 @@ type tempDef struct {
 	cols     []catalog.Column
 	decls    []string
 	seed     []int64
+	origin   []int64 // the seed of each column when it is not the next value, for a table SELECT INTO numbered
 	step     []int64
 	computed []string
 	keys     []tempKey
 	checks   []tempCheck
 	exact    []bool
 	nullSaid []bool
+	defNames []string
+	written  []string // each column's type as the statement wrote it, "" for a computed column
+	named    []nameAt // the names of its constraints and indexes, in the order written
+	bad      []error  // Msg 8166 and 8168 for the names, which SQL Server lists before any other error
+	lead     []error  // Msg 8147 for each IDENTITY column that says NULL, listed before the names
+	shape    []columnAt
 	err      error
 }
 
@@ -153,9 +165,17 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	nt := &tempTable{name: strings.Trim(t.Name, "[]\""), id: id, cols: append([]catalog.Column(nil), t.Columns...)}
 	if def != nil {
 		nt.decls, nt.next, nt.step = def.decls, append([]int64(nil), def.seed...), def.step
+		nt.seed = append([]int64(nil), def.seed...)
+		if def.origin != nil {
+			nt.seed = append([]int64(nil), def.origin...)
+		}
 		nt.computed = def.computed
 		nt.keys, nt.checks, nt.exact = def.keys, def.checks, def.exact
+		for ki := range nt.keys {
+			nt.keys[ki].ord = -ki
+		}
 		nt.order = keyOrder(nt.keys)
+		nt.defNames = def.defNames
 		nt.nameConstraints()
 	}
 	h := s.home(t.Name)
@@ -165,6 +185,65 @@ func (s *tempStore) create(t *catalog.Table, def *tempDef) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tables[normTemp(t.Name)] = nt
+}
+
+func dup[T any](s []T) []T {
+	if s == nil {
+		return nil
+	}
+	return append([]T(nil), s...)
+}
+
+// clone is a copy of the table that a statement can change and the store take only if the statement succeeds; the rows are shared until a statement changes one.
+func (t *tempTable) clone() *tempTable {
+	nt := *t
+	nt.cols, nt.decls, nt.next, nt.step = dup(t.cols), dup(t.decls), dup(t.next), dup(t.step)
+	nt.seed = dup(t.seed)
+	nt.computed, nt.rows, nt.keys, nt.checks = dup(t.computed), dup(t.rows), dup(t.keys), dup(t.checks)
+	nt.exact, nt.order, nt.keyNames, nt.checkNames = dup(t.exact), dup(t.order), dup(t.keyNames), dup(t.checkNames)
+	nt.indexes, nt.defNames = dup(t.indexes), dup(t.defNames)
+	nt.seen = nil
+	return &nt
+}
+
+// objectNamed is whether a constraint of the name stands on a temporary table the statement can see, the ## tables of the server included: the constraints of all of them share the names of the database's objects.
+func (s *tempStore) objectNamed(name string) bool {
+	for o := s; o != nil; o = o.parent {
+		if o.holdsConstraint(name) {
+			return true
+		}
+	}
+	if g := s.root().glob; g != nil && g.store.holdsConstraint(name) {
+		return true
+	}
+	return false
+}
+
+// holdsConstraint is whether a table of this scope alone has a constraint of the name.
+func (s *tempStore) holdsConstraint(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tables {
+		for ki, k := range t.keys {
+			if k.kind != 'I' && strings.EqualFold(t.keyNames[ki], name) {
+				return true
+			}
+		}
+		for _, n := range append(append([]string(nil), t.checkNames...), t.defNames...) {
+			if n != "" && strings.EqualFold(n, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// replace puts the changed copy of a table in the place of the table.
+func (s *tempStore) replace(t, nt *tempTable) {
+	r := s.root()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	*t = *nt
 }
 
 // drop removes the nearest table of the name and reports whether there was one.
@@ -206,12 +285,22 @@ func (s *tempStore) forgetVariables() {
 }
 
 func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any) (int64, error) {
+	return s.insertRowsOut(ctx, b, name, cols, rows, nil)
+}
+
+// insertRowsOut is insertRows for a statement with an OUTPUT clause: once the rows are checked and before one is stored, the rows as they are stored are given to the clause, and a failure of the clause stores none.
+func (s *tempStore) insertRowsOut(ctx context.Context, b tds.Backend, name string, cols []string, rows [][]any, out *outputSpec) (int64, error) {
 	t, ok := s.get(name)
 	if !ok {
 		return 0, exec.InvalidObjectError(name)
 	}
 	if err := t.computedRefused(cols); err != nil {
 		return 0, err
+	}
+	if out != nil {
+		if err := out.bind(s, t); err != nil {
+			return 0, err
+		}
 	}
 	built := make([][]any, len(rows))
 	for i, row := range rows {
@@ -249,6 +338,11 @@ func (s *tempStore) insertRows(ctx context.Context, b tds.Backend, name string, 
 	adds, err := t.enforceInsert(ctx, b, built)
 	if err != nil {
 		return 0, err
+	}
+	if out != nil {
+		if out.rows, err = out.emit(ctx, b, s, t, nil, built, nil, nil); err != nil {
+			return 0, err
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -324,14 +418,19 @@ func (t *tempTable) mapRow(cols []string, row []any) []any {
 
 // execTempInsertSource handles `INSERT [INTO] #temp [(cols)] (EXEC|SELECT|VALUES) …`: it runs the source and
 // appends the rows to the temp table. Returns handled=false for a non-temp insert or a source it cannot read.
-func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool, int64, error) {
+func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool, int64, tds.Rows, error) {
+	handled, n, out, err := execTempInsert(ctx, b, sql)
+	return handled, n, out.result(), err
+}
+
+func execTempInsert(ctx context.Context, b tds.Backend, sql string) (bool, int64, *outputSpec, error) {
 	s := tempStoreFrom(ctx)
 	if s == nil {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
-	rest := strings.TrimSpace(sql)
+	rest := strings.TrimSpace(batch.StripComments(sql))
 	if !hasWordPrefix(rest, "INSERT") {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 	rest = strings.TrimSpace(rest[len("INSERT"):])
 	if hasWordPrefix(rest, "INTO") {
@@ -339,49 +438,176 @@ func execTempInsertSource(ctx context.Context, b tds.Backend, sql string) (bool,
 	}
 	name, after := firstToken(rest)
 	if !isTempName(name) {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 	after = strings.TrimSpace(after)
+	var hints []targetHint
+	if hasWordPrefix(after, "WITH") {
+		var err error
+		if hints, after, err = refuseWith(after, strings.HasPrefix(normTemp(name), "#@"), 'I'); err != nil {
+			return true, 0, nil, err
+		}
+	}
 	var cols []string
 	if strings.HasPrefix(after, "(") {
 		if end := matchParen(after); end > 0 {
 			cols = splitTopList(after[1:end])
 			after = strings.TrimSpace(after[end+1:])
+			for i, c := range cols {
+				cols[i] = listedName(c)
+			}
+		}
+	}
+	if hasWordPrefix(after, "WITH") {
+		return true, 0, nil, variableWith(false) // a second list, or one after the column list
+	}
+	if t, known := s.get(name); len(hints) > 0 {
+		if !known {
+			return true, 0, nil, withState(208, "Invalid object name '"+strings.Trim(name, "[]\"")+"'.", 0)
+		}
+		if err := t.hintsRefusal(hints, name, cols); err != nil {
+			return true, 0, nil, err
+		}
+	}
+	var out *outputSpec
+	if hasWordPrefix(after, "OUTPUT") {
+		var ok bool
+		if out, after, ok = splitInsertOutput(after); !ok {
+			return false, 0, nil, nil
+		}
+	}
+	handled, n, err := execTempInsertTail(ctx, b, s, name, cols, after, out)
+	return handled, n, out, err
+}
+
+// splitInsertOutput cuts the OUTPUT clause of an INSERT from the source that follows it; false where the clause has no source after it.
+func splitInsertOutput(after string) (*outputSpec, string, bool) {
+	toks := lexDDL(after)
+	o := &outputSpec{new: true}
+	depth, into := 0, -1
+	for i := 1; i < len(toks); i++ {
+		tk := toks[i]
+		switch {
+		case tk.kind == 'p' && tk.text == "(":
+			depth++
+		case tk.kind == 'p' && tk.text == ")":
+			depth--
+		case tk.kind == 'w' && depth == 0:
+			switch strings.ToUpper(tk.text) {
+			case "INTO":
+				if into < 0 {
+					into = i
+				}
+			case "VALUES", "SELECT", "EXEC", "EXECUTE", "DEFAULT":
+				items := after[toks[0].end:tk.at]
+				if into >= 0 {
+					items, o.into = after[toks[0].end:toks[into].at], strings.TrimSpace(after[toks[into].end:tk.at])
+					if o.into == "" {
+						return nil, "", false
+					}
+				}
+				if o.items = strings.TrimSpace(items); o.items == "" {
+					return nil, "", false
+				}
+				return o, after[tk.at:], true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+func (o *outputSpec) result() tds.Rows {
+	if o == nil {
+		return nil
+	}
+	return o.rows
+}
+
+// execTempInsertTail is the insert of the source that follows the target and the column list of an INSERT, with the OUTPUT clause read from before it.
+func execTempInsertTail(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, after string, out *outputSpec) (bool, int64, error) {
+	t, known := s.get(name)
+	if known && (hasWordPrefix(after, "EXEC") || hasWordPrefix(after, "EXECUTE")) {
+		if err := t.listErrors(cols); err != nil {
+			return true, 0, err
+		}
+		if out != nil {
+			return true, 0, &numberedError{483, "The OUTPUT clause cannot be used in an INSERT...EXEC statement."}
 		}
 	}
 	if hasWordPrefix(after, "VALUES") {
-		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]))
+		return execTempInsertValues(ctx, b, s, name, cols, strings.TrimSpace(after[len("VALUES"):]), out)
 	}
-	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") && len(cols) == 0 {
-		n, err := s.insertRows(ctx, b, name, nil, [][]any{{}})
+	if hasWordPrefix(after, "DEFAULT") && hasWordPrefix(strings.TrimSpace(after[len("DEFAULT"):]), "VALUES") {
+		if known {
+			if errs := t.unknownNames(cols); len(errs) > 0 {
+				return true, 0, exec.ErrorList(errs)
+			}
+		}
+		n, err := s.insertRowsOut(ctx, b, name, nil, [][]any{{}}, out)
 		return true, n, err
 	}
 	if !hasWordPrefix(after, "EXEC") && !hasWordPrefix(after, "EXECUTE") && !hasWordPrefix(after, "SELECT") {
 		return false, 0, nil
 	}
-	var raw []int
+	kind := fromExec
 	if hasWordPrefix(after, "SELECT") {
-		after, raw = castSource(ctx, s, name, cols, after)
+		kind = fromSelect
 	}
-	rs, _, err := queryOne(ctx, b, after)
+	source, use := after, cols
+	var raw []int
+	var rs tds.Rows
+	var err error
+	for {
+		if kind == fromSelect {
+			source, raw = castSource(ctx, s, name, use, after)
+		}
+		rs, _, err = queryOne(ctx, b, source)
+		if known && len(use) == 0 && t.identityColumn() >= 0 && exec.NameErrorNumber(err) == 8159 {
+			use = t.withoutIdentity() // one value too few for the table in order, so the identity column is left out
+			continue
+		}
+		break
+	}
+	if err != nil {
+		if known {
+			err = t.sourceTypesFirst(ctx, b, err, use, after)
+			err = sourceWidthError(err, len(cols) > 0)
+		}
+		return true, 0, err
+	}
+	if err := t.refuseColumns(raw, rs.Columns()[len(rs.Columns())-len(raw):]); err != nil { // raw is empty unless the table is known
+		return true, 0, err
+	}
+	got, data, err := materialize(rs)
 	if err != nil {
 		return true, 0, err
 	}
-	_, data, err := materialize(rs)
-	if err != nil {
+	if known {
+		if use, err = t.shape(cols, len(got)-len(raw), kind); err != nil {
+			return true, 0, err
+		}
+		if kind == fromSelect {
+			if err := t.listErrors(cols); err != nil {
+				return true, 0, err
+			}
+		}
+		if source == after {
+			if err := t.refuseColumns(t.targets(use), got); err != nil {
+				return true, 0, err
+			}
+		}
+	}
+	if data, err = checkSourceRows(s, name, raw, data, ansiWarnOffOf(ctx)); err != nil {
 		return true, 0, err
 	}
-	if data, err = checkSourceRows(s, name, raw, data); err != nil {
-		return true, 0, err
-	}
-	n, err := s.insertRows(ctx, b, name, cols, data)
+	n, err := s.insertRowsOut(ctx, b, name, use, data, out)
 	if ne, ok := err.(*numberedError); ok && ne.number == 2628 && !hasWordPrefix(after, "SELECT") { // the rows of a procedure come with no table or column to name
 		err = &numberedError{8152, "String or binary data would be truncated."}
 	}
 	return true, n, err
 }
 
-// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
+// castSource is the SELECT whose columns are read as the columns they go to declare, followed by the columns of a text or binary type as they come (the table's column of each, for the check of their length and, for a binary column, of the type that goes in); the SELECT itself where the table's types are not all known or the SELECT has an ORDER BY a derived table cannot hold.
 func castSource(ctx context.Context, s *tempStore, name string, cols []string, sel string) (string, []int) {
 	t, ok := s.get(name)
 	if !ok {
@@ -405,19 +631,17 @@ func castSource(ctx context.Context, s *tempStore, name string, cols []string, s
 		}
 	}
 	var raw []int
-	if !ansiWarnOffOf(ctx) {
-		for j, at := range target {
-			if _, _, ok := lengthBound(t.decls[at]); ok {
-				cells = append(cells, "src."+names[j])
-				raw = append(raw, at)
-			}
+	for j, at := range target {
+		if _, _, ok := lengthBound(t.decls[at]); ok || t.binaryTarget(at) != "" {
+			cells = append(cells, "src."+names[j])
+			raw = append(raw, at)
 		}
 	}
 	return "SELECT " + strings.Join(cells, ", ") + " FROM (" + sel + ") AS src (" + strings.Join(names, ", ") + ")", raw
 }
 
-// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to, then the rows without those columns; the rows as they are where castSource added none.
-func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]any, error) {
+// checkSourceRows is Msg 2628 for the first row of a cast SELECT whose own text or bytes are longer than the column they go to (not under ANSI_WARNINGS OFF), then the rows without those columns; the rows as they are where castSource added none.
+func checkSourceRows(s *tempStore, name string, raw []int, data [][]any, off bool) ([][]any, error) {
 	t, ok := s.get(name)
 	if !ok || len(raw) == 0 {
 		return data, nil
@@ -425,6 +649,9 @@ func checkSourceRows(s *tempStore, name string, raw []int, data [][]any) ([][]an
 	for i, row := range data {
 		keep := len(row) - len(raw)
 		for e, k := range raw {
+			if off {
+				continue
+			}
 			if err := t.truncation(k, row[keep+e]); err != nil {
 				return nil, err
 			}
@@ -531,6 +758,9 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 		return nil, exec.InvalidObjectError(q.Table)
 	}
 	cols := append([]catalog.Column(nil), t.cols...)
+	for i := range cols {
+		cols[i].Type.NonNull = !cols[i].Type.Nullable // a column that refuses NULL is described NOT NULL
+	}
 	data := make([][]any, len(t.rows))
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)
@@ -555,7 +785,7 @@ func sessionTemp(ctx context.Context) func(string) bool {
 }
 
 // execTempInsertValues reads each value of a VALUES list as the column it goes to declares, as SQL Server converts it, and appends the rows; a list it cannot cut, or a value it cannot cast, is left to the write parser.
-func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, list string) (bool, int64, error) {
+func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name string, cols []string, list string, out *outputSpec) (bool, int64, error) {
 	t, ok := s.get(name)
 	if !ok {
 		return false, 0, nil
@@ -564,14 +794,43 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if !ok {
 		return false, 0, nil
 	}
+	errs := t.unknownNames(cols)
+	var counted error
+	for _, row := range rows {
+		if len(row) == 1 && row[0] == "" {
+			return true, 0, &numberedError{102, "Incorrect syntax near ')'."}
+		}
+		if len(row) != len(rows[0]) {
+			counted = &numberedError{10709, "The number of columns for each row in a table value constructor must be the same."}
+		}
+	}
+	var under []string
+	if counted == nil {
+		under, counted = t.shape(cols, len(rows[0]), fromValues)
+	}
+	if counted != nil {
+		errs = append(errs, counted)
+	}
+	if len(errs) == 0 {
+		if counted = t.repeated(cols); counted != nil {
+			errs = append(errs, counted)
+		}
+	}
+	if len(errs) > 0 {
+		return true, 0, exec.ErrorList(errs)
+	}
+	if out != nil {
+		if err := out.bind(s, t); err != nil {
+			return true, 0, err
+		}
+	}
+	cols = under
 	target := t.targets(cols)
 	if target == nil {
 		return false, 0, nil
 	}
-	for _, row := range rows {
-		if len(row) != len(target) {
-			return false, 0, nil
-		}
+	if err := checkValueTypes(ctx, b, t, target, rows); err != nil {
+		return true, 0, err
 	}
 	if !ansiWarnOffOf(ctx) {
 		if err := checkValueLengths(ctx, b, t, target, rows); err != nil {
@@ -606,7 +865,7 @@ func execTempInsertValues(ctx context.Context, b tds.Backend, s *tempStore, name
 	if err != nil {
 		return true, 0, err
 	}
-	n, err := s.insertRows(ctx, b, name, cols, data)
+	n, err := s.insertRowsOut(ctx, b, name, cols, data, out)
 	return true, n, err
 }
 
@@ -653,72 +912,108 @@ func tempColumns(sql string) (*tempDef, bool) {
 	label, _ := firstToken(strings.TrimSpace(sql[at+len("TABLE"):]))
 	label = strings.Trim(label, "[]\"")
 	variable := strings.HasPrefix(label, "#@")
+	unread := false
 	for _, part := range batch.SplitTopCommas(after[1:end]) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return nil, false
+		if !def.addPart(part, variable) {
+			unread = true // SQL Server reads the syntax of the rest before it reads the type
 		}
-		var name, rest string
-		if part[0] == '[' {
-			e := strings.IndexByte(part, ']')
-			if e < 0 {
-				return nil, false
-			}
-			name, rest = part[1:e], part[e+1:]
-		} else {
-			name, rest = firstToken(part)
-			switch strings.ToUpper(name) {
-			case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
-				def.tableRule(part, variable)
-				continue
-			}
-		}
-		word, tail := firstToken(strings.TrimSpace(rest))
-		if strings.EqualFold(word, "AS") {
-			expr := computedExpr(strings.TrimSpace(tail))
-			def.cols = append(def.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
-			def.decls = append(def.decls, "")
-			def.seed = append(def.seed, 1)
-			def.step = append(def.step, 1)
-			def.computed = append(def.computed, expr)
-			def.exact = append(def.exact, false)
-			def.nullSaid = append(def.nullSaid, false)
-			continue
-		}
-		decl := strings.Trim(word, "[]")
-		tail = strings.TrimSpace(tail)
-		if strings.HasPrefix(tail, "(") {
-			e := batch.CloseParen(tail, 0)
-			if e < 0 {
-				return nil, false
-			}
-			decl += tail[:e+1]
-			tail = tail[e+1:]
-		}
-		typ := systypes.FromDeclared(decl)
-		if typ.Kind == types.Unknown {
-			return nil, false
-		}
-		if strings.Contains(decl, "(") && typ.Kind == types.Time {
-			typ.ScaleDeclared = true
-		}
-		o := columnOptions(tail)
-		typ.Nullable = o.nullable
-		def.cols = append(def.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
-		def.decls = append(def.decls, castable(decl))
-		def.seed = append(def.seed, o.seed)
-		def.step = append(def.step, o.step)
-		def.computed = append(def.computed, "")
-		def.exact = append(def.exact, false)
-		def.nullSaid = append(def.nullSaid, o.nullSaid)
-		def.columnRules(len(def.cols)-1, tail, variable)
+	}
+	if def.err != nil {
+		return def, true
 	}
 	table := label
 	if variable {
 		table = "@" + label[2:]
 	}
+	if def.err = def.sizeError(0); def.err != nil {
+		return def, true
+	}
+	def.lead, def.bad = def.nullIdentities(table), def.nameErrors()
+	if def.err = def.shapeError(table, nil, 0); def.err != nil {
+		return def, true
+	}
+	if unread {
+		return nil, false
+	}
 	def.settle(table)
 	return def, len(def.cols) > 0
+}
+
+// addPart reads one part of a column list: a column with its type and constraints, a computed column, or a constraint of the table; false for one it cannot read whole (a type it does not know).
+func (d *tempDef) addPart(part string, variable bool) bool {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return false
+	}
+	var name, rest string
+	if part[0] == '[' {
+		e := strings.IndexByte(part, ']')
+		if e < 0 {
+			return false
+		}
+		name, rest = part[1:e], part[e+1:]
+	} else {
+		name, rest = firstToken(part)
+		switch strings.ToUpper(name) {
+		case "PRIMARY", "UNIQUE", "CONSTRAINT", "CHECK", "FOREIGN", "INDEX":
+			d.tableRule(part, variable)
+			return true
+		}
+	}
+	word, tail := firstToken(strings.TrimSpace(rest))
+	if r := strings.TrimSpace(rest); strings.HasPrefix(r, "[") && strings.Contains(r, "]") {
+		e := strings.IndexByte(r, ']')
+		word, tail = r[:e+1], r[e+1:] // a name with a blank in it
+	}
+	if strings.EqualFold(word, "AS") {
+		expr := computedExpr(strings.TrimSpace(tail))
+		d.cols = append(d.cols, catalog.Column{Name: name, Type: types.Type{Kind: types.String, Nullable: true}})
+		d.decls = append(d.decls, "")
+		d.seed = append(d.seed, 1)
+		d.step = append(d.step, 1)
+		d.computed = append(d.computed, expr)
+		d.exact = append(d.exact, false)
+		d.nullSaid = append(d.nullSaid, false)
+		d.defNames = append(d.defNames, "")
+		d.written = append(d.written, "")
+		d.shape = append(d.shape, columnAt{name: name})
+		return true
+	}
+	decl := strings.Trim(word, "[]")
+	tail = strings.TrimSpace(tail)
+	if strings.HasPrefix(tail, "(") {
+		e := batch.CloseParen(tail, 0)
+		if e < 0 {
+			return false
+		}
+		decl += tail[:e+1]
+		tail = tail[e+1:]
+	}
+	if w, _ := firstToken(strings.TrimSpace(tail)); strings.EqualFold(w, "AS") && d.err == nil {
+		d.err = &numberedError{156, "Incorrect syntax near the keyword 'AS'."} // a computed column has no type
+	}
+	typ := systypes.FromDeclared(decl)
+	o := columnOptions(tail)
+	if typ.Kind == types.Unknown {
+		d.shape = append(d.shape, columnAt{name: name, decl: decl, known: isSQLType(decl), identity: o.identity, nullSaid: o.nullSaid})
+		return false
+	}
+	if strings.Contains(decl, "(") && typ.Kind == types.Time {
+		typ.ScaleDeclared = true
+	}
+	typ.Nullable = o.nullable
+	d.cols = append(d.cols, catalog.Column{Name: name, Type: typ, Default: o.def, Identity: o.identity})
+	d.decls = append(d.decls, castable(decl))
+	d.seed = append(d.seed, o.seed)
+	d.step = append(d.step, o.step)
+	d.computed = append(d.computed, "")
+	d.exact = append(d.exact, false)
+	d.nullSaid = append(d.nullSaid, o.nullSaid)
+	d.defNames = append(d.defNames, "")
+	d.written = append(d.written, decl)
+	d.shape = append(d.shape, columnAt{name: name, decl: decl, known: true, identity: o.identity, nullSaid: o.nullSaid})
+	d.columnRules(len(d.cols)-1, tail, variable)
+	return true
 }
 
 // columnOptions is what the text after a column's type says: NOT NULL, PRIMARY KEY, IDENTITY(seed, step) and DEFAULT.

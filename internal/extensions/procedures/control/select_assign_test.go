@@ -36,7 +36,7 @@ func TestASelectThatSetsAVariableIsControlFlowWhereverItStands(t *testing.T) {
 		"SELECT TOP (":                                      false,
 		"SELECT DISTINCT":                                   false,
 		"INSERT t SELECT 1 WHERE 1 = 1":                     false,
-		"UPDATE t SET @v = a":                               false,
+		"UPDATE t SET @v = a":                               true, // 1546: the variable takes the value of the last row the UPDATE visits
 		"DECLARE @x int = 1; SELECT @x = @x + 1; SELECT @x": true,
 		"SELECT * FROM t WHERE a = 1 SELECT @x = 1 FROM t":  true,
 		"SELECT * FROM t WHERE a = @x SELECT a FROM t":      false,

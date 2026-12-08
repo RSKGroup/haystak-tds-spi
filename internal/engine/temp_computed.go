@@ -113,6 +113,24 @@ func (t *tempTable) fillComputed(ctx context.Context, b tds.Backend, q *tds.Quer
 			items = append(items, "("+e+") AS ["+t.cols[k].Name+"]")
 		}
 	}
+	return t.computeColumns(ctx, b, which, items, cols, data)
+}
+
+// fillAllComputed puts the value of every computed column into the rows it is given.
+func (t *tempTable) fillAllComputed(ctx context.Context, b tds.Backend, data [][]any) error {
+	var which []int
+	var items []string
+	for k, e := range t.computed {
+		if e != "" {
+			which = append(which, k)
+			items = append(items, "("+e+") AS ["+t.cols[k].Name+"]")
+		}
+	}
+	return t.computeColumns(ctx, b, which, items, t.cols, data)
+}
+
+// computeColumns evaluates the expressions of the computed columns at the positions in which over the rows and puts each value in its place.
+func (t *tempTable) computeColumns(ctx context.Context, b tds.Backend, which []int, items []string, cols []catalog.Column, data [][]any) error {
 	if len(which) == 0 || len(data) == 0 {
 		return nil
 	}

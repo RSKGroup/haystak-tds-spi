@@ -27,6 +27,9 @@ func bindStmt(s Stmt, sc *scope, bind func(string) error) error {
 		if q, _, ok := assignQuery(n.SQL, sc); ok {
 			return bind(subst(q, sc))
 		}
+		if toks := lex(n.SQL); len(toks) > 0 && eqKw(toks[0], "UPDATE") && updatesVariable(toks, 0) {
+			return nil // an UPDATE that sets a variable (SET @v = column) is read when it runs: a variable on the left of its SET is no value to put in the text
+		}
 		return bind(subst(n.SQL, sc))
 	case *Declare:
 		for _, v := range n.Vars {

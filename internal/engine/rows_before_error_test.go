@@ -169,7 +169,7 @@ func eachSet(t *testing.T, b tds.Backend, sql string) string {
 	var parts []string
 	for _, r := range res {
 		var out [][]any
-		var e error = r.Err
+		e := r.Err
 		if r.Rows != nil {
 			for r.Rows.Next() {
 				v, verr := r.Rows.Values()

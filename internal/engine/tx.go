@@ -356,7 +356,7 @@ func parseTx(stmt string, semi bool) (t txStmt, ok bool, err error) {
 	}
 	switch strings.ToUpper(toks[0].text) {
 	case "BEGIN":
-		if !(len(toks) > 1 && (toks[1].isTran() || toks[1].is("DISTRIBUTED") && len(toks) > 2 && toks[2].isTran())) {
+		if len(toks) <= 1 || (!toks[1].isTran() && (!toks[1].is("DISTRIBUTED") || len(toks) <= 2 || !toks[2].isTran())) {
 			return t, false, nil
 		}
 		t.kind = TxBegin
@@ -404,7 +404,7 @@ func parseTx(stmt string, semi bool) (t txStmt, ok bool, err error) {
 			}
 		}
 	case "SAVE":
-		if !(len(toks) > 1 && toks[1].isTran()) {
+		if len(toks) <= 1 || !toks[1].isTran() {
 			return t, false, nil
 		}
 		t.kind = TxSave
@@ -438,7 +438,7 @@ func txSyntax(sql string, stmts []string) error {
 				return err
 			}
 		case "SET":
-			if f := strings.Fields(st); len(f) > 1 && strings.EqualFold(f[1], "XACT_ABORT") && !(len(f) == 3 && (strings.EqualFold(f[2], "ON") || strings.EqualFold(f[2], "OFF"))) {
+			if f := strings.Fields(st); len(f) > 1 && strings.EqualFold(f[1], "XACT_ABORT") && (len(f) != 3 || (!strings.EqualFold(f[2], "ON") && !strings.EqualFold(f[2], "OFF"))) {
 				return &numberedError{102, "Incorrect syntax near 'XACT_ABORT'."}
 			}
 		}

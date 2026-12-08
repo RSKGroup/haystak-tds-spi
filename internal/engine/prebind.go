@@ -28,7 +28,7 @@ func (s *tempStore) shadow() *tempStore {
 			if isVariableTable(k) && o != s {
 				continue
 			}
-			sh.tables[k] = t.shape()
+			sh.tables[k] = t.rowless()
 		}
 		o.mu.Unlock()
 	}
@@ -49,7 +49,7 @@ func (s *tempStore) shadowGlobals(sh *tempStore, stmt string) {
 		h.mu.Lock()
 		t, ok := h.tables[key]
 		if ok {
-			t = t.shape()
+			t = t.rowless()
 		}
 		h.mu.Unlock()
 		if ok {
@@ -167,7 +167,7 @@ func bindStatement(ctx context.Context, b tds.Backend, stmt string) error {
 	case "INSERT":
 		return bindInsert(ctx, b, stmt)
 	case "UPDATE", "DELETE":
-		_, _, err := execTempModify(ctx, b, stmt)
+		_, _, _, err := execTempModify(ctx, b, stmt)
 		return bindError(err)
 	}
 	return nil

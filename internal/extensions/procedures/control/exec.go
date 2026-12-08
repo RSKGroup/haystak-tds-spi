@@ -96,11 +96,15 @@ func HasControlFlow(sql string) bool {
 		case tWord:
 			if depth == 0 {
 				kw := strings.ToUpper(t.text)
-				if !(kw == "BEGIN" && beginsTran(toks, i)) && controlLead[kw] && !dropIf(toks, i) {
+				if (kw != "BEGIN" || !beginsTran(toks, i)) && controlLead[kw] && !dropIf(toks, i) {
 					return true
 				}
 				// SELECT @v = … is a variable assignment (procedural), not a result-set query, wherever it starts a statement.
 				if kw == "SELECT" && selectAssigns(toks, i) {
+					return true
+				}
+				// UPDATE ... SET @v = column sets the variable from the rows it visits, in order.
+				if kw == "UPDATE" && updatesVariable(toks, i) {
 					return true
 				}
 				// A variable that takes @@ROWCOUNT takes it where it is set; a batch that is not run in order would read it at the variable's use.
@@ -163,6 +167,31 @@ func beginsTran(toks []tok, i int) bool {
 	return i+1 < len(toks) && (eqKw(toks[i+1], "TRAN") || eqKw(toks[i+1], "TRANSACTION"))
 }
 
+// updatesVariable reports whether the UPDATE at toks[from] has an @name = item in its SET list.
+func updatesVariable(toks []tok, from int) bool {
+	depth, inSet, first := 0, false, false
+	for j := from + 1; j < len(toks); j++ {
+		t := toks[j]
+		switch {
+		case t.kind == tParenL:
+			depth++
+		case t.kind == tParenR && depth > 0:
+			depth--
+		case depth > 0:
+		case t.kind == tSemi:
+			return false
+		case !inSet:
+			inSet = eqKw(t, "SET")
+			first = inSet
+		case first && t.kind == tWord && strings.HasPrefix(t.text, "@") && j+1 < len(toks) && toks[j+1].text == "=":
+			return true
+		default:
+			first = t.text == ","
+		}
+	}
+	return false
+}
+
 // takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT, @@ERROR, @@TRANCOUNT or XACT_STATE(), which the batch must read where the variable is set.
 func takesRowCount(toks []tok, from int) bool {
 	for j := from + 1; j+1 < len(toks) && toks[j].kind != tSemi; j++ {
@@ -211,6 +240,10 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 	case *Raw:
 		if handled, err := trySelectAssign(ctx, n.SQL, sc, run); err != nil || handled {
 			return st.failed(ctx, run, err)
+		}
+		if all, handled, err := tryUpdateAssign(ctx, n.SQL, sc, run); err != nil || handled {
+			st.results = append(st.results, all...)
+			return err
 		}
 		all, err := run.ExecAll(ctx, subst(n.SQL, sc))
 		st.results = append(st.results, all...)

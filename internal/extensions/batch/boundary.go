@@ -89,12 +89,49 @@ func statementEnd(s string) int {
 			return end
 		}
 	}
+	if lead == "ALTER" {
+		if end := alterTableEnd(s, ws); end >= 0 {
+			return end
+		}
+	}
 	if lead == "SELECT" || lead == "WITH" {
 		if at := queryBoundary(s, lead == "WITH"); at >= 0 {
 			return min(at, queryStatementEnd(s, ws, lead))
 		}
 	}
 	return queryStatementEnd(s, ws, lead)
+}
+
+// alterTableEnd is where the ALTER TABLE that opens s stops, judged by the first word of the next statement; -1 when it runs to the end of s, as an ALTER of a routine does. Within it the IF EXISTS of a drop list, ON DELETE and ON UPDATE, and WITH (CHECK, NOCHECK, VALUES, a list of options) open no statement.
+func alterTableEnd(s string, ws []word) int {
+	if len(ws) < 3 || !strings.EqualFold(ws[1].text, "TABLE") {
+		return -1
+	}
+	k := 3
+	for k < len(ws) && ws[k].at == ws[k-1].end { // the rest of a name written in parts
+		k++
+	}
+	for k++; k < len(ws); k++ {
+		w := ws[k]
+		u := strings.ToUpper(w.text)
+		if w.depth != 0 || !leadWords[u] {
+			continue
+		}
+		switch {
+		case u == "WITH":
+		case u == "IF" && k+1 < len(ws) && strings.EqualFold(ws[k+1].text, "EXISTS") && ifExistsOfDrop(s, ws, k):
+		case (u == "DELETE" || u == "UPDATE") && strings.EqualFold(ws[k-1].text, "ON"):
+		default:
+			return w.at
+		}
+	}
+	return -1
+}
+
+// ifExistsOfDrop is whether the IF at ws[k] belongs to a DROP list of an ALTER TABLE (after COLUMN, CONSTRAINT or a comma) and not to an IF statement.
+func ifExistsOfDrop(s string, ws []word, k int) bool {
+	prev := strings.ToUpper(ws[k-1].text)
+	return prev == "COLUMN" || prev == "CONSTRAINT" || strings.HasSuffix(strings.TrimRight(s[:ws[k].at], " \t\r\n"), ",")
 }
 
 // dropIfExistsAt is whether ws[k] is the IF of DROP <object> IF EXISTS, which opens no statement.
@@ -123,11 +160,11 @@ func queryStatementEnd(s string, ws []word, lead string) int {
 			if u == "CURSOR" && lead == "DECLARE" {
 				return len(s)
 			}
-			if leadWords[u] && (lead != "DROP" || !dropIfExistsAt(ws, k)) {
+			if leadWords[u] && !hint && (lead != "DROP" || !dropIfExistsAt(ws, k)) {
 				return w.at
 			}
 		case "COMMIT", "ROLLBACK", "SAVE":
-			if leadWords[u] && !(u == "WITH" && (w.parenAfter || k+1 < len(ws) && strings.EqualFold(ws[k+1].text, "MARK"))) {
+			if leadWords[u] && (u != "WITH" || (!w.parenAfter && (k+1 >= len(ws) || !strings.EqualFold(ws[k+1].text, "MARK")))) {
 				return w.at // COMMIT WITH (DELAYED_DURABILITY = ON) and BEGIN TRAN n WITH MARK stay one statement
 			}
 		case "WITH":
