@@ -63,11 +63,14 @@ func natLookup(r rune) (natChar, bool) {
 	return natChar{}, false
 }
 
-// natRune is the weights of the character r: up to two elements (two for a ligature or a sharp s), or none and the rank of a character that counts only by its place.
+// natRune is the weights of the character r: up to two elements (two for a ligature or a sharp s), or none and the rank of a character that counts only by its place, or none and rank 0 for a character that weighs nothing at all.
 func natRune(r rune) (el [2]elem, n int, rank uint8) {
 	c, ok := natLookup(r)
 	switch {
 	case !ok:
+		if weighsNothing(r) {
+			return el, 0, 0
+		}
 		el[0] = elem{p: foreign + uint32(unicode.ToLower(r)), t: capital(r)}
 		return el, 1, 0
 	case c.sp == natExpands:

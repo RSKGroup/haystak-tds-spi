@@ -117,8 +117,8 @@ func TestANationalKeepsWhatItCannotRead(t *testing.T) {
 	if KeyKind("中", National) == KeyKind("丮", National) {
 		t.Errorf("two characters the table does not cover share a key")
 	}
-	if CompareKind("\U0001F600", "\U0001F601", National) == 0 {
-		t.Errorf("two characters the table does not cover compare equal")
+	if CompareKind("\U0001F600", "\U0001F601", National) != 0 || CompareKind("\U0001F600", "", National) != 0 {
+		t.Errorf("characters that weigh nothing do not equal the empty text and each other")
 	}
 }
 
