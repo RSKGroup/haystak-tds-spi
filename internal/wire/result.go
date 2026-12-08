@@ -57,7 +57,16 @@ func BuildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
 	return buildResultSet(fitTextColumns(cols, rows), rows, more)
 }
 
+// BuildResultSetCount is BuildResultSet for a session that has SET NOCOUNT ON: the DONE carries the rows but not the bit that tells a client to show their count.
+func BuildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) []byte {
+	return buildResultSetCount(fitTextColumns(cols, rows), rows, more, count)
+}
+
 func buildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
+	return buildResultSetCount(cols, rows, more, true)
+}
+
+func buildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) []byte {
 	out := colMetadata(cols)
 	for _, row := range rows {
 		out = append(out, tokenRow)
@@ -65,7 +74,11 @@ func buildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
 			out = append(out, encodeValue(c.Type, row[i])...)
 		}
 	}
-	return append(out, done(doneStatus(more)|DoneCount, 0, uint64(len(rows)))...)
+	status := doneStatus(more)
+	if count {
+		status |= DoneCount
+	}
+	return append(out, done(status, 0, uint64(len(rows)))...)
 }
 
 func DoneRows(n uint64, more bool) []byte {

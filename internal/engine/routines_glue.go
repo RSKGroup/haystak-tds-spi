@@ -105,13 +105,15 @@ func setsOfResults(res []Result) []tds.Rows {
 	for _, x := range res {
 		switch {
 		case x.Rows != nil:
-			sets = append(sets, x.Rows)
+			sets = append(sets, countedRows{x.Rows, x.NoCount})
 		case x.Err != nil:
 			sets = append(sets, errRows{x.Err})
 		case x.Tx != nil:
 			sets = append(sets, txRows{*x.Tx})
 		case x.Info != nil:
 			sets = append(sets, infoRows{*x.Info})
+		case x.Affected >= 0:
+			sets = append(sets, affectedRows{x.Affected})
 		}
 	}
 	return sets

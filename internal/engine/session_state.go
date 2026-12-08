@@ -18,6 +18,7 @@ import (
 type sessState struct {
 	abort   atomic.Bool  // SET XACT_ABORT ON
 	lastErr atomic.Int64 // @@ERROR: the number of the last statement's error, 0 when it ran clean
+	noCount atomic.Bool  // SET NOCOUNT ON: no DONE sends the count of its rows
 	tx      txState      // the transaction of the connection
 }
 
@@ -52,6 +53,27 @@ func lastErrorReader(ctx context.Context) func() int64 {
 	return nil
 }
 
+// countedRows is a set of rows that a nested call (a procedure, the text of an EXEC, a statement of a control-flow batch) answers with whether its DONE carries the count: the call's own SET NOCOUNT decides.
+type countedRows struct {
+	tds.Rows
+	noCount bool
+}
+
+// affectedRows is the place of the count of a statement that wrote, among the result sets of a nested call (the text of an EXEC, a procedure, a statement of a control-flow batch); it has no columns and no rows.
+type affectedRows struct{ n int64 }
+
+func (affectedRows) Columns() []catalog.Column { return nil }
+func (affectedRows) Next() bool                { return false }
+func (affectedRows) Values() ([]any, error)    { return nil, nil }
+func (affectedRows) Err() error                { return nil }
+func (affectedRows) Close() error              { return nil }
+
+// noCountOn is whether SET NOCOUNT ON is in force for the session of ctx.
+func noCountOn(ctx context.Context) bool {
+	st := stateFrom(ctx)
+	return st != nil && st.noCount.Load()
+}
+
 // errRows is the place of a statement's error among the result sets of a batch, which the statements after it follow.
 type errRows struct{ err error }
 
@@ -61,19 +83,20 @@ func (errRows) Values() ([]any, error)    { return nil, nil }
 func (e errRows) Err() error              { return e.err }
 func (errRows) Close() error              { return nil }
 
-// keepAbort is what a nested call (a procedure, the text of an EXEC) runs under: a SET XACT_ABORT it makes lasts to its end, and the caller's setting is back after it; the function it returns takes the error that ended the call, which stays an end of the batch when the setting that made it so is the call's own, and it answers Msg 266 for a call that returns with another count of transactions than it began with.
+// keepAbort is what a nested call (a procedure, the text of an EXEC) runs under: a SET XACT_ABORT or SET NOCOUNT it makes lasts to its end, and the caller's setting is back after it; the function it returns takes the error that ended the call, which stays an end of the batch when the setting that made it so is the call's own, and it answers Msg 266 for a call that returns with another count of transactions than it began with.
 func keepAbort(ctx context.Context) func(error) error {
 	st := stateFrom(ctx)
 	if st == nil {
 		return func(err error) error { return err }
 	}
-	was := st.abort.Load()
+	was, wasCounting := st.abort.Load(), st.noCount.Load()
 	before, _ := st.tx.state()
 	return func(err error) error {
 		if err != nil && !was && st.abort.Load() && sqlerr.FateOf(err) == sqlerr.Statement {
 			err = &batchEnd{err}
 		}
 		st.abort.Store(was)
+		st.noCount.Store(wasCounting)
 		if after, _ := st.tx.state(); err == nil && after != before {
 			err = txError(266, "Transaction count after EXECUTE indicates a mismatching number of BEGIN and COMMIT statements. Previous count = %d, current count = %d.", before, after)
 		}

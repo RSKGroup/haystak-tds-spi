@@ -432,7 +432,7 @@ func buildBatchResponse(results []engine.Result, envDB string, final error) ([]b
 		if err != nil {
 			return out, engine.MarkRolledBack(err, r.Rolled)
 		}
-		out = append(out, wire.BuildResultSet(cols, data, more)...)
+		out = append(out, wire.BuildResultSetCount(cols, data, more, !r.NoCount)...)
 	}
 	if final != nil {
 		return append(out, errorResponse(final)...), nil

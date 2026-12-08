@@ -63,7 +63,7 @@ func dropEach(ctx context.Context, b tds.Backend, names []string) (int64, bool, 
 			first = err
 		}
 	}
-	return 0, true, first
+	return ddlDone, true, first
 }
 
 func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, error) {
@@ -84,9 +84,10 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		switch {
 		case stmt.CreateTable != nil && isTempName(stmt.CreateTable.Name):
 			t := stmt.CreateTable
-			if name := strings.Trim(t.Name, "[]\""); s.exists(name) {
+			name := strings.Trim(t.Name, "[]\"")
+			if s.exists(name) {
 				if strings.HasPrefix(name, "#@") {
-					return 0, true, nil // a table variable declared in a loop is the one table
+					return -1, true, nil // a table variable declared in a loop is the one table
 				}
 				return 0, true, nameTaken(name, false)
 			}
@@ -104,13 +105,16 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
 			s.create(t, def)
-			return 0, true, nil
+			if strings.HasPrefix(name, "#@") {
+				return -1, true, nil // a DECLARE of a table variable leaves @@ROWCOUNT as it was
+			}
+			return ddlDone, true, nil
 		case stmt.DropTable != "" && isTempName(stmt.DropTable):
 			if !s.drop(stmt.DropTable) {
 				name := strings.Trim(stmt.DropTable, "[]\"")
 				return 0, true, &numberedError{3701, "Cannot drop the table '" + name + "', because it does not exist or you do not have permission."}
 			}
-			return 0, true, nil
+			return ddlDone, true, nil
 		case stmt.Insert != nil && isTempName(stmt.Insert.Table):
 			n, err := s.insertRows(ctx, b, stmt.Insert.Table, stmt.Insert.Columns, stmt.Insert.Rows)
 			return n, true, err
@@ -143,31 +147,31 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.CreateTable(ctx, stmt.CreateTable)
+		return ddlDone, true, d.CreateTable(ctx, stmt.CreateTable)
 	case stmt.Alter != nil:
 		d, ok := b.(tds.DDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.AlterTable(ctx, stmt.Alter)
+		return ddlDone, true, d.AlterTable(ctx, stmt.Alter)
 	case stmt.DropTable != "":
 		d, ok := b.(tds.DDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.DropTable(ctx, stmt.DropTable)
+		return ddlDone, true, d.DropTable(ctx, stmt.DropTable)
 	case stmt.CreateDB != "":
 		d, ok := b.(tds.DatabaseDDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.CreateDatabase(ctx, stmt.CreateDB)
+		return ddlDone, true, d.CreateDatabase(ctx, stmt.CreateDB)
 	case stmt.DropDB != "":
 		d, ok := b.(tds.DatabaseDDL)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		return 0, true, d.DropDatabase(ctx, stmt.DropDB)
+		return ddlDone, true, d.DropDatabase(ctx, stmt.DropDB)
 	}
 	return 0, false, nil
 }
@@ -177,10 +181,10 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return nil, -1, nil
 	}
 	if handled, err := dropIfExists(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, err := dropPlain(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, affected, err := execSelectInto(ctx, b, sql); handled {
 		return nil, affected, err
@@ -193,7 +197,7 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		return rs, -1, err
 	}
 	if handled, err := handleRoutineDDL(ctx, b, sql); handled {
-		return nil, -1, err
+		return nil, ddlDone, err
 	}
 	if handled, affected, err := execTempInsertSource(ctx, b, sql); handled {
 		return nil, affected, err

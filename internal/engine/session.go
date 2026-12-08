@@ -53,7 +53,6 @@ type Session struct {
 	fmtOnly     bool // SET FMTONLY ON: a statement answers its columns and no row, and one that writes does not run
 	arithAbort  bool // SET ARITHABORT ON; a session starts with it OFF
 	ansiWarnOff bool // SET ANSI_WARNINGS OFF; a session starts with it ON
-	noCount     bool // SET NOCOUNT ON: a statement that writes sends no count of its rows
 	rows        rowCounter
 	home        string       // the database the session was made with, which a reset returns it to
 	temp        *tempStore   // the #temp tables of the connection, made with the first batch
@@ -112,7 +111,7 @@ func (s *Session) Reset() {
 	defer s.mu.Unlock()
 	s.closeTx()
 	s.db, s.rowCount = s.home, 0
-	s.fmtOnly, s.arithAbort, s.ansiWarnOff, s.noCount = false, false, false, false
+	s.fmtOnly, s.arithAbort, s.ansiWarnOff = false, false, false
 	s.rows.n.Store(0)
 	s.dropGlobals()
 	s.temp, s.state = nil, nil
@@ -138,6 +137,7 @@ func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
 type Result struct {
 	Rows     tds.Rows
 	Affected int64
+	NoCount  bool     // the DONE of these rows carries no count (SET NOCOUNT ON)
 	Info     *Info    // a message the client reads between the result sets, with no rows of its own
 	Err      error    // the error of a statement that ended with the batch going on: the client reads it in its place among the result sets
 	Tx       *TxEvent // a transaction statement the client is told of
@@ -324,7 +324,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 			if res, stop = s.sets(ctx, res, rs); stop {
 				break
 			}
-		} else if aff >= 0 && !s.noCount {
+		} else if aff >= 0 && !noCountOn(ctx) {
 			res = append(res, Result{Affected: aff})
 		}
 	}
@@ -358,9 +358,17 @@ func (s *Session) sets(ctx context.Context, res []Result, rs tds.Rows) ([]Result
 			res = append(res, Result{Affected: -1, Err: m.err})
 			continue
 		}
+		if m, ok := set.(affectedRows); ok {
+			res = append(res, Result{Affected: m.n})
+			continue
+		}
 		if m, ok := set.(txRows); ok {
 			res = append(res, Result{Affected: -1, Tx: &m.ev})
 			continue
+		}
+		noCount := noCountOn(ctx)
+		if m, ok := set.(countedRows); ok { // a nested call has said whether its rows are counted
+			set, noCount = m.Rows, m.noCount
 		}
 		if s.rowCount > 0 {
 			set = exec.CapStreamed(set, s.rowCount)
@@ -375,7 +383,7 @@ func (s *Session) sets(ctx context.Context, res []Result, rs tds.Rows) ([]Result
 		if s.fmtOnly {
 			set = &limitRows{Rows: set}
 		}
-		res = append(res, Result{Rows: set, Affected: -1, pend: pend})
+		res = append(res, Result{Rows: set, Affected: -1, NoCount: noCount, pend: pend})
 	}
 	return res, stop
 }
@@ -389,6 +397,10 @@ func resultOf(r tds.Rows) Result {
 		return Result{Affected: -1, Err: m.err}
 	case txRows:
 		return Result{Affected: -1, Tx: &m.ev}
+	case affectedRows:
+		return Result{Affected: m.n}
+	case countedRows:
+		return Result{Rows: m.Rows, Affected: -1, NoCount: m.noCount}
 	}
 	return Result{Rows: r, Affected: -1}
 }
@@ -462,7 +474,10 @@ func (s *Session) setArith(ctx context.Context, sql string) bool {
 		case "ANSI_WARNINGS":
 			s.ansiWarnOff, found = !on, true
 		case "NOCOUNT":
-			s.noCount, found = on, true
+			if st := stateFrom(ctx); st != nil {
+				st.noCount.Store(on)
+			}
+			found = true
 		case "XACT_ABORT":
 			if st := stateFrom(ctx); st != nil {
 				st.abort.Store(on)
