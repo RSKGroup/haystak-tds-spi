@@ -195,6 +195,33 @@ func LitSQL(v any) string {
 
 type batchKey struct{}
 
+type assignKey struct{}
+
+// Assign is what an UPDATE that sets variables (SET @v = column) is given and gives back: the declared type of each variable, by lower-case name, and, after the statement, the value of each from the last row it visited.
+type Assign struct {
+	Types  map[string]string
+	Values map[string]any
+}
+
+// WithAssign makes a statement run as one that may set the variables of a.
+func WithAssign(ctx context.Context, a *Assign) context.Context {
+	return context.WithValue(ctx, assignKey{}, a)
+}
+
+// AssignFrom is the variables the statement may set, or nil.
+func AssignFrom(ctx context.Context) *Assign {
+	a, _ := ctx.Value(assignKey{}).(*Assign)
+	return a
+}
+
+// Type is the declared type of a variable the statement may set, "" for any other.
+func (a *Assign) Type(name string) string {
+	if a == nil {
+		return ""
+	}
+	return a.Types[name]
+}
+
 // WithBatch carries the text of the batch being run, for the routine it creates to keep as written.
 func WithBatch(ctx context.Context, sql string) context.Context {
 	return context.WithValue(ctx, batchKey{}, sql)

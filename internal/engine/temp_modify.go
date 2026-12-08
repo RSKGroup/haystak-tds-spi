@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/routines"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
@@ -27,7 +28,7 @@ func rowPosFor(ctx context.Context) string {
 	return name
 }
 
-// execTempModify runs an UPDATE or a DELETE of a temporary table or a table variable: the SELECT of the row positions and of the new values (the SET read as expressions, the FROM, the joins and the WHERE as the SELECT reads them) runs first, and its rows change the table, each row once. A statement it cannot cut (a variable assigned in the SET) or whose table is not one of the session's goes on as before.
+// execTempModify runs an UPDATE or a DELETE of a temporary table or a table variable: the SELECT of the row positions and of the new values (the SET read as expressions, the FROM, the joins and the WHERE as the SELECT reads them) runs first, and its rows change the table, each row once. A statement it cannot cut or whose table is not one of the session's goes on as before.
 func execTempModify(ctx context.Context, b tds.Backend, sql string) (bool, int64, tds.Rows, error) {
 	var out tds.Rows
 	handled, n, err := execTempModifyRun(ctx, b, sql, &out)
@@ -73,14 +74,15 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 	if !ok {
 		return true, 0, withState(208, "Invalid object name '"+strings.Trim(name, "[]\"")+"'.", 0)
 	}
-	list := make([]string, len(m.Sets))
-	values := make([]string, len(m.Sets))
-	targets := make([]int, len(m.Sets))
-	for k, set := range m.Sets {
-		col, op, value, ok := batch.SplitAssignment(set)
-		if !ok {
-			return false, 0, nil
-		}
+	items, vars, ok := setItems(ctx, m.Sets)
+	if !ok {
+		return false, 0, nil
+	}
+	list := make([]string, len(items))
+	values := make([]string, len(items))
+	targets := make([]int, len(items))
+	for k, it := range items {
+		col, op, value := it.col, it.op, it.value
 		bare := bareColumn(col)
 		at := -1
 		for i, c := range t.cols {
@@ -110,6 +112,9 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 			list[k] = "CAST((" + value + ") AS " + t.decls[at] + ")"
 		}
 		targets[k] = at
+		if it.name != "" {
+			vars = append(vars, varSet{it.name, list[k]})
+		}
 	}
 	if err := boundErrors(hints, name); err != nil {
 		return true, 0, err
@@ -153,7 +158,10 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 			raw = append(raw, k)
 		}
 	}
-	extra := 1 + len(list) + len(raw)
+	for _, v := range vars {
+		sel.WriteString(", " + varCast(v.expr, routines.AssignFrom(ctx).Type(v.name)))
+	}
+	extra := 1 + len(list) + len(raw) + len(vars)
 	if out != nil {
 		for _, e := range out.extras {
 			sel.WriteString(", " + e)
@@ -196,12 +204,14 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 	hit := map[int]bool{}
 	var order []int
 	var news, olds, xrows [][]any
+	var last []any
 	for _, row := range data {
 		at, ok := row[0].(int64)
 		if !ok || hit[int(at)] || int(at) >= len(t.rows) {
 			continue
 		}
 		hit[int(at)] = true
+		last = row
 		order = append(order, int(at))
 		olds = append(olds, t.rows[at])
 		xrows = append(xrows, row[extra:])
@@ -232,6 +242,13 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 			t.rows[at] = news[i]
 		}
 		r.mu.Unlock()
+		if last != nil && len(vars) > 0 {
+			as := routines.AssignFrom(ctx)
+			as.Values = map[string]any{}
+			for j, v := range vars {
+				as.Values[v.name] = last[1+len(list)+len(raw)+j] // the variable takes the last row visited
+			}
+		}
 		return true, int64(len(hit)), nil
 	}
 	kept := make([][]any, 0, len(t.rows))

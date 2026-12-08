@@ -78,6 +78,10 @@ func HasControlFlow(sql string) bool {
 				if atStart && kw == "SELECT" && i+2 < len(toks) && strings.HasPrefix(toks[i+1].text, "@") && toks[i+2].text == "=" {
 					return true
 				}
+				// UPDATE ... SET @v = column sets the variable from the rows it visits, in order.
+				if atStart && kw == "UPDATE" && updatesVariable(toks, i) {
+					return true
+				}
 				// A variable that takes @@ROWCOUNT takes it where it is set; a batch that is not run in order would read it at the variable's use.
 				if (kw == "DECLARE" || kw == "SET" && i+1 < len(toks) && strings.HasPrefix(toks[i+1].text, "@")) && takesRowCount(toks, i) {
 					return true
@@ -98,6 +102,31 @@ func readDone(ctx context.Context, run routines.Runner) {
 	if r, ok := run.(readDoneRunner); ok {
 		r.ReadDone(ctx)
 	}
+}
+
+// updatesVariable reports whether the UPDATE at toks[from] has an @name = item in its SET list.
+func updatesVariable(toks []tok, from int) bool {
+	depth, inSet, first := 0, false, false
+	for j := from + 1; j < len(toks); j++ {
+		t := toks[j]
+		switch {
+		case t.kind == tParenL:
+			depth++
+		case t.kind == tParenR && depth > 0:
+			depth--
+		case depth > 0:
+		case t.kind == tSemi:
+			return false
+		case !inSet:
+			inSet = eqKw(t, "SET")
+			first = inSet
+		case first && t.kind == tWord && strings.HasPrefix(t.text, "@") && j+1 < len(toks) && toks[j+1].text == "=":
+			return true
+		default:
+			first = t.text == ","
+		}
+	}
+	return false
 }
 
 // takesRowCount reports whether the statement that starts at toks[from] sets a variable from @@ROWCOUNT.
@@ -144,6 +173,10 @@ func execStmt(ctx context.Context, s Stmt, sc *scope, run routines.Runner, st *s
 		}
 	case *Raw:
 		if handled, err := trySelectAssign(ctx, n.SQL, sc, run); err != nil || handled {
+			return err
+		}
+		if all, handled, err := tryUpdateAssign(ctx, n.SQL, sc, run); err != nil || handled {
+			st.results = append(st.results, all...)
 			return err
 		}
 		all, err := run.ExecAll(ctx, subst(n.SQL, sc))

@@ -144,7 +144,7 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 		defer s.mu.Unlock()
 	}
 	ctx = routines.WithBatch(withRowCounter(ctx, &s.rows), sql)
-	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
+	if !batch.RoutineHead(sql) && routines.AssignFrom(ctx) == nil && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})
 		if err != nil {
