@@ -233,6 +233,9 @@ func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, erro
 			return nil, err
 		}
 	}
+	if col := unboundOuterName(q); col != "" {
+		return nil, exec.UnboundNameError(col)
+	}
 	rs, err := runTop(ctx, b, q)
 	if err != nil && exec.IsNameError(err) {
 		if all := allNameErrors(ctx, b, fresh); all != nil {

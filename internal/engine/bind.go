@@ -21,6 +21,7 @@ type binder struct {
 	levels  []*tds.Query                             // the queries with sources of their own between the root of this binding and the name read, whose sources shadow an enclosing column
 	group   func(*tds.ValueExpr) *tds.ValueExpr      // set: only the aggregate calls over columns of the enclosing query alone are bound, to what group makes of the call, and no column is
 	seen    func(string)                             // with group: told each column of the enclosing query that is read outside such a call
+	unbound *string                                  // set: the first column of a query with no source that goes by a qualifier no query on the way reads from, which is left in it
 }
 
 func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
@@ -37,6 +38,13 @@ func isCorrelated(sub *tds.Query, quals map[string]bool) bool {
 		return nil, false
 	}, nil)
 	return found
+}
+
+// unboundOuterName is the first column, in a SELECT with no source of q or of a query nested in it, that goes by a qualifier no query on the way reads from: a qualified name in a query with no source can only be a column of an enclosing query, so SQL Server raises Msg 4104 before it reads a row.
+func unboundOuterName(q *tds.Query) string {
+	var bad string
+	binder{resolve: func(string) (any, bool) { return nil, false }, unbound: &bad}.query(q, nil)
+	return bad
 }
 
 func qualifierOf(col string) string {
@@ -118,7 +126,11 @@ func (b binder) outer(col string, local map[string]bool) (any, bool) {
 		if local[strings.ToLower(q)] {
 			return nil, false
 		}
-		return b.resolve(col)
+		v, ok := b.resolve(col)
+		if !ok && b.unbound != nil && local[fromless] && *b.unbound == "" {
+			*b.unbound = col
+		}
+		return v, ok
 	}
 	if b.shadowed(col) {
 		return nil, false
