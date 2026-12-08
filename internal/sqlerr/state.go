@@ -15,7 +15,7 @@ var class15 = map[int]bool{
 	102: true, 105: true, 113: true, 130: true, 144: true, 147: true, 155: true, 156: true, 168: true, 174: true, 189: true, 195: true,
 	107: true, 117: true, 119: true, 166: true, 137: true, 145: true, 1001: true, 1007: true, 1023: true, 1033: true, 1038: true, 1060: true, 1062: true, 4108: true, 4109: true, 4112: true, 4116: true, 4145: true,
 	10702: true, 10742: true, 10743: true, 10752: true, 10753: true, 10756: true, 10758: true, 10759: true, 10761: true,
-	1046: true, 1087: true,
+	1015: true, 1046: true, 1087: true,
 }
 
 var class14 = map[int]bool{2601: true, 2627: true}

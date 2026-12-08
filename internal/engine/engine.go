@@ -498,6 +498,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
 		q = &c
 	}
+	q = withSubAggregate(q)
 	if err := resolveStatementSubqueries(ctx, b, q); err != nil {
 		return nil, err
 	}
@@ -856,6 +857,7 @@ func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	env.GroupSub = makeGroupSubFn(ctx, b, q, joined)
 	env.OuterRefs = makeOuterRefsFn(ctx, b, q, joined)
+	env.SubAgg = outerAggregate(q)
 	return env
 }
 
@@ -1002,18 +1004,21 @@ func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals 
 	return nil
 }
 
-// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them (1521).
+// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them, and those it reads inside one (1521, 1567).
 func makeOuterRefsFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.OuterRefsFn {
 	quals := sourceQuals(q, false)
 	own := newOwnedColumns(ctx, b).of
-	return func(sub *tds.Query, idx map[string]int) []string {
+	return func(sub *tds.Query, idx map[string]int) (outside, inside []string) {
 		width := 0
 		for _, i := range idx {
 			width = max(width, i+1)
 		}
-		var refs []string
-		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr { return call }, seen: func(col string) { refs = append(refs, col) }}.query(sub, nil)
-		return refs
+		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr {
+			cols, _ := callColumns(call)
+			inside = append(inside, cols...)
+			return call
+		}, seen: func(col string) { outside = append(outside, col) }}.query(sub, nil)
+		return outside, inside
 	}
 }
 

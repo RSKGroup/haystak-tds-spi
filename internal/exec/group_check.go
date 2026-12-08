@@ -15,6 +15,7 @@ const (
 	msgAggregateInAggregate = "Cannot perform an aggregate function on an expression containing an aggregate or a subquery."
 	msgAggregateInGroupBy   = "Cannot use an aggregate or a subquery in an expression used for the group by list of a GROUP BY clause."
 	msgAggregateInWhere     = "An aggregate may not appear in the WHERE clause unless it is in a subquery contained in a HAVING clause or a select list, and the column being aggregated is an outer reference."
+	msgAggregateInOn        = "An aggregate cannot appear in an ON clause unless it is in a subquery contained in a HAVING clause or select list, and the column being aggregated is an outer reference."
 )
 
 // groupCheck binds an aggregate or windowed statement as SQL Server does, before a row is read.
@@ -35,6 +36,7 @@ type itemWalk struct {
 	pending []error
 	failed  bool
 	where   bool
+	on      bool
 }
 
 // groupErrors sends the errors SQL Server sends for the aggregates and grouping of q, in its order.
@@ -157,7 +159,9 @@ func (g *groupCheck) where() {
 func (g *groupCheck) joinOn() {
 	for _, j := range g.q.Joins {
 		if j.On != nil {
-			g.walk(0, true).cond(j.On, false)
+			w := g.walk(0, true)
+			w.on = true
+			w.cond(j.On, false)
 		}
 	}
 }
@@ -284,6 +288,19 @@ func (w *itemWalk) col(name string, inAgg bool) {
 	w.pending = append(w.pending, outsideGroupError(g.q, g.env, name, w.number))
 }
 
+// misplaced is the error of an aggregate of the statement where its WHERE (147) or an ON (1015) reads it, which only the first of the statement's errors reports.
+func (w *itemWalk) misplaced() {
+	if len(w.g.c.list) > 0 {
+		return
+	}
+	switch {
+	case w.where:
+		w.g.c.add(147, msgAggregateInWhere)
+	case w.on:
+		w.g.c.add(1015, msgAggregateInOn)
+	}
+}
+
 func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 	if ve == nil {
 		return
@@ -301,8 +318,8 @@ func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 	case tds.ValFunc:
 		if fn := aggFuncFromName(ve.Func); fn != tds.AggNone {
 			w.aggregate(fn, append(append([]*tds.ValueExpr(nil), ve.Args...), orderValues(ve.AggOrder)...), ve)
-			if w.where && !inAgg && len(w.g.c.list) == 0 {
-				w.g.c.add(147, msgAggregateInWhere)
+			if !inAgg {
+				w.misplaced()
 			}
 			return
 		}
@@ -327,11 +344,22 @@ func (w *itemWalk) value(ve *tds.ValueExpr, inAgg bool) {
 
 // subRefs reads a column of the grouped statement inside a sub-select as the statement's own column outside an aggregate: it must be grouped (not where the statement groups by an expression, which a sub-select may read whole).
 func (w *itemWalk) subRefs(sub *tds.Query, inAgg bool) {
-	if sub == nil || w.g.env.OuterRefs == nil || len(w.g.q.GroupExprs) > 0 {
+	if sub == nil {
 		return
 	}
-	for _, c := range w.g.env.OuterRefs(sub, w.g.env.srcIdx) {
+	if !inAgg && (w.where || w.on) && w.g.env.SubAgg != nil && w.g.env.SubAgg(sub) {
+		w.misplaced()
+		return
+	}
+	if w.g.env.OuterRefs == nil || len(w.g.q.GroupExprs) > 0 {
+		return
+	}
+	outside, inside := w.g.env.OuterRefs(sub, w.g.env.srcIdx)
+	for _, c := range outside {
 		w.col(c, inAgg)
+	}
+	for _, c := range inside {
+		w.col(c, true)
 	}
 }
 

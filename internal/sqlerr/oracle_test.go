@@ -53,6 +53,7 @@ var oracleErrors = []struct {
 	{130, "Cannot perform an aggregate function on an expression containing an aggregate or a subquery.", 15, 1},
 	{137, "Must declare the scalar variable \"@nosuch\".", 15, 2},
 	{144, "Cannot use an aggregate or a subquery in an expression used for the group by list of a GROUP BY clause.", 15, 1},
+	{1015, "An aggregate cannot appear in an ON clause unless it is in a subquery contained in a HAVING clause or select list, and the column being aggregated is an outer reference.", 15, 1},
 	{145, "ORDER BY items must appear in the select list if SELECT DISTINCT is specified.", 15, 1},
 	{147, "An aggregate may not appear in the WHERE clause unless it is in a subquery contained in a HAVING clause or a select list, and the column being aggregated is an outer reference.", 15, 1},
 	{155, "'foo' is not a recognized dateadd option.", 15, 1},

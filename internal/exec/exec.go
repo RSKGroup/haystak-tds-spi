@@ -493,6 +493,7 @@ type Env struct {
 	SubType    SubTypeFn
 	OuterRefs  OuterRefsFn // the columns of the grouped statement a sub-select of its HAVING or select list reads outside an aggregate of them; nil finds none
 	GroupSub   GroupSubFn  // binds the aggregates of the grouped statement's own columns in a sub-select of its HAVING or select list; nil leaves them to the sub-select
+	SubAgg     SubAggFn    // whether a sub-select holds an aggregate over the statement's own columns alone, which is Msg 147 in its WHERE; nil finds none
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)

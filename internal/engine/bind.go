@@ -218,6 +218,15 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 					it.Expr, it.Column = b.lit(it.Column, v), ""
 				}
 			}
+			if call := exec.ItemCall(it); call != nil && b.group != nil && b.groupCall(call, inner) {
+				c.Select[i] = tds.SelectItem{Expr: b.group(call), Alias: it.Alias}
+				continue
+			}
+			if it.Arg != "" && it.Arg != "*" {
+				if v, ok := b.lookup(it.Arg, inner); ok {
+					it.ArgExpr, it.Arg = b.lit(it.Arg, v), ""
+				}
+			}
 			it.Expr = b.val(it.Expr, inner)
 			it.ArgExpr = b.val(it.ArgExpr, inner)
 			if it.Window != nil {
@@ -489,35 +498,25 @@ func colIndex(idx map[string]int, col string) (int, bool) {
 	return 0, false
 }
 
-// groupCall is whether ve is an aggregate call that reads columns of the enclosing query and no other: SQL Server runs it over the enclosing query's group.
-func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
-	if !exec.IsAggCall(ve) {
-		return false
-	}
-	n := 0
-	ok := true
+// callColumns are the columns an aggregate call reads, with whether the call reads nothing else than columns, constants and operators (no sub-select, no window).
+func callColumns(ve *tds.ValueExpr) (cols []string, plain bool) {
+	plain = true
 	var walk func(*tds.ValueExpr)
 	walk = func(v *tds.ValueExpr) {
-		if v == nil || !ok {
+		if v == nil {
 			return
 		}
 		switch {
 		case v.Kind == tds.ValCol:
-			n++
-			_, found := b.outer(v.Col, local)
-			ok = ok && found
+			cols = append(cols, v.Col)
 		case v.Kind == tds.ValSubquery, v.Kind == tds.ValWindow:
-			ok = false
+			plain = false
 		}
 		for _, c := range append([]*tds.ValueExpr{v.Left, v.Right, v.Operand, v.Else}, v.Args...) {
 			walk(c)
 		}
 		for _, w := range v.Whens {
-			for _, col := range exprCols(w.Cond) {
-				n++
-				_, found := b.outer(col, local)
-				ok = ok && found
-			}
+			cols = append(cols, exprCols(w.Cond)...)
 			walk(w.Match)
 			walk(w.Result)
 		}
@@ -529,8 +528,25 @@ func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
 		if o.Expr != nil {
 			walk(o.Expr)
 		} else if o.Column != "" {
-			walk(&tds.ValueExpr{Kind: tds.ValCol, Col: o.Column})
+			cols = append(cols, o.Column)
 		}
 	}
-	return ok && n > 0
+	return cols, plain
+}
+
+// groupCall is whether ve is an aggregate call that reads columns of the enclosing query and no other: SQL Server runs it over the enclosing query's group.
+func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
+	if !exec.IsAggCall(ve) {
+		return false
+	}
+	cols, plain := callColumns(ve)
+	if !plain || len(cols) == 0 {
+		return false
+	}
+	for _, col := range cols {
+		if _, found := b.outer(col, local); !found {
+			return false
+		}
+	}
+	return true
 }
