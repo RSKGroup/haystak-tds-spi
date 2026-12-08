@@ -199,6 +199,10 @@ func (s *Session) ExecBatch(ctx context.Context, sql string) ([]Result, string, 
 
 func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result, string, error) {
 	ctx = routines.WithBatch(withRowCounter(ctx, &s.rows), sql)
+	if err := batchNameError(sql); err != nil { // SQL Server reads the whole batch before it runs a statement of it
+		setLastError(ctx, err)
+		return nil, "", err
+	}
 	if !batch.RoutineHead(sql) && control.HasControlFlow(sql) { // a procedure's text runs when it is called, not here
 		dbBefore := s.db
 		rows, err := control.RunAll(WithDatabase(ctx, s.db), sql, engineRunner{b: s.b, sess: s})

@@ -54,8 +54,17 @@ var compileErrors = map[int]bool{
 	911: true, 2717: true, 8156: true, 447: true, 448: true, 108: true, 243: true, 4104: true,
 }
 
+// found is whether err says for itself that SQL Server found it while it read the batch: a name made twice is Msg 2714 then and again as the batch runs.
+func found(err error) bool {
+	var own interface{ SQLCompiled() bool }
+	return errors.As(err, &own) && own.SQLCompiled()
+}
+
 // Compile is whether err is one SQL Server finds while it reads the batch, before any statement of it runs: the errors of class 15 and the ones that bind a name or a type.
 func Compile(err error) bool {
+	if found(err) {
+		return true
+	}
 	var numbered interface{ SQLNumber() int }
 	if !errors.As(err, &numbered) {
 		return false
@@ -86,6 +95,9 @@ func Scope(err error) bool {
 
 // Parse is whether err is one SQL Server finds while it parses the text of a statement (the errors of class 15, and a size a type does not take): SET XACT_ABORT ON does not end the batch that ran the text.
 func Parse(err error) bool {
+	if found(err) {
+		return true
+	}
 	var numbered interface{ SQLNumber() int }
 	if !errors.As(err, &numbered) {
 		return false

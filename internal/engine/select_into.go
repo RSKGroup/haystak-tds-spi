@@ -44,7 +44,7 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		return false, 0, nil
 	}
 	if s.exists(name) {
-		return true, 0, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
+		return true, 0, nameTaken(name, false)
 	}
 	rs, err := selectQuery(ctx, b, rest)
 	if err != nil || rs == nil {

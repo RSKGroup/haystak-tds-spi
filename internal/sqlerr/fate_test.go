@@ -42,7 +42,7 @@ func TestWhatAnErrorDoesToItsBatch(t *testing.T) {
 // The errors SQL Server finds before the batch runs, the ones that end only an EXEC, and the ones SET XACT_ABORT does not end the batch for (1563).
 func TestWhenAnErrorIsFoundAndWhatItEnds(t *testing.T) {
 	for n, c := range map[int]struct{ compile, scope, parse bool }{
-		102: {true, true, true}, 174: {true, true, true}, 155: {true, true, true}, 131: {true, true, true},
+		102: {true, true, true}, 174: {true, true, true}, 155: {true, true, true}, 131: {true, true, true}, 134: {true, true, true},
 		2717: {true, true, true},
 		209:  {true, true, false}, 8120: {true, true, false}, 4104: {true, true, false}, 243: {true, true, false}, 108: {true, true, false},
 		207: {false, true, false}, 208: {false, true, false}, 213: {false, true, false},
@@ -60,5 +60,34 @@ func TestWhenAnErrorIsFoundAndWhatItEnds(t *testing.T) {
 	}
 	if !Immune(raised{numbered(50000)}) || !Immune(numbered(3701)) || Immune(numbered(8134)) || Immune(thrown{numbered(50000)}) {
 		t.Error("SET XACT_ABORT ON leaves a RAISERROR and a DROP of a name that is not there alone, and no other error")
+	}
+}
+
+type foundBefore struct {
+	numbered
+	read bool
+}
+
+func (e foundBefore) SQLCompiled() bool { return e.read }
+
+// A name made twice is Msg 2714 whether SQL Server finds it as it reads the batch or as the batch runs, so the error says which (1555): the first is found before the batch runs, ends only an EXEC and is no end of the batch for XACT_ABORT, and the second is none of them.
+func TestAnErrorThatSaysItWasFoundWhileTheBatchWasRead(t *testing.T) {
+	for _, c := range []struct {
+		err                   error
+		compile, scope, parse bool
+	}{
+		{foundBefore{numbered(2714), true}, true, true, true},
+		{foundBefore{numbered(2714), false}, false, false, false},
+		{foundBefore{numbered(50000), true}, true, true, true},
+	} {
+		if got := Compile(c.err); got != c.compile {
+			t.Errorf("%+v: compile %v, want %v", c.err, got, c.compile)
+		}
+		if got := Scope(c.err); got != c.scope {
+			t.Errorf("%+v: scope %v, want %v", c.err, got, c.scope)
+		}
+		if got := Parse(c.err); got != c.parse {
+			t.Errorf("%+v: parse %v, want %v", c.err, got, c.parse)
+		}
 	}
 }

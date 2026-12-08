@@ -35,6 +35,7 @@ var oracleErrors = []struct {
 	{2628, "String or binary data would be truncated in table 'tempdb.dbo.#t', column 'c'. Truncated value: 'ab'.", 16, 1},
 	{8152, "String or binary data would be truncated.", 16, 14},
 	{2714, "There is already an object named '#u' in the database.", 16, 1},
+	{134, "The variable name '@a' has already been declared. Variable names must be unique within a query batch or stored procedure.", 15, 1},
 	{2627, "Violation of UNIQUE KEY constraint 'UQ__#t________3BD0198F6A3B1D72'. Cannot insert duplicate key in object 'dbo.#t'. The duplicate key value is (1).", 14, 1},
 	{2601, "Cannot insert duplicate key row in object 'dbo.#t' with unique index 'ix1'. The duplicate key value is (1).", 14, 1},
 	{547, "The INSERT statement conflicted with the CHECK constraint \"CK__#t_____________a__B7F11E6F\". The conflict occurred in database \"tempdb\", table \"#t\", column 'a'.", 16, 0},

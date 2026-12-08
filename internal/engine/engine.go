@@ -88,7 +88,7 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 				if strings.HasPrefix(name, "#@") {
 					return 0, true, nil // a table variable declared in a loop is the one table
 				}
-				return 0, true, &numberedError{2714, "There is already an object named '" + name + "' in the database."}
+				return 0, true, nameTaken(name, false)
 			}
 			def, ok := tempColumns(sql)
 			if ok {
