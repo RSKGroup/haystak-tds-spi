@@ -21,7 +21,7 @@ func snapshotTables(s *tempStore) txSnapshot {
 		tabs := make(map[string]*tempTable, len(s.tables))
 		for k, t := range s.tables {
 			if !isVariableTable(k) {
-				tabs[k] = t.clone()
+				tabs[k] = t.txClone()
 			}
 		}
 		s.mu.Unlock()
@@ -40,7 +40,7 @@ func restoreTables(s *tempStore, snap txSnapshot) {
 			}
 		}
 		for k, c := range tabs {
-			fresh := c.clone()
+			fresh := c.txClone()
 			if live, ok := st.tables[k]; ok {
 				*live = *fresh
 			} else {
@@ -62,8 +62,8 @@ func restoreTables(s *tempStore, snap txSnapshot) {
 	}
 }
 
-// clone is a copy of the table that shares nothing a statement changes but the identity counters, which a rollback does not give back; the keys it has seen are worked out again from the rows.
-func (t *tempTable) clone() *tempTable {
+// txClone is a copy of the table for a transaction's snapshot; it shares nothing a statement changes but the identity counters, which a rollback does not give back; the keys it has seen are worked out again from the rows.
+func (t *tempTable) txClone() *tempTable {
 	c := *t
 	c.cols = slices.Clone(t.cols)
 	c.decls = slices.Clone(t.decls)
