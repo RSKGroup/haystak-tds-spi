@@ -702,6 +702,9 @@ func runTempQuery(ctx context.Context, b tds.Backend, s *tempStore, q *tds.Query
 		return nil, exec.InvalidObjectError(q.Table)
 	}
 	cols := append([]catalog.Column(nil), t.cols...)
+	for i := range cols {
+		cols[i].Type.NonNull = !cols[i].Type.Nullable // a column that refuses NULL is described NOT NULL
+	}
 	data := make([][]any, len(t.rows))
 	for i, r := range t.rows {
 		data[i] = append([]any(nil), r...)

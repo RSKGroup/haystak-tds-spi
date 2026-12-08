@@ -95,7 +95,7 @@ func execSelectInto(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		if typ.Kind == types.Unknown {
 			typ = types.Type{Kind: types.Int32, Name: "int", NonNull: false}
 		}
-		typ.Nullable, typ.NonNull = !typ.NonNull, false
+		typ.Nullable, typ.NonNull = !typ.NonNull || c.Identity, false // a column that carries an identity stays nullable
 		def.cols = append(def.cols, catalog.Column{Name: c.Name, Type: typ, Identity: i == numbered})
 		def.decls = append(def.decls, castable(declOf(typ)))
 		def.seed = append(def.seed, 1)

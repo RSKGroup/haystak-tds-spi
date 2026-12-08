@@ -345,11 +345,7 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 		return nil, err
 	}
 	for j := range outCols {
-		for _, ac := range armCols {
-			if j >= len(ac) || !ac[j].Type.NonNull {
-				outCols[j].Type.NonNull = false
-			}
-		}
+		outCols[j].Type.NonNull = setNonNull(armCols, ops, j)
 	}
 	labels := exec.UnionLabels(armCols, armSel)
 	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
@@ -384,6 +380,28 @@ func concatenation(ops []tds.SetOp, order []tds.OrderItem, offset, limit int, pe
 		}
 	}
 	return len(order) == 0 && offset == 0 && limit == 0 && !percent
+}
+
+// setNonNull is whether column j of a set operation is described NOT NULL: an INTERSECT is when either side is, an EXCEPT when its left side is, and a UNION or a UNION ALL when both are; INTERSECT binds first.
+func setNonNull(armCols [][]catalog.Column, ops []tds.SetOp, j int) bool {
+	nn := func(i int) bool { return armCols[i][j].Type.NonNull }
+	terms := []bool{nn(0)}
+	var outer []tds.SetOp
+	for i, op := range ops {
+		if op == tds.SetIntersect {
+			terms[len(terms)-1] = terms[len(terms)-1] || nn(i+1)
+			continue
+		}
+		terms = append(terms, nn(i+1))
+		outer = append(outer, op)
+	}
+	result := terms[0]
+	for i, op := range outer {
+		if op != tds.SetExcept {
+			result = result && terms[i+1]
+		}
+	}
+	return result
 }
 
 // combineSetOps applies SQL Server's precedence: INTERSECT binds first, then UNION, UNION ALL and EXCEPT

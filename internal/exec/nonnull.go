@@ -53,12 +53,20 @@ func nonNull(ve *tds.ValueExpr, cols []catalog.Column, idx map[string]int) bool 
 		case "ISNULL":
 			return len(ve.Args) == 2 && (nonNull(ve.Args[0], cols, idx) || nonNull(ve.Args[1], cols, idx))
 		case "COALESCE":
-			for _, a := range ve.Args {
-				if a.Kind == tds.ValLit && a.Lit == nil {
-					continue
-				}
-				return nonNull(a, cols, idx)
+			// a constant first is the answer by itself; otherwise every argument must be one, as the branches of the CASE it stands for
+			args := ve.Args
+			for len(args) > 0 && args[0].Kind == tds.ValLit && args[0].Lit == nil {
+				args = args[1:]
 			}
+			if len(args) > 0 && args[0].Kind == tds.ValLit {
+				return true
+			}
+			for _, a := range args {
+				if !nonNull(a, cols, idx) {
+					return false
+				}
+			}
+			return len(args) > 0
 		}
 	}
 	return false
