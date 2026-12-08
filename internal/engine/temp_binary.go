@@ -15,8 +15,10 @@ import (
 )
 
 // binaryTarget is how a message names the type of column k when it is binary or varbinary ("binary", "varbinary", "varbinary(max)"), and "" for any other.
-func (t *tempTable) binaryTarget(k int) string {
-	decl := declAt(t, k)
+func (t *tempTable) binaryTarget(k int) string { return binaryOf(declAt(t, k)) }
+
+// binaryOf is binaryTarget for a declared type.
+func binaryOf(decl string) string {
 	word := strings.ToLower(declWord(decl))
 	if word != "binary" && word != "varbinary" {
 		return ""
@@ -47,7 +49,11 @@ func sourceName(src types.Type) string {
 
 // refuseForBinary is Msg 257 for a value of type src put in column k when that column is binary or varbinary and the value is a text or a date or a time, which SQL Server does not convert by itself (Msg 206 for ntext); nil for any other column and value.
 func (t *tempTable) refuseForBinary(k int, src types.Type) error {
-	target := t.binaryTarget(k)
+	return refuseFor(t.binaryTarget(k), src)
+}
+
+// refuseFor is refuseForBinary for a column that a message names target, "" for one that is not binary.
+func refuseFor(target string, src types.Type) error {
 	if target == "" || (src.Kind != types.String && src.Kind != types.Time) {
 		return nil
 	}
@@ -168,4 +174,29 @@ func (t *tempTable) sourceTypesFirst(ctx context.Context, b tds.Backend, err err
 		return terr
 	}
 	return err
+}
+
+// refuseDefaults is Msg 257 for the first DEFAULT of a binary column that is a text or a date or a time, which SQL Server refuses when the column is made.
+func refuseDefaults(ctx context.Context, b tds.Backend, cols []catalog.Column, decls []string) error {
+	if len(decls) != len(cols) {
+		return nil
+	}
+	for k, c := range cols {
+		target := binaryOf(decls[k])
+		if c.Default == "" || target == "" {
+			continue
+		}
+		rs, err := selectQuery(ctx, b, "SELECT ("+c.Default+")")
+		if err != nil {
+			continue
+		}
+		got, _, err := materialize(rs)
+		if err != nil {
+			continue
+		}
+		if err := refuseFor(target, got[0].Type); err != nil {
+			return err
+		}
+	}
+	return nil
 }

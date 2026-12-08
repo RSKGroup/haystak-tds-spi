@@ -211,10 +211,52 @@ var wBinaryUpdateCases = []struct{ sql, want string }{
 	{"CREATE TABLE #t (c varbinary(max), d int); INSERT #t VALUES (0x01, 1); UPDATE #t SET c = 'a', d = 'x'", "257 Implicit conversion from data type varchar to varbinary(max) is not allowed. Use the CONVERT function to run this query."},
 }
 
+var wBinaryDefaultCases = []struct{ sql, want string }{
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT 'a'); INSERT #t DEFAULT VALUES", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT 'a'); INSERT #t VALUES (DEFAULT)", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT N'a')", "257 Implicit conversion from data type nvarchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(max) DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary(max) is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c binary(4) DEFAULT 'a')", "257 Implicit conversion from data type varchar to binary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT GETDATE())", "257 Implicit conversion from data type datetime to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT CAST('2026-01-01' AS date))", "257 Implicit conversion from data type date to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT 0x01)", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT NULL)", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT 1)", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT (CAST('a' AS varbinary(8))))", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT (UPPER('a')))", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8) DEFAULT NEWID())", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8) NOT NULL DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8), d int DEFAULT 'x')", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8), d varbinary(4) DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8), d int DEFAULT 'x', e varbinary(2) DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"DECLARE @t TABLE (c varbinary(8) DEFAULT 'a')", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8)); ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8)); INSERT #t VALUES (0x01); ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8)); ALTER TABLE #t ADD d varbinary(4) DEFAULT 0x01; SELECT CAST(d AS int) FROM #t", ""},
+	{"CREATE TABLE #t (c varbinary(8), d int); ALTER TABLE #t ADD CONSTRAINT df DEFAULT 'a' FOR c", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"CREATE TABLE #t (c varbinary(8), d int); ALTER TABLE #t ADD CONSTRAINT df DEFAULT 'x' FOR d", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8)); ALTER TABLE #t ADD d int DEFAULT 'x'", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8)); ALTER TABLE #t ADD d int", "(no rows)"},
+	{"CREATE TABLE #t (c varbinary(8)); ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a', e int", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+}
+
+var wBinaryIntoCases = []struct{ sql, want string }{
+	{"SELECT Id AS a INTO #t FROM D; ALTER TABLE #t ADD d varbinary(4) DEFAULT 0x01", "(no rows)"},
+	{"SELECT Id AS a INTO #t FROM D; ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"SELECT NEWID() AS a INTO #t; ALTER TABLE #t ADD d varbinary(4) DEFAULT 0x01", "(no rows)"},
+	{"SELECT NEWID() AS a INTO #t; ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"SELECT 1 AS a, GETDATE() AS g, 'x' AS s, CAST(1 AS money) AS m INTO #t; ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"SELECT s AS a INTO #t FROM D; ALTER TABLE #t ADD d varbinary(4) DEFAULT 'a'", "257 Implicit conversion from data type varchar to varbinary is not allowed. Use the CONVERT function to run this query."},
+	{"SELECT s AS a INTO #t FROM D; ALTER TABLE #t ADD d varbinary(4) DEFAULT 0x01", "(no rows)"},
+}
+
 func TestATextOrADateIsRefusedInABinaryColumnAsSQLServerRefusesIt(t *testing.T) {
 	checkW(t, wBinaryCases)
 	checkW(t, wBinaryOrderCases)
 	checkW(t, wBinaryFirstCases)
 	checkW(t, wBinaryNextCases)
 	checkW(t, wBinaryUpdateCases)
+	checkW(t, wBinaryDefaultCases)
+	checkW(t, wBinaryIntoCases)
 }

@@ -95,6 +95,9 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 				if err := def.checkChecks(ctx, b); err != nil {
 					return 0, true, err
 				}
+				if err := refuseDefaults(ctx, b, def.cols, def.decls); err != nil {
+					return 0, true, err
+				}
 				t = &catalog.Table{Name: t.Name, Columns: def.cols}
 			}
 			s.create(t, def)

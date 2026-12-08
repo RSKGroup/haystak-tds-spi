@@ -47,7 +47,12 @@ func alterTempTable(ctx context.Context, b tds.Backend, s *tempStore, sql string
 			return true, p.syntax()
 		}
 		list := p.src[p.cur().at:]
-		run = func(nt *tempTable) error { return nt.alterAdd(ctx, b, s, ref, list, check == "NOCHECK") }
+		run = func(nt *tempTable) error {
+			if err := nt.alterAdd(ctx, b, s, ref, list, check == "NOCHECK"); err != nil {
+				return err
+			}
+			return refuseDefaults(ctx, b, nt.cols, nt.decls)
+		}
 	case p.eat("DROP"):
 		drops, err := parseDrops(p)
 		if err != nil {
