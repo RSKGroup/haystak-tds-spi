@@ -1720,6 +1720,19 @@ func runPivot(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	if err != nil {
 		return nil, err
 	}
+	if len(q.Joins) > 0 {
+		// The joins read the rotated rows as the table the PIVOT or UNPIVOT is named.
+		rest := *q
+		alias := ""
+		if q.Pivot != nil {
+			alias = q.Pivot.Alias
+		} else {
+			alias = q.Unpivot.Alias
+		}
+		rest.Pivot, rest.Unpivot, rest.FromSub = nil, nil, nil
+		rest.Database, rest.Schema, rest.Written, rest.FromAlias, rest.Table = "", "", alias, "", alias
+		return runParsed(ctx, &cteOverlay{real: b, name: alias, cols: cols, rows: data}, &rest)
+	}
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
 

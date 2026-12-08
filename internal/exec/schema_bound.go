@@ -36,6 +36,12 @@ func scopeNames(q *tds.Query) []scopeName {
 	for _, j := range q.Joins {
 		add(j.Table, j.Schema, j.Database, j.Alias, j.Written, j.FromSub != nil, j.FromFunc)
 	}
+	if q.Pivot != nil {
+		add("", "", "", q.Pivot.Alias, "", false, nil)
+	}
+	if q.Unpivot != nil {
+		add("", "", "", q.Unpivot.Alias, "", false, nil)
+	}
 	return out
 }
 

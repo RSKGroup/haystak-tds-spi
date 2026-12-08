@@ -40,7 +40,7 @@ type itemWalk struct {
 // groupErrors sends the errors SQL Server sends for the aggregates and grouping of q, in its order.
 func groupErrors(q *tds.Query, env *Env) *orderErrors {
 	c := &orderErrors{}
-	if env == nil || env.setOp || q.Pivot != nil || q.Unpivot != nil {
+	if env == nil || env.setOp {
 		return c
 	}
 	grouping := isAggregate(q) || q.Having != nil

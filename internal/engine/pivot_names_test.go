@@ -1,0 +1,103 @@
+// Copyright 2026 RSKGroup, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package engine_test
+
+import "testing"
+
+// A PIVOT or UNPIVOT leaves only its own alias in scope (1574): a column written with the name of the table or the derived table it reads, or with a schema before the alias, or with a name no source has, is Msg 4104 in its select list, WHERE, GROUP BY, HAVING and ORDER BY, a column it names that the source lacks is Msg 207, and a JOIN after it reads its rows. A SELECT * of an UNPIVOT lists the value column before the name column. Each answer is SQL Server 2022's over D, R of outerBareSetup (the database is the session's, written q407db).
+var pivotNameCases = []struct{ sql, want string }{
+	{"SELECT zz.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "4104 The multi-part identifier \"zz.a\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "15"},
+	{"SELECT dbo.p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "4104 The multi-part identifier \"dbo.p.a\" could not be bound."},
+	{"SELECT a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "15"},
+	{"SELECT p.zz FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT zz FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT src.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "4104 The multi-part identifier \"src.a\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE zz.a = 1", "4104 The multi-part identifier \"zz.a\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE p.a = 1", ""},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE zz = 1", "207 Invalid column name 'zz'."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p ORDER BY zz.a", "4104 The multi-part identifier \"zz.a\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p ORDER BY p.a", "15"},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p ORDER BY zz", "207 Invalid column name 'zz'."},
+	{"SELECT p.a, zz.b FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "4104 The multi-part identifier \"zz.b\" could not be bound."},
+	{"SELECT * FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE p.zz = 1", "207 Invalid column name 'zz'."},
+	{"SELECT zz.* FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "107 The column prefix 'zz' does not match with a table name or alias name used in the query."},
+	{"SELECT p.* FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "15|20"},
+	{"SELECT zz.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"zz.v\" could not be bound."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "10 ; 1 ; 20 ; 2 ; 20 ; 3 ; 4 ; 5 ; 5"},
+	{"SELECT dbo.u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"dbo.u.v\" could not be bound."},
+	{"SELECT D.s FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"D.s\" could not be bound."},
+	{"SELECT D.zz FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"D.zz\" could not be bound."},
+	{"SELECT zz FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "207 Invalid column name 'zz'."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE zz.k = 1", "4104 The multi-part identifier \"zz.k\" could not be bound."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE u.k = 'n'", "10 ; 20 ; 20 ; 5"},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE zz = 1", "207 Invalid column name 'zz'."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY zz.k", "4104 The multi-part identifier \"zz.k\" could not be bound."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY zz", "207 Invalid column name 'zz'."},
+	{"SELECT u.v, zz.k FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"zz.k\" could not be bound."},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE u.zz = 1", "207 Invalid column name 'zz'."},
+	{"SELECT x.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "4104 The multi-part identifier \"x.v\" could not be bound."},
+	{"SELECT u.s FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "a ; a ; b ; b ; c ; c ; d ; a ; a"},
+	{"SELECT u.Id FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "207 Invalid column name 'Id'."},
+	{"SELECT u.k, COUNT(*) FROM D UNPIVOT (v FOR k IN (n, Id)) AS u GROUP BY zz.k", "4104 The multi-part identifier \"zz.k\" could not be bound."},
+	{"SELECT u.k, COUNT(zz.v) FROM D UNPIVOT (v FOR k IN (n, Id)) AS u GROUP BY u.k", "4104 The multi-part identifier \"zz.v\" could not be bound."},
+	{"SELECT u.k, COUNT(*) FROM D UNPIVOT (v FOR k IN (n, Id)) AS u GROUP BY u.k HAVING MAX(zz.v) > 1", "4104 The multi-part identifier \"zz.v\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(zz) FOR s IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR zz IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(src.n) FOR s IN ([a], [b])) AS p", "15"},
+	{"SELECT p.a FROM D PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "10 ; NULL ; NULL ; NULL ; 5"},
+	{"SELECT p.a FROM D PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE D.Id = 1", "4104 The multi-part identifier \"D.Id\" could not be bound."},
+	{"SELECT p.a FROM D PIVOT (SUM(n) FOR s IN ([a], [b])) AS p WHERE p.Id = 1", "10"},
+	{"SELECT * FROM (SELECT s, n FROM D) AS src PIVOT (SUM(zz) FOR s IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT * FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR zz IN ([a], [b])) AS p", "207 Invalid column name 'zz'."},
+	{"SELECT * FROM (SELECT s, n FROM D) AS src PIVOT (SUM(src.n) FOR s IN ([a], [b])) AS p", "15|20"},
+	{"SELECT * FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR src.s IN ([a], [b])) AS p", "15|20"},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (n, zz)) AS u", "207 Invalid column name 'zz'."},
+	{"SELECT u.v FROM D UNPIVOT (zz FOR k IN (n, Id)) AS u", "207 Invalid column name 'v'."},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY s, k, v", "a|1|Id ; a|5|Id ; a|5|n ; a|10|n ; b|2|Id ; b|20|n ; c|3|Id ; c|20|n ; d|4|Id"},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (n)) AS u ORDER BY Id", "1|a|10|n ; 2|b|20|n ; 3|c|20|n ; 5|a|5|n"},
+	{"SELECT * FROM (SELECT Id, n, Id AS m FROM D) x UNPIVOT (v FOR k IN (n, m)) AS u ORDER BY Id, k", "1|1|m ; 1|10|n ; 2|2|m ; 2|20|n ; 3|3|m ; 3|20|n ; 4|4|m ; 5|5|m ; 5|5|n"},
+	{"SELECT * FROM (SELECT s, n, Id FROM D) src PIVOT (SUM(n) FOR s IN ([a], [b], [c])) AS p ORDER BY Id", "1|10|NULL|NULL ; 2|NULL|20|NULL ; 3|NULL|NULL|20 ; 4|NULL|NULL|NULL ; 5|5|NULL|NULL"},
+	{"SELECT D.* FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "107 The column prefix 'D' does not match with a table name or alias name used in the query."},
+	{"SELECT u.* FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY Id, k", "207 Invalid column name 'Id'."},
+	{"SELECT src.* FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p", "107 The column prefix 'src' does not match with a table name or alias name used in the query."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p ORDER BY src.a", "4104 The multi-part identifier \"src.a\" could not be bound."},
+	{"SELECT p.a FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p ORDER BY dbo.p.a", "4104 The multi-part identifier \"dbo.p.a\" could not be bound."},
+	{"SELECT p.a, COUNT(*) FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p GROUP BY src.a", "4104 The multi-part identifier \"src.a\" could not be bound."},
+	{"SELECT p.a, COUNT(*) FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p GROUP BY p.a", "15|1"},
+	{"SELECT COUNT(*) FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p HAVING MAX(src.a) > 1", "4104 The multi-part identifier \"src.a\" could not be bound."},
+	{"SELECT COUNT(*) FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p HAVING MAX(p.a) > 1", "1"},
+	{"SELECT p.a, R.n FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p CROSS JOIN R ORDER BY R.Id", "15|10 ; 15|20 ; 15|5"},
+	{"SELECT p.a, R.n FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p CROSS JOIN R WHERE src.a = 1", "4104 The multi-part identifier \"src.a\" could not be bound."},
+	{"SELECT p.a, zz.n FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p CROSS JOIN R", "4104 The multi-part identifier \"zz.n\" could not be bound."},
+	{"SELECT u.v, R.n FROM D UNPIVOT (v FOR k IN (n, Id)) AS u JOIN R ON R.Id = u.Id WHERE u.k = 'n' ORDER BY u.v", "207 Invalid column name 'Id'."},
+	{"SELECT u.v, R.n FROM D UNPIVOT (v FOR k IN (n, Id)) AS u JOIN R ON R.Id = D.Id", "4104 The multi-part identifier \"D.Id\" could not be bound."},
+	{"SELECT x.v FROM (SELECT Id, n FROM D) x UNPIVOT (v FOR k IN (n)) AS u", "4104 The multi-part identifier \"x.v\" could not be bound."},
+	{"SELECT u.v FROM (SELECT Id, n FROM D) x UNPIVOT (v FOR k IN (n)) AS u ORDER BY u.v", "5 ; 10 ; 20 ; 20"},
+	{"SELECT u.v FROM (SELECT Id, n FROM D) x UNPIVOT (v FOR k IN (n)) AS u WHERE x.Id = 1", "4104 The multi-part identifier \"x.Id\" could not be bound."},
+	{"SELECT TOP 2 u.v, u.k FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY u.v, u.k", "1|Id ; 2|Id"},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE EXISTS (SELECT 1 FROM R WHERE R.n = u.v)", "10 ; 20 ; 20 ; 5 ; 5"},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE EXISTS (SELECT 1 FROM R WHERE R.n = D.n)", "4104 The multi-part identifier \"D.n\" could not be bound."},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u WHERE EXISTS (SELECT 1 FROM R WHERE R.n = zz.n)", "4104 The multi-part identifier \"zz.n\" could not be bound."},
+	{"SELECT p.a, R.n FROM (SELECT s, n FROM D) AS src PIVOT (SUM(n) FOR s IN ([a], [b])) AS p CROSS JOIN R", "15|10 ; 15|20 ; 15|5"},
+	{"SELECT u.v, R.n FROM D UNPIVOT (v FOR k IN (n, Id)) AS u JOIN R ON R.Id = u.v", "1|10 ; 2|20 ; 5|5 ; 5|5"},
+	{"SELECT u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY u.k, u.v", "1 ; 2 ; 3 ; 4 ; 5 ; 5 ; 10 ; 20 ; 20"},
+	{"SELECT u.k, COUNT(*) FROM D UNPIVOT (v FOR k IN (n, Id)) AS u GROUP BY u.k ORDER BY u.k", "Id|5 ; n|4"},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (Id)) AS u ORDER BY Id", "207 Invalid column name 'Id'."},
+	{"SELECT * FROM D UNPIVOT (k FOR v IN (n, Id)) AS u ORDER BY s, v, k", "a|1|Id ; a|5|Id ; a|5|n ; a|10|n ; b|2|Id ; b|20|n ; c|3|Id ; c|20|n ; d|4|Id"},
+	{"SELECT u.k, u.v FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY u.k, u.v", "Id|1 ; Id|2 ; Id|3 ; Id|4 ; Id|5 ; n|5 ; n|10 ; n|20 ; n|20"},
+	{"SELECT v, k FROM D UNPIVOT (v FOR k IN (n, Id)) AS u ORDER BY k, v", "1|Id ; 2|Id ; 3|Id ; 4|Id ; 5|Id ; 5|n ; 10|n ; 20|n ; 20|n"},
+	{"SELECT COUNT(*) FROM D UNPIVOT (v FOR k IN (n, Id)) AS u", "9"},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (n, nosuch)) AS u", "207 Invalid column name 'nosuch'."},
+	{"SELECT * FROM D UNPIVOT (v FOR k IN (nosuch)) AS u", "207 Invalid column name 'nosuch'."},
+}
+
+func TestAPivotOrUnpivotHidesTheNamesOfItsSourceAndHasItsNamesChecked(t *testing.T) {
+	b := storedFixture(t, outerBareSetup...)
+	for _, c := range pivotNameCases {
+		if got := bindAnswer(t, b, c.sql); got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.sql, got, c.want)
+		}
+	}
+}

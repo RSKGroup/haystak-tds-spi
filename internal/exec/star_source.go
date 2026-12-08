@@ -51,9 +51,12 @@ func exposedNames(q *tds.Query) map[string]bool {
 			exposed[strings.ToLower(table)] = true
 		}
 	}
-	add(q.FromAlias, q.Table)
-	if q.FromFunc != nil {
-		add(q.FromAlias, q.FromFunc.Name)
+	// A PIVOT or UNPIVOT hides the names of the source it reads: only its own alias is in scope.
+	if q.Pivot == nil && q.Unpivot == nil {
+		add(q.FromAlias, q.Table)
+		if q.FromFunc != nil {
+			add(q.FromAlias, q.FromFunc.Name)
+		}
 	}
 	for _, j := range q.Joins {
 		add(j.Alias, j.Table)
