@@ -7,15 +7,18 @@ import "strings"
 
 // Modify is an UPDATE or a DELETE cut at its clauses, each clause as it was written.
 type Modify struct {
-	Update  bool
-	Top     string   // the count of TOP, "" for none
-	Percent bool     // TOP counts percent of the rows
-	Target  string   // the table or alias the statement changes
-	Sets    []string // each `column = value` of the SET of an UPDATE
-	From    string   // the FROM clause that lists the sources, "" for none
-	Where   string   // the condition, "" for none
-	Output  string   // the select list of an OUTPUT clause, "" for none
-	Into    string   // the target of OUTPUT ... INTO as written, with its column list, "" for none
+	Update   bool
+	Top      string   // the count of TOP, "" for none
+	Percent  bool     // TOP counts percent of the rows
+	Target   string   // the table or alias the statement changes
+	Sets     []string // each `column = value` of the SET of an UPDATE
+	From     string   // the FROM clause that lists the sources, "" for none
+	Where    string   // the condition, "" for none
+	Output   string   // the select list of an OUTPUT clause, "" for none
+	Into     string   // the target of OUTPUT ... INTO as written, with its column list, "" for none
+	Hinted   bool     // a WITH ( ... ) list follows the target
+	Hints    string   // the text inside the parentheses of that list; after an opening parenthesis that is never closed, the rest of the text
+	Unclosed bool     // the list opens a parenthesis that is never closed
 }
 
 // ParseModify cuts an UPDATE or a DELETE, its comments blanked, at its TOP, target, SET, FROM and WHERE; false for any other statement and for one it cannot cut. An OPTION clause is dropped.
@@ -72,8 +75,11 @@ func ParseModify(sql string) (Modify, bool) {
 	m.Target = ws[i].text
 	i++
 	if is(i, "WITH") {
-		if next, _, ok := pastGroup(i); ok {
-			i = next
+		if next, group, ok := pastGroup(i); ok {
+			m.Hinted, m.Hints, i = true, group, next
+		} else if p := skipBlank(s, ws[i].end); p < len(s) && s[p] == '(' {
+			m.Unclosed, m.Hints = true, s[p+1:]
+			return m, true
 		}
 	}
 	setAt := -1

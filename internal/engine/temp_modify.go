@@ -7,7 +7,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
 	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/batch"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -56,9 +55,23 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 		}
 		name = table
 	}
+	var hints []targetHint
+	if m.Hinted || m.Unclosed {
+		kind, with := byte('D'), "WITH ("+m.Hints
+		if m.Update {
+			kind = 'U'
+		}
+		if !m.Unclosed {
+			with += ")"
+		}
+		var err error
+		if hints, _, err = refuseWith(with, strings.HasPrefix(normTemp(name), "#@"), kind); err != nil {
+			return true, 0, err
+		}
+	}
 	t, ok := s.get(name)
 	if !ok {
-		return true, 0, exec.InvalidObjectError(strings.Trim(name, "[]\""))
+		return true, 0, withState(208, "Invalid object name '"+strings.Trim(name, "[]\"")+"'.", 0)
 	}
 	list := make([]string, len(m.Sets))
 	values := make([]string, len(m.Sets))
@@ -97,6 +110,9 @@ func execTempModifyRun(ctx context.Context, b tds.Backend, sql string, res *tds.
 			list[k] = "CAST((" + value + ") AS " + t.decls[at] + ")"
 		}
 		targets[k] = at
+	}
+	if err := boundErrors(hints, name); err != nil {
+		return true, 0, err
 	}
 	pos, source, qual := "["+rowPosColumn+"]", m.Target, m.Target
 	if m.From != "" {

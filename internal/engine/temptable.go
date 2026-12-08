@@ -405,6 +405,13 @@ func execTempInsert(ctx context.Context, b tds.Backend, sql string) (bool, int64
 		return false, 0, nil, nil
 	}
 	after = strings.TrimSpace(after)
+	var hints []targetHint
+	if hasWordPrefix(after, "WITH") {
+		var err error
+		if hints, after, err = refuseWith(after, strings.HasPrefix(normTemp(name), "#@"), 'I'); err != nil {
+			return true, 0, nil, err
+		}
+	}
 	var cols []string
 	if strings.HasPrefix(after, "(") {
 		if end := matchParen(after); end > 0 {
@@ -413,6 +420,17 @@ func execTempInsert(ctx context.Context, b tds.Backend, sql string) (bool, int64
 			for i, c := range cols {
 				cols[i] = listedName(c)
 			}
+		}
+	}
+	if hasWordPrefix(after, "WITH") {
+		return true, 0, nil, variableWith(false) // a second list, or one after the column list
+	}
+	if t, known := s.get(name); len(hints) > 0 {
+		if !known {
+			return true, 0, nil, withState(208, "Invalid object name '"+strings.Trim(name, "[]\"")+"'.", 0)
+		}
+		if err := t.hintsRefusal(hints, name, cols); err != nil {
+			return true, 0, nil, err
 		}
 	}
 	var out *outputSpec
