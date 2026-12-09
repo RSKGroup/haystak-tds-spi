@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -110,6 +111,8 @@ func nullabilityText(b tds.Backend, sql string) string {
 					if x {
 						cells[i] = "1"
 					}
+				case []byte:
+					cells[i] = "0x" + strings.ToUpper(hex.EncodeToString(x))
 				default:
 					cells[i] = fmt.Sprint(c)
 				}

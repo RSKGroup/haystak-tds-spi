@@ -6,6 +6,7 @@ package tdstest
 func init() {
 	languageCases = append(languageCases, roleMemberCases...)
 	languageCases = append(languageCases, principalCases...)
+	stringCases = append(stringCases, unitCases...)
 }
 
 // db_owner holds dbo in every database, as SQL Server lists it (1578).
@@ -24,4 +25,12 @@ var principalCases = []Case{
 	{Name: "principals/sp_helpuser of dbo", SQL: "EXEC sp_helpuser 'dbo'", Want: []any{"dbo", "db_owner", "sa", "master", "dbo", "1         ", P(func(v any) bool { b, ok := v.([]byte); return ok && len(b) == 1 && b[0] == 1 })}},
 	{Name: "principals/sp_helpuser of a role", SQL: "EXEC sp_helpuser 'db_owner'", Want: []any{"db_owner", 16384, "dbo", 1}},
 	{Name: "principals/sp_helpuser of a name that is none", SQL: "EXEC sp_helpuser 'zzz_surface_none'", WantError: "is not a user, role, or aliased login"},
+}
+
+// A character above U+FFFF is two UTF-16 units to LEN and to every position, and PATINDEX ends where its pattern ends, reads [^set] and lets % and _ take a line break (SQL Server 2022).
+var unitCases = []Case{
+	{Name: "string/units: LEN, CHARINDEX and PATINDEX count an emoji as two", SQL: "SELECT LEN(N'a\U0001F600b'), CHARINDEX(N'b', N'a\U0001F600b'), PATINDEX(N'%b', N'a\U0001F600b')", Want: []any{4, 4, 4}},
+	{Name: "string/units: SUBSTRING at the position CHARINDEX gives", SQL: "SELECT SUBSTRING(N'a\U0001F600b', CHARINDEX(N'b', N'a\U0001F600b'), 1), LEFT(N'a\U0001F600b', 3), RIGHT(N'a\U0001F600b', 3)", Want: []any{"b", "a\U0001F600", "\U0001F600b"}},
+	{Name: "string/units: STUFF counts an emoji as two", SQL: "SELECT STUFF(N'a\U0001F600b', 2, 2, N'X'), STUFF(N'a\U0001F600b', 5, 1, N'X')", Want: []any{"aXb", P(isNull)}},
+	{Name: "string/units: PATINDEX ends where its pattern ends", SQL: "SELECT PATINDEX('%ab', 'abx'), PATINDEX('ab', 'abc'), PATINDEX('%[^0-9]%', '123a45'), PATINDEX('%a%b%', 'a' + CHAR(10) + 'b')", Want: []any{0, 0, 4, 1}},
 }

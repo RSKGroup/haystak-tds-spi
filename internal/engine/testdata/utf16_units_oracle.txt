@@ -1,0 +1,84 @@
+>>> SELECT LEN(N'😀'), LEN(N'a😀b'), LEN(N'😀 '), LEN(N'😀😀'), LEN(N''), LEN(N'😀 x  '), LEN(N'é😀')
+2|4|2|4|0|4|3
+<<<
+>>> SELECT Id, LEN(v), LEN(v + N'x') FROM u6t ORDER BY Id
+1|4|5
+2|2|3
+3|2|3
+4|6|7
+5|7|8
+6|NULL|NULL
+<<<
+>>> SELECT CHARINDEX(N'b', N'a😀b'), CHARINDEX(N'b', N'a😀b', 3), CHARINDEX(N'b', N'a😀b', 4), CHARINDEX(N'b', N'a😀b😀b', 5), CHARINDEX(N'b', N'a😀b😀b', 6), CHARINDEX(N'b', N'a😀b😀b', 8), CHARINDEX(N'b', N'a😀b😀b', 0), CHARINDEX(N'b', N'a😀b😀b', -3), CHARINDEX(N'b', N'a😀b😀b', 100)
+4|4|4|7|7|0|4|4|0
+<<<
+>>> SELECT Id, CHARINDEX(N'y', v), CHARINDEX(N'z', v, 6), CHARINDEX(N'x', v, 2), CHARINDEX(N'b', v) FROM u6t ORDER BY Id
+1|0|0|0|4
+2|0|0|0|0
+3|0|0|0|2
+4|0|0|6|0
+5|4|7|0|0
+6|NULL|NULL|NULL|NULL
+<<<
+>>> SELECT CHARINDEX('b', N'a😀b'), CHARINDEX(N'b', N'a😀b' + N'b'), CHARINDEX(N'A', N'x😀a'), CHARINDEX(N'ab', N'😀ab😀ab', 4)
+4|4|4|7
+<<<
+>>> SELECT CONVERT(varbinary(40), LEFT(N'a😀b', 3)), CONVERT(varbinary(40), RIGHT(N'a😀b', 3)), CONVERT(varbinary(40), SUBSTRING(N'a😀b', 2, 2)), CONVERT(varbinary(40), SUBSTRING(N'a😀b', 4, 5)), CONVERT(varbinary(40), SUBSTRING(N'a😀b', 1, 1)), CONVERT(varbinary(40), LEFT(N'😀😀', 4)), CONVERT(varbinary(40), RIGHT(N'😀😀', 2))
+0x61003DD800DE|0x3DD800DE6200|0x3DD800DE|0x6200|0x6100|0x3DD800DE3DD800DE|0x3DD800DE
+<<<
+>>> SELECT LEN(LEFT(N'a😀b', 2)), LEN(RIGHT(N'a😀b', 2)), LEN(SUBSTRING(N'a😀b', 3, 5)), LEN(SUBSTRING(N'a😀b', 2, 1)), LEN(LEFT(N'😀😀', 3)), LEN(RIGHT(N'😀😀', 3)), LEN(SUBSTRING(N'😀😀', 0, 3))
+2|2|2|1|3|3|2
+<<<
+>>> SELECT UNICODE(LEFT(N'a😀b', 2)), UNICODE(SUBSTRING(N'a😀b', 4, 1)), UNICODE(RIGHT(N'a😀b', 1)), UNICODE(SUBSTRING(N'a😀b', 2, 5))
+97|98|98|55357
+<<<
+>>> SELECT Id, CONVERT(varbinary(40), LEFT(v, 4)), CONVERT(varbinary(40), RIGHT(v, 4)), CONVERT(varbinary(40), SUBSTRING(v, CHARINDEX(N'y', v), 4)) FROM u6t WHERE Id IN (3, 5) ORDER BY Id
+3|0x61006200|0x61006200|0x61006200
+5|0x78003DD800DE7900|0x79003DD800DE7A00|0x79003DD800DE7A00
+<<<
+>>> SELECT CONVERT(varbinary(40), STUFF(N'a😀b', 2, 2, N'X')), CONVERT(varbinary(40), STUFF(N'a😀b', 4, 1, N'X')), CONVERT(varbinary(40), STUFF(N'a😀b', 2, 0, N'X')), CONVERT(varbinary(40), STUFF(N'abc', 2, 1, N'😀')), CONVERT(varbinary(40), STUFF(N'a😀b', 1, 3, N'')), STUFF(N'a😀b', 5, 1, N'X'), STUFF(N'a😀b', 0, 1, N'X')
+0x610058006200|0x61003DD800DE5800|0x610058003DD800DE6200|0x61003DD800DE6300|0x6200|NULL|NULL
+<<<
+>>> SELECT LEN(STUFF(N'a😀b', 3, 1, N'X')), LEN(STUFF(N'a😀b', 2, 1, N'')), LEN(STUFF(N'a😀b', 3, 2, N'')), LEN(STUFF(N'😀😀', 2, 2, N'x')), LEN(STUFF(N'a😀b', 4, 9, N'😀'))
+4|3|2|3|5
+<<<
+>>> SELECT LEN(REVERSE(N'a😀b')), CONVERT(varbinary(40), REVERSE(REVERSE(N'a😀b'))), LEN(REVERSE(N'😀')), LEN(REVERSE(N'x😀y😀'))
+4|0x61003DD800DE6200|2|6
+<<<
+>>> SELECT PATINDEX(N'%b', N'a😀b'), PATINDEX(N'%b%', N'a😀b'), PATINDEX(N'%[a-z]', N'a😀b'), PATINDEX(N'%y%', N'x😀y😀z'), PATINDEX(N'%z', N'x😀y😀z'), PATINDEX(N'x%z', N'x😀y😀z'), PATINDEX(N'%y%z', N'x😀y😀z')
+4|4|4|4|7|1|4
+<<<
+>>> SELECT Id, PATINDEX(N'%y%', v), PATINDEX(N'%[xy]%', v), PATINDEX(N'%b', v) FROM u6t ORDER BY Id
+1|0|0|4
+2|0|0|0
+3|0|0|2
+4|0|6|0
+5|4|1|0
+6|NULL|NULL|NULL
+<<<
+>>> SELECT PATINDEX('%ab','abx'), PATINDEX(N'%ab',N'abx'), PATINDEX('%b','abc'), PATINDEX('b','abc'), PATINDEX('a%','abc'), PATINDEX('%b%','abc'), PATINDEX('%c','abc'), PATINDEX('%[a-c]','abc'), PATINDEX('%_','abc'), PATINDEX('%b_','abc'), PATINDEX('ab','abc'), PATINDEX('ab%','xabc')
+0|0|0|0|1|2|3|3|3|2|0|0
+<<<
+>>> SELECT PATINDEX('%','abc'), PATINDEX('%%','abc'), PATINDEX('%%b','abc'), PATINDEX('%_%','abc'), PATINDEX('','abc'), PATINDEX('%[a]%','abc'), PATINDEX('[a-c]','abc'), PATINDEX('_','abc'), PATINDEX('a%c','abc'), PATINDEX('%',''), PATINDEX('',''), PATINDEX('%a',''), PATINDEX('a','a'), PATINDEX('%a','a')
+1|1|0|1|0|1|0|0|1|1|1|0|1|1
+<<<
+>>> SELECT PATINDEX('%c%c','abcdc'), PATINDEX('%c%c','abcdcx'), PATINDEX('%b%d','abcdc'), PATINDEX('%[bd]c','abcdc'), PATINDEX('%[bd]c%','abcdc'), PATINDEX('%__','abc'), PATINDEX('%_c','abc'), PATINDEX('%a%','abc')
+3|0|0|4|2|2|2|1
+<<<
+>>> SELECT PATINDEX('%[^0-9]%','123a45'), PATINDEX('%[0-9]%','abc7'), PATINDEX('%[^a-z]%','abc7'), PATINDEX('%[^0-9]','123a'), PATINDEX('%[%]%','50%'), PATINDEX('%[_]%','a_b'), PATINDEX('%[[]%','a[b'), PATINDEX('%[.]%','a.b'), PATINDEX('%.%','a.b'), PATINDEX('%a.b%','xa.b'), PATINDEX('a.b','axb'), PATINDEX('%\%','a\'), PATINDEX('%[a-c][^a-c]%','abcd')
+4|4|4|4|3|2|2|2|2|2|0|2|3
+<<<
+>>> SELECT PATINDEX('%a%b%','a'+CHAR(10)+'b'), PATINDEX('a_b','a'+CHAR(10)+'b'), PATINDEX('%b','a'+CHAR(13)+CHAR(10)+'b')
+1|1|4
+<<<
+>>> SELECT Id, PATINDEX('%b', c), PATINDEX('ab%', c), PATINDEX('%a%b%', c), PATINDEX('%[^ab]%', c) FROM u6t ORDER BY Id
+1|0|1|1|3
+2|0|1|1|3
+3|3|0|2|1
+4|2|1|1|0
+5|3|0|1|2
+6|NULL|NULL|NULL|NULL
+<<<
+>>> SELECT PATINDEX('%B', 'ab'), PATINDEX(NULL, 'b'), PATINDEX('%É%', 'café'), PATINDEX('%[A-C]', 'xb')
+2|NULL|4|2
+<<<
