@@ -5,7 +5,7 @@ package engine_test
 
 import "testing"
 
-// A SELECT * over a join, a comma join or an APPLY names its columns as the tables name them (Id, n, s, Id, n), not as the table that holds each (D.Id, D.n), as SQL Server does, and a position in an ORDER BY of a set operation of such selects is the column at that place. Each answer is SQL Server 2022's over D, R and E of outerBareSetup: the column names, "=>", the rows or the error.
+// A SELECT * over a join, a comma join or an APPLY names its columns as the tables name them (Id, n, s, Id, n), not as the table that holds each (D.Id, D.n), as SQL Server does, and a position in an ORDER BY of a set operation of such selects is the column at that place, and a SELECT * over one table keeps a dot in a column's name. Each answer is SQL Server 2022's over D, R and E of outerBareSetup: the column names, "=>", the rows or the error.
 var starJoinCases = []struct{ sql, want string }{
 	{"SELECT * FROM D JOIN R ON D.Id = R.Id ORDER BY D.Id", "Id|n|s|Id|n => 1|10|a|1|10 ; 2|20|b|2|20 ; 5|5|a|5|5"},
 	{"SELECT * FROM D, R WHERE D.Id = R.Id ORDER BY D.Id", "Id|n|s|Id|n => 1|10|a|1|10 ; 2|20|b|2|20 ; 5|5|a|5|5"},
@@ -49,6 +49,11 @@ var starJoinCases = []struct{ sql, want string }{
 	{"SELECT * INTO #t2 FROM D JOIN R ON D.Id = R.Id", "2705 Column names in each table must be unique. Column name 'Id' in table '#t2' is specified more than once."},
 	{"CREATE TABLE #t3 (a int, b int, c varchar(5), d int, e int); INSERT #t3 SELECT * FROM D JOIN R ON D.Id = R.Id; SELECT * FROM #t3 ORDER BY a", "a|b|c|d|e => 1|10|a|1|10 ; 2|20|b|2|20 ; 5|5|a|5|5"},
 	{"DECLARE @x TABLE (a int, b int, c varchar(5), d int, e int); INSERT @x SELECT * FROM D JOIN R ON D.Id = R.Id; SELECT * FROM @x ORDER BY a", "a|b|c|d|e => 1|10|a|1|10 ; 2|20|b|2|20 ; 5|5|a|5|5"},
+	{"CREATE TABLE #d ([a.b] int, c int); INSERT #d VALUES (1, 2); SELECT * FROM #d", "a.b|c => 1|2"},
+	{"CREATE TABLE #d ([a.b] int, [e.f] int); INSERT #d VALUES (1, 2); SELECT * FROM #d", "a.b|e.f => 1|2"},
+	{"CREATE TABLE #d ([a.b] int, c int); INSERT #d VALUES (1, 2); SELECT * FROM #d x JOIN #d y ON x.c = y.c", "a.b|c|a.b|c => 1|2|1|2"},
+	{"CREATE TABLE #d ([a.b] int, c int); INSERT #d VALUES (1, 2); SELECT TOP 1 * FROM #d ORDER BY c", "a.b|c => 1|2"},
+	{"CREATE TABLE #d ([a.b] int, c int); INSERT #d VALUES (1, 2); SELECT * FROM #d UNION ALL SELECT * FROM #d", "a.b|c => 1|2 ; 1|2"},
 }
 
 func TestAStarOverAJoinNamesItsColumnsAsTheTablesNameThem(t *testing.T) {

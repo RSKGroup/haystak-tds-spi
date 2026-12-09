@@ -164,6 +164,9 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	if err != nil {
 		return nil, err
 	}
+	if len(mSel) == 0 && len(q.Joins) > 0 {
+		outCols = unqualified(outCols)
+	}
 	var out [][]any
 	for _, row := range filtered {
 		out = append(out, pick(row, proj))
@@ -302,15 +305,11 @@ func indexCols(cols []catalog.Column) map[string]int {
 
 func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) ([]catalog.Column, []int, error) {
 	if len(sel) == 0 {
-		outCols := make([]catalog.Column, len(cols))
 		proj := make([]int, len(cols))
-		for i, c := range cols {
-			if dot := strings.LastIndex(c.Name, "."); dot >= 0 {
-				c.Name = c.Name[dot+1:]
-			}
-			outCols[i], proj[i] = c, i
+		for i := range cols {
+			proj[i] = i
 		}
-		return outCols, proj, nil
+		return cols, proj, nil
 	}
 	outCols := make([]catalog.Column, 0, len(sel))
 	proj := make([]int, 0, len(sel))
@@ -342,6 +341,18 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 		proj = append(proj, i)
 	}
 	return outCols, proj, nil
+}
+
+// unqualified is the columns of a join as the tables name them: a join holds each column as alias.name, and a SELECT * answers name, whatever dots the name has.
+func unqualified(cols []catalog.Column) []catalog.Column {
+	out := make([]catalog.Column, len(cols))
+	for i, c := range cols {
+		if dot := strings.Index(c.Name, "."); dot >= 0 {
+			c.Name = c.Name[dot+1:]
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func isStar(it tds.SelectItem) bool {
