@@ -5,9 +5,9 @@ package exec
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
+	"github.com/RSKGroup/haystak-tds-spi/internal/units"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
@@ -65,17 +65,25 @@ func nationalTextFunc(ve *tds.ValueExpr, args []any, env *Env) (any, bool) {
 	return texts[0], true
 }
 
-// nationalCharIndex is CHARINDEX(find, s, start) of nvarchar texts: the 1-based position of the first whole characters of s from start on that weigh what find does.
+// nationalCharIndex is CHARINDEX(find, s, start) of nvarchar texts: the 1-based position, in UTF-16 units, of the first whole characters of s from start on that weigh what find does.
 func nationalCharIndex(find, s string, start int64) int64 {
 	if start < 1 {
 		start = 1
 	}
 	us := fold.Units(s)
-	first, _, ok := fold.Search(us, int(start-1), fold.Weights(fold.Units(find)))
+	off, _ := units.Offset(s, int(start-1)) // start counts UTF-16 units: the search begins at the first whole character from there
+	from := len(us)
+	for k, u := range us {
+		if u.Off >= off {
+			from = k
+			break
+		}
+	}
+	first, _, ok := fold.Search(us, from, fold.Weights(fold.Units(find)))
 	if !ok {
 		return 0
 	}
-	return int64(first) + 1
+	return int64(units.Len(s[:us[first].Off])) + 1
 }
 
 // nationalReplace is REPLACE(s, find, repl) of nvarchar texts: every match of find in s, left to right and apart, is replaced by repl.
@@ -97,7 +105,7 @@ func nationalReplace(s, find, repl string) string {
 	return b.String()
 }
 
-// nationalPatIndex is PATINDEX(pattern, s) of nvarchar texts: the 1-based position of the first character the pattern's text begins at and ends with the text's end; a pattern with no % before it begins at the first.
+// nationalPatIndex is PATINDEX(pattern, s) of nvarchar texts: the 1-based position, in UTF-16 units, of the first character the pattern's text begins at and ends with the text's end; a pattern with no % before it begins at the first.
 func nationalPatIndex(pattern, s string) int64 {
 	items, _ := parseNationalLike([]rune(pattern), 0)
 	anywhere := false
@@ -117,9 +125,9 @@ func nationalPatIndex(pattern, s string) int64 {
 	for i := 0; i <= len(us); i++ {
 		if matchNationalLike(us[i:], items, in) {
 			if i == len(us) {
-				return int64(utf8.RuneCountInString(s)) + 1
+				return int64(units.Len(s)) + 1
 			}
-			return int64(utf8.RuneCountInString(s[:us[i].Off])) + 1
+			return int64(units.Len(s[:us[i].Off])) + 1
 		}
 		if !anywhere {
 			break

@@ -528,6 +528,7 @@ type Env struct {
 	ObjectProp func(int64, string) (int64, bool) // OBJECTPROPERTY by object id and property, false where SQL Server answers NULL
 	RoutineDef func(int64) (string, bool)        // CREATE text by object id (OBJECT_DEFINITION)
 	ObjectID   ObjectIDFunc                      // OBJECT_ID by name; nil answers a number for any name
+	DBUserID   func(string) (int64, bool)        // DATABASE_PRINCIPAL_ID: the id of a database principal by name, the caller's for the empty name; false where SQL Server answers NULL
 	CurrentDB  string
 	SPID       int            // @@SPID; 0 = no session
 	RowCount   func() int64   // @@ROWCOUNT: the rows the session's last statement affected or sent; nil = 0

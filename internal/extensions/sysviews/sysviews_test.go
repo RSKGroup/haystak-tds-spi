@@ -154,8 +154,8 @@ func TestDatabasePrincipalsReflectLiveIdentity(t *testing.T) {
 	}
 	// role membership links the role to the live user
 	mem := runAs(t, p, "SELECT role_principal_id, member_principal_id FROM sys.database_role_members")
-	if len(mem) != 1 || fmt.Sprintf("%v", mem[0][1]) != "5" {
-		t.Errorf("database_role_members = %v, want one row for member id 5 (alice)", mem)
+	if len(mem) != 2 || fmt.Sprintf("%v", mem[0]) != "[16384 1]" || fmt.Sprintf("%v", mem[1]) != "[16390 5]" {
+		t.Errorf("database_role_members = %v, want db_owner with dbo and db_datareader with member id 5 (alice)", mem)
 	}
 }
 
@@ -168,7 +168,7 @@ func TestPrincipalsDefaultWhenUnauthenticated(t *testing.T) {
 	if !names["dbo"] || !names["public"] || !names["haystak"] {
 		t.Errorf("database_principals = %v, want dbo + public + haystak", names)
 	}
-	if rows := run(t, "SELECT role_principal_id FROM sys.database_role_members"); len(rows) != 0 {
-		t.Errorf("database_role_members = %v, want empty (no roles)", rows)
+	if rows := run(t, "SELECT role_principal_id, member_principal_id FROM sys.database_role_members"); fmt.Sprint(rows) != "[[16384 1]]" {
+		t.Errorf("database_role_members = %v, want db_owner with dbo alone", rows)
 	}
 }

@@ -119,6 +119,7 @@ func columnsRows(schema catalog.Schema, rts []*tds.Routine, cat string, vc ViewC
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for i, c := range t.Columns {
+			c.Type.Nullable = exec.ColumnNullable(c, t.Columns)
 			rows = append(rows, columnRow(catalogOf(t), t.Name, c, i, c.Default))
 		}
 	}

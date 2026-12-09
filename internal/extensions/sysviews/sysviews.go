@@ -150,6 +150,7 @@ func ResolveViews(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 	}
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
 	env := &exec.Env{ObjectName: obj, DBName: db, Table: exec.CatalogObjects(schema), ObjectProp: exec.CatalogObjectProps(schema, rts), RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
+	env.DBUserID = func(name string) (int64, bool) { return PrincipalID(p, name) }
 	if base != nil {
 		env.Sub, env.SubType, env.ObjectID = base.Sub, base.SubType, base.ObjectID
 	}
@@ -379,6 +380,7 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
+			c.Type.Nullable = exec.ColumnNullable(c, t.Columns)
 			def := int64(0)
 			if c.Default != "" {
 				def = oid("DF_" + t.Name + "_" + c.Name)
@@ -870,16 +872,32 @@ func serverPrincipalsRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	return cols, rows
 }
 
-// databaseRoleMembersRows is sys.database_role_members: the live user's role memberships.
+// roleMembers are the memberships of the database as SQL Server lists them: db_owner holds dbo, and each role of the caller holds the caller; ordered by role and then member, once each.
+func roleMembers(p tds.Principal) [][2]int64 {
+	out := [][2]int64{{16384, 1}}
+	seen := map[[2]int64]bool{out[0]: true}
+	for _, r := range p.Roles {
+		m := [2]int64{roleID(p, r), userPrincipalID(p)}
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i][0] != out[j][0] {
+			return out[i][0] < out[j][0]
+		}
+		return out[i][1] < out[j][1]
+	})
+	return out
+}
+
+// databaseRoleMembersRows is sys.database_role_members: db_owner with dbo, and the live user's role memberships.
 func databaseRoleMembersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{intc("role_principal_id"), intc("member_principal_id")}
 	var rows [][]any
-	seen := map[int64]bool{}
-	for _, r := range p.Roles {
-		if id := roleID(p, r); !seen[id] {
-			seen[id] = true
-			rows = append(rows, []any{id, userPrincipalID(p)})
-		}
+	for _, m := range roleMembers(p) {
+		rows = append(rows, []any{m[0], m[1]})
 	}
 	return cols, rows
 }
@@ -919,19 +937,7 @@ func tableTypesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 
 // sequencesRows is sys.sequences: empty, no sequences are modeled.
 // indexIDs is the index_id of each index of a table in indexesRows: the clustered one is 1, the rest follow from 2.
-func indexIDs(ixs []catalog.Index) []int64 {
-	ids := make([]int64, len(ixs))
-	next := int64(2)
-	for i, ix := range ixs {
-		if ix.Clustered {
-			ids[i] = 1
-		} else {
-			ids[i] = next
-			next++
-		}
-	}
-	return ids
-}
+func indexIDs(ixs []catalog.Index) []int64 { return exec.IndexIDs(ixs) }
 
 // statsRows is one statistics object per index, which is what SQL Server keeps for an index it builds.
 func statsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {

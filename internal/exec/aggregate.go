@@ -788,7 +788,7 @@ func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem)
 			}
 		}
 		if it.Agg != tds.AggNone {
-			typ.NonNull = false
+			typ.NonNull, typ.Nullable = false, true
 		}
 		out = append(out, catalog.Column{Name: name, Type: typ})
 	}

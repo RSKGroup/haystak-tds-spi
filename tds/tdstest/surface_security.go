@@ -16,7 +16,7 @@ var securityCases = []Case{
 	{Element: "func:ORIGINAL_LOGIN", SQL: "SELECT ORIGINAL_LOGIN()", Want: []any{"haystak"}},
 	{Element: "func:HOST_NAME", SQL: "SELECT HOST_NAME()", Want: []any{"haystak-tds-spi"}},
 	{Element: "func:APP_NAME", SQL: "SELECT APP_NAME()", Want: []any{"haystak-tds-spi"}},
-	{Element: "func:USER_ID", SQL: "SELECT USER_ID()", Want: []any{1}},
+	{Element: "func:USER_ID", SQL: "SELECT USER_ID()", Want: []any{5}},
 	{Element: "func:SUSER_ID", SQL: "SELECT SUSER_ID()", Want: []any{1}},
 	{Element: "func:IS_MEMBER", SQL: "SELECT IS_MEMBER('public')", Want: []any{1}},
 	{Element: "func:IS_SRVROLEMEMBER", SQL: "SELECT IS_SRVROLEMEMBER('sysadmin')", Want: []any{P(isNull)}},

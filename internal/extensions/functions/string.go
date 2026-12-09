@@ -8,20 +8,20 @@ import (
 	"fmt"
 	"github.com/RSKGroup/haystak-tds-spi/internal/cp1252"
 	"github.com/RSKGroup/haystak-tds-spi/internal/fold"
+	"github.com/RSKGroup/haystak-tds-spi/internal/units"
 	"github.com/RSKGroup/haystak-tds-spi/tds/sqlvalue"
 	"math"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 func init() {
-	// LEN counts characters, not bytes, and ignores trailing spaces, as SQL Server does.
+	// LEN counts UTF-16 code units, not bytes (a character above U+FFFF is two), and ignores trailing spaces, as SQL Server does.
 	register("LEN", func(a []any) any {
 		if s, ok := textOrNull(a, 0); ok {
-			return sqlvalue.Len(s)
+			return int64(units.Len(strings.TrimRight(s, " ")))
 		}
 		return nil
 	})
@@ -107,7 +107,7 @@ func init() {
 		if len(a) > 2 && !ok2 {
 			return nil
 		}
-		return sqlvalue.CharIndex(find, s, start)
+		return charIndex(find, s, start)
 	})
 	register("LEFT", func(a []any) any { return leftRight(a, true) })
 	register("RIGHT", func(a []any) any { return leftRight(a, false) })
@@ -127,15 +127,7 @@ func init() {
 			return nil
 		}
 		ins, _ := textOrNull(a, 3)
-		s := []rune(str)
-		if start < 1 || int(start) > len(s) || length < 0 {
-			return nil
-		}
-		st, end := int(start)-1, int(start)-1+int(length)
-		if end > len(s) {
-			end = len(s)
-		}
-		return string(s[:st]) + ins + string(s[end:])
+		return stuff(str, int(start), int(length), ins)
 	})
 	register("REVERSE", func(a []any) any { return textFn(a, sqlvalue.Reverse) })
 	register("SPACE", func(a []any) any {
@@ -473,83 +465,6 @@ func argText(v any) string {
 		return ""
 	}
 	return fmt.Sprint(v)
-}
-
-func leftRight(a []any, left bool) any {
-	n, ok := argInt(a, 1)
-	if !ok {
-		return nil
-	}
-	str, ok := textOrNull(a, 0)
-	if !ok {
-		return nil
-	}
-	s := []rune(str)
-	if n <= 0 {
-		return ""
-	}
-	if int(n) >= len(s) {
-		return string(s)
-	}
-	if left {
-		return string(s[:n])
-	}
-	return string(s[len(s)-int(n):])
-}
-
-// patIndex is PATINDEX: 1-based start of the first LIKE-pattern match, else 0.
-func patIndex(pattern, s string) int64 {
-	re, err := regexp.Compile(likeToRegexp(pattern))
-	if err != nil {
-		return 0
-	}
-	if loc := re.FindStringIndex(s); loc != nil {
-		return int64(utf8.RuneCountInString(s[:loc[0]]) + 1)
-	}
-	return 0
-}
-
-// likeToRegexp converts a LIKE pattern to regexp; a leading % stays unanchored for PATINDEX.
-func likeToRegexp(pattern string) string {
-	var b strings.Builder
-	if strings.HasPrefix(pattern, "%") {
-		pattern = pattern[1:]
-	} else {
-		b.WriteByte('^')
-	}
-	for i := 0; i < len(pattern); i++ {
-		switch c := pattern[i]; c {
-		case '%':
-			b.WriteString(".*")
-		case '_':
-			b.WriteByte('.')
-		case '[', ']':
-			b.WriteByte(c)
-		case '\\', '.', '+', '*', '?', '(', ')', '{', '}', '^', '$', '|':
-			b.WriteByte('\\')
-			b.WriteByte(c)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-// substr is SQL Server's 1-based SUBSTRING.
-func substr(str string, start, length int) string {
-	s := []rune(str)
-	if start < 1 {
-		length += start - 1
-		start = 1
-	}
-	if start > len(s) || length <= 0 {
-		return ""
-	}
-	end := start - 1 + length
-	if end > len(s) {
-		end = len(s)
-	}
-	return string(s[start-1 : end])
 }
 
 // replaceFold finds matches under the default collation and keeps the unmatched text as stored; ASCII folding preserves byte offsets.

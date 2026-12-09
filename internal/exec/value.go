@@ -658,7 +658,7 @@ func numberTypeName(ve *tds.ValueExpr, v any, env *Env) string {
 var envScalars = []string{
 	"OBJECT_NAME", "DB_NAME", "COL_NAME", "COL_LENGTH",
 	"COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION",
-	"INDEXPROPERTY", "INDEXKEY_PROPERTY",
+	"INDEXPROPERTY", "INDEXKEY_PROPERTY", "DATABASE_PRINCIPAL_ID", "USER_ID",
 	"ERROR_MESSAGE", "ERROR_NUMBER", "ERROR_SEVERITY", "ERROR_STATE", "ERROR_LINE", "ERROR_PROCEDURE",
 }
 
@@ -727,6 +727,7 @@ func evalFunc(name string, a []any, env *Env) any {
 				if t, ok := env.Table(oid); ok {
 					for i, c := range t.Columns {
 						if strings.EqualFold(c.Name, col) {
+							c.Type.Nullable = ColumnNullable(c, t.Columns)
 							return columnProperty(c, i+1, prop)
 						}
 					}
@@ -753,15 +754,41 @@ func evalFunc(name string, a []any, env *Env) any {
 			}
 		}
 		return nil
+	case "DATABASE_PRINCIPAL_ID", "USER_ID":
+		if env == nil || env.DBUserID == nil {
+			v, _ := functions.Eval(name, a) // with no session, USER_ID answers dbo and the other is not known
+			return v
+		}
+		if len(a) > 0 && a[0] == nil {
+			return nil
+		}
+		name := ""
+		if len(a) > 0 {
+			name = toStr(a[0])
+		}
+		if id, ok := env.DBUserID(name); ok {
+			return id
+		}
+		return nil
 	case "INDEXPROPERTY":
 		if env != nil && env.Table != nil && len(a) >= 3 {
 			if oid, ok := toInt(a[0]); ok {
 				name, _ := a[1].(string)
 				prop, _ := a[2].(string)
 				if t, ok := env.Table(oid); ok {
-					for i, ix := range t.Indexes {
+					ixs := TableIndexes(t)
+					ids := IndexIDs(ixs)
+					if a[1] == nil {
+						// no name is the heap, which a table with no clustered index is
+						if !anyIndex(ixs, func(ix catalog.Index) bool { return ix.Clustered }) {
+							return indexProperty(catalog.Index{}, 0, prop)
+						}
+						return nil
+					}
+					name = strings.TrimRight(name, " ")
+					for i, ix := range ixs {
 						if strings.EqualFold(ix.Name, name) {
-							return indexProperty(ix, int64(i+1), prop)
+							return indexProperty(ix, ids[i], prop)
 						}
 					}
 				}
@@ -923,7 +950,7 @@ func indexProperty(ix catalog.Index, id int64, prop string) any {
 		return boolToInt(ix.Clustered)
 	case "isunique":
 		return boolToInt(ix.Unique)
-	case "ispadindex", "isdisabled", "isautostatistics", "isfulltextkey":
+	case "ispadindex", "isdisabled", "isautostatistics", "isfulltextkey", "isstatistics", "ishypothetical", "isrowlockdisallowed", "ispagelockdisallowed", "indexfillfactor":
 		return int64(0)
 	}
 	return nil
@@ -1204,9 +1231,9 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 			}
 			return types.Type{Kind: types.Int32}
 		case "ASCII", "UNICODE", "DIFFERENCE", "CHECKSUM", "BINARY_CHECKSUM", "ISDATE", "ISNUMERIC", "YEAR", "MONTH", "DAY",
-			"OBJECT_ID", "OBJECTPROPERTY", "TYPE_ID", "SCHEMA_ID", "HAS_PERMS_BY_NAME":
+			"OBJECT_ID", "OBJECTPROPERTY", "TYPE_ID", "SCHEMA_ID", "HAS_PERMS_BY_NAME", "DATABASE_PRINCIPAL_ID":
 			return types.Type{Kind: types.Int32}
-		case "DB_ID":
+		case "DB_ID", "USER_ID":
 			return types.Type{Kind: types.Int16}
 		case "UPPER", "LOWER", "LEFT", "RIGHT", "REPLACE", "REVERSE", "STUFF", "REPLICATE":
 			if len(ve.Args) > 0 && isNationalType(exprTypeIn(m, ve.Args[0], cols, idx)) {
@@ -1563,16 +1590,14 @@ func serverPropertyArg(args []*tds.ValueExpr) string {
 	if !ok {
 		return ""
 	}
-	return strings.ToUpper(s)
+	return strings.ToUpper(strings.TrimRight(s, " "))
 }
 
+// serverPropertyInt says whether the property a call names is one the registry answers as a number, so the column is an int where SQL Server's sql_variant holds one; a name that is not a literal is read at run time and has no such type.
 func serverPropertyInt(args []*tds.ValueExpr) bool {
-	switch serverPropertyArg(args) {
-	case "ENGINEEDITION", "ISCLUSTERED", "ISINTEGRATEDSECURITYONLY", "ISFULLTEXTINSTALLED", "ISHADRENABLED",
-		"COLLATIONID", "COMPARISONSTYLE", "SQLCHARSET", "SQLSORTORDER", "HADRMANAGERSTATUS":
-		return true
-	}
-	return false
+	v, _ := functions.Eval("SERVERPROPERTY", []any{serverPropertyArg(args)})
+	_, ok := v.(int64)
+	return ok
 }
 
 func toStr(v any) string {

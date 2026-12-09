@@ -356,6 +356,11 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 	}
 	for j := range outCols {
 		outCols[j].Type.NonNull = setNonNull(armCols, ops, j)
+		for _, ac := range armCols {
+			if j < len(ac) && ac[j].Type.Nullable {
+				outCols[j].Type.Nullable = true
+			}
+		}
 	}
 	labels := exec.UnionLabels(armCols, armCarry)
 	result := combineSetOps(armRows, ops, exec.LabelsExact(labels), nationalArms(armCols))
@@ -882,6 +887,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env.RowCount = rowCountReader(ctx)
 	env.LastError = lastErrorReader(ctx)
 	env.TranCount, env.XactState = tranCountReader(ctx), xactStateReader(ctx)
+	env.DBUserID = func(name string) (int64, bool) { return sysviews.PrincipalID(principalOf(ctx), name) }
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
@@ -2300,6 +2306,9 @@ func probeValue(e, db string, spid int, rd probeReaders) (any, bool) {
 	name, args := probeCall(e)
 	if !isProbeScalar(name) {
 		return nil, false
+	}
+	if name == "SERVERPROPERTY" && !plainTextArg(e) {
+		return nil, false // the name is N'...', a text joined from two, a number or NULL: the parser reads it
 	}
 	if strings.Contains(e, "(") && !tsql.CallCount(name, probeArgCount(e)) {
 		return nil, false // a wrong count of arguments is the parser's error

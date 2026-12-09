@@ -1759,6 +1759,10 @@ func (p *parser) primaryOperand() (*tds.ValueExpr, error) {
 				return p.datePartCall(strings.ToUpper(t.text))
 			}
 		}
+		if p.niladicCall() {
+			p.next()
+			return &tds.ValueExpr{Kind: tds.ValFunc, Func: strings.ToUpper(t.text)}, nil
+		}
 		if p.peekN(1).kind == tLParen {
 			p.plainCall = true
 			return p.funcCall(strings.ToUpper(t.text))

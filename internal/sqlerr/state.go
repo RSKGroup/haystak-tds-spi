@@ -21,7 +21,7 @@ var class15 = map[int]bool{
 
 var class14 = map[int]bool{2601: true, 2627: true}
 
-var class11 = map[int]bool{3701: true}
+var class11 = map[int]bool{3701: true, 15409: true}
 
 var numberState = map[int]uint8{
 	137: 2, 195: 10, 201: 4, 266: 2, 206: 2, 234: 2, 235: 0, 242: 3, 257: 3, 260: 3, 292: 2, 293: 0, 294: 0, 295: 3, 313: 2, 447: 0, 468: 9, 515: 2, 535: 0, 537: 2, 547: 0, 628: 0,

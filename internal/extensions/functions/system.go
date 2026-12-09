@@ -6,6 +6,7 @@ package functions
 import (
 	"crypto/rand"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 )
@@ -52,26 +53,44 @@ func newID() string {
 	return strings.ToUpper(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]))
 }
 
-// serverProperty answers SERVERPROPERTY(name) with the values native GUIs read on connect.
+// productVersion is the version the gateway answers as ProductVersion (SQL Server 2022 RTM); the major version, the minor version and the build are read from it, so the four answers cannot differ.
+const productVersion = "16.0.1000.6"
+
+// serverProperty answers SERVERPROPERTY(name) with the values native GUIs read on connect. The name is read in any case and with the spaces after it ignored, as SQL Server reads it; a name it does not know (and no name) is NULL, as it is there, and so is the name of the default instance. The properties that name a thing the gateway does not have (the default data, log and backup paths, a Filestream share, a license count, a build type, an update level) are NULL too.
 func serverProperty(name string) any {
-	switch strings.ToUpper(name) {
+	switch strings.ToUpper(strings.TrimRight(name, " ")) {
 	case "PRODUCTVERSION":
-		return "16.0.1000.6"
+		return productVersion
+	case "PRODUCTMAJORVERSION":
+		return strings.Split(productVersion, ".")[0]
+	case "PRODUCTMINORVERSION":
+		return strings.Split(productVersion, ".")[1]
+	case "PRODUCTBUILD":
+		return strings.Split(productVersion, ".")[2]
 	case "PRODUCTLEVEL":
 		return "RTM"
 	case "EDITION":
 		return "Developer Edition (64-bit)"
+	case "EDITIONID":
+		return int64(-2117995310) // the id of the Developer edition
 	case "ENGINEEDITION":
 		return int64(3)
 	case "COLLATION":
 		return "SQL_Latin1_General_CP1_CI_AS"
+	case "LICENSETYPE":
+		return "DISABLED"
+	case "LCID":
+		return int64(1033)
+	case "PROCESSID":
+		return int64(os.Getpid())
 	case "ISCLUSTERED", "ISINTEGRATEDSECURITYONLY", "ISFULLTEXTINSTALLED", "ISHADRENABLED",
-		"ISSINGLEUSER", "ISXTPSUPPORTED", "ISLOCALDB", "ISPOLYBASEINSTALLED", "HADRMANAGERSTATUS":
+		"ISSINGLEUSER", "ISXTPSUPPORTED", "ISLOCALDB", "ISPOLYBASEINSTALLED", "HADRMANAGERSTATUS",
+		"ISADVANCEDANALYTICSINSTALLED", "ISBIGDATACLUSTER", "ISTEMPDBMETADATAMEMORYOPTIMIZED",
+		"ISSERVERSUSPENDEDFORSNAPSHOTBACKUP", "SUSPENDEDDATABASECOUNT",
+		"FILESTREAMCONFIGUREDLEVEL", "FILESTREAMEFFECTIVELEVEL":
 		return int64(0)
 	case "MACHINENAME", "SERVERNAME", "COMPUTERNAMEPHYSICALNETBIOS":
 		return "haystak-tds-spi"
-	case "INSTANCENAME":
-		return nil
 	case "BUILDCLRVERSION":
 		return "v4.0.30319"
 	case "PATHSEPARATOR":
@@ -87,13 +106,13 @@ func serverProperty(name string) any {
 	case "SQLSORTORDER":
 		return int64(52)
 	case "SQLSORTORDERNAME":
-		return "SQL_Latin1_General_CP1_CI_AS"
+		return "nocase_iso"
 	case "RESOURCEVERSION":
 		return "16.00.1000"
 	case "RESOURCELASTUPDATEDATETIME":
 		return time.Date(2022, 9, 1, 0, 0, 0, 0, time.UTC)
 	}
-	return ""
+	return nil
 }
 
 // databaseProperty answers DATABASEPROPERTYEX(db, property) for an online, read-write, simple-recovery database.

@@ -57,6 +57,7 @@ var funcRules = map[string]funcRule{
 	"COUNT":                   {0x0002, callError{174, "The COUNT function requires 1 argument(s)."}, callError{174, "The COUNT function requires 1 argument(s)."}},
 	"COUNT_BIG":               {0x0002, callError{174, "The COUNT_BIG function requires 1 argument(s)."}, callError{174, "The COUNT_BIG function requires 1 argument(s)."}},
 	"CURSOR_STATUS":           {0x0004, callError{174, "The cursor_status function requires 2 argument(s)."}, callError{174, "The cursor_status function requires 2 argument(s)."}},
+	"DATABASE_PRINCIPAL_ID":   {0x0003, callError{}, callError{189, "The database_principal_id function requires 0 to 1 arguments."}},
 	"DATABASEPROPERTYEX":      {0x0004, callError{174, "The databasepropertyex function requires 2 argument(s)."}, callError{174, "The databasepropertyex function requires 2 argument(s)."}},
 	"DATALENGTH":              {0x0002, callError{174, "The datalength function requires 1 argument(s)."}, callError{174, "The datalength function requires 1 argument(s)."}},
 	"DATEADD":                 {0x0008, callError{174, "The dateadd function requires 3 argument(s)."}, callError{174, "The dateadd function requires 3 argument(s)."}},
@@ -221,7 +222,7 @@ var knownFuncs = func() map[string]bool {
 		AVG BETWEEN BINARY_CHECKSUM BIT_COUNT CASE CAST CEILING CERTENCODED CHAR CHARINDEX CHECKSUM CHECKSUM_AGG
 		CHOOSE COALESCE COLLATE COLLATIONPROPERTY COLUMNPROPERTY COL_LENGTH COL_NAME COMPRESS CONCAT CONCAT_WS
 		CONNECTIONPROPERTY CONTEXT_INFO CONVERT COS COT COUNT COUNT_BIG CREATE CROSS CUME_DIST CURRENT CURRENT_DATE
-		CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR_STATUS DATABASEPROPERTYEX DATALENGTH DATEADD DATEDIFF
+		CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR_STATUS DATABASEPROPERTYEX DATABASE_PRINCIPAL_ID DATALENGTH DATEADD DATEDIFF
 		DATEDIFF_BIG DATEFROMPARTS DATENAME DATEPART DATETIME2FROMPARTS DATETIMEFROMPARTS DATETIMEOFFSETFROMPARTS
 		DATETRUNC DATE_BUCKET DAY DB_ID DB_NAME DECOMPRESS DECRYPTBYPASSPHRASE DEGREES DELETE DENSE_RANK DIFFERENCE
 		DROP ENCRYPTBYPASSPHRASE EOMONTH ERROR_LINE ERROR_MESSAGE ERROR_NUMBER ERROR_PROCEDURE ERROR_SEVERITY

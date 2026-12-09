@@ -117,8 +117,8 @@ func TestDatabasePrincipalsAnswerAsSQLServerDoes(t *testing.T) {
 		}
 	}
 	mcols, mrows := databaseRoleMembersRows(p)
-	if len(mcols) != 2 || fmt.Sprint(mrows) != "[[6 5]]" {
-		t.Errorf("database_role_members of the caller = %v, want its one role (6) and itself (5)", mrows)
+	if len(mcols) != 2 || fmt.Sprint(mrows) != "[[6 5] [16384 1]]" {
+		t.Errorf("database_role_members of the caller = %v, want its one role (6) with itself (5), then db_owner with dbo, in the order SQL Server lists them", mrows)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestAFixedRoleOfTheCallerIsListedOnce(t *testing.T) {
 		t.Errorf("principals of alice = %v (%d rows), want one each of db_datareader, sales and alice over the 14", counts, len(rows))
 	}
 	_, mrows := databaseRoleMembersRows(p)
-	if fmt.Sprint(mrows) != "[[16390 5] [6 5]]" {
-		t.Errorf("memberships of alice = %v, want db_datareader 16390 then sales 6", mrows)
+	if fmt.Sprint(mrows) != "[[6 5] [16384 1] [16390 5]]" {
+		t.Errorf("memberships of alice = %v, want sales 6, db_owner with dbo, then db_datareader 16390 (the order SQL Server lists them)", mrows)
 	}
 }

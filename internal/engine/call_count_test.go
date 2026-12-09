@@ -537,7 +537,7 @@ func TestAFunctionCalledWithTheWrongCountOfArguments(t *testing.T) {
 		{"SELECT UPPER(1, 1, 1)", "", []string{"174 The upper function requires 1 argument(s)."}},
 		{"SELECT USERACCESS()", "", []string{"195 'USERACCESS' is not a recognized built-in function name."}},
 		{"SELECT USERACCESS(1, 1, 1)", "", []string{"195 'USERACCESS' is not a recognized built-in function name."}},
-		{"SELECT USER_ID()", "1", nil},
+		{"SELECT USER_ID()", "5", nil},
 		{"SELECT USER_ID(1, 1, 1)", "", []string{"189 The user_id function requires 0 to 1 arguments."}},
 		{"SELECT USER_NAME(1, 1, 1)", "", []string{"189 The user_name function requires 0 to 1 arguments."}},
 		{"SELECT US_ENGLISH()", "", []string{"195 'US_ENGLISH' is not a recognized built-in function name."}},

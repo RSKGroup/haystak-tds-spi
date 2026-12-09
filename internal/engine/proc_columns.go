@@ -107,6 +107,7 @@ func columnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig
 			if !colNull && !nameMatches(c.Name, colName, pattern) {
 				continue
 			}
+			c.Type.Nullable = exec.ColumnNullable(c, cs)
 			data = append(data, columnRow(qualifier, table, c, int64(i+1), ver == 3, v90, v100))
 		}
 	}

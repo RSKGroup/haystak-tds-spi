@@ -35,6 +35,21 @@ func TableIndexes(t catalog.Table) []catalog.Index {
 	return idxs
 }
 
+// IndexIDs is the index_id of each index of a table, as sys.indexes and sysindexes number them: the clustered one is 1, the rest follow from 2 in the order the table lists them.
+func IndexIDs(ixs []catalog.Index) []int64 {
+	ids := make([]int64, len(ixs))
+	next := int64(2)
+	for i, ix := range ixs {
+		if ix.Clustered {
+			ids[i] = 1
+		} else {
+			ids[i] = next
+			next++
+		}
+	}
+	return ids
+}
+
 // CheckColumnID is the column a check constraint is on: the one its expression names alone, else 0 for a check across several.
 func CheckColumnID(t catalog.Table, expr string) int64 {
 	found := int64(0)
@@ -151,7 +166,7 @@ func dynamicObjectProp(o objectInfo, prop string, referenced map[string]bool) (i
 			return boolToInt(referenced[strings.ToLower(t.Name)]), true
 		case "tablehasdefaultcnst":
 			return boolToInt(anyColumn(t, func(c catalog.Column) bool { return c.Default != "" })), true
-		case "isindexed":
+		case "isindexed", "tablehasindex":
 			return boolToInt(len(ixs) > 0), true
 		case "tablehasidentity":
 			return boolToInt(anyColumn(t, func(c catalog.Column) bool { return c.Identity })), true
