@@ -380,6 +380,7 @@ func columnsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 	var rows [][]any
 	for _, t := range schema.Tables {
 		for j, c := range t.Columns {
+			c.Type.Nullable = exec.ColumnNullable(c, t.Columns)
 			def := int64(0)
 			if c.Default != "" {
 				def = oid("DF_" + t.Name + "_" + c.Name)

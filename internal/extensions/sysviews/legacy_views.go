@@ -187,6 +187,7 @@ func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) (
 	var rows [][]any
 	add := func(id int64, cs []catalog.Column, offsets []int64, defaultOf func(catalog.Column) int64) {
 		for j, c := range cs {
+			c.Type.Nullable = exec.ColumnNullable(c, cs)
 			rows = append(rows, legacyColumnRow(id, j+1, c, offsets[j], defaultOf(c)))
 		}
 	}
@@ -214,7 +215,7 @@ func legacyColumnRow(id int64, colid int, c catalog.Column, offset, cdefault int
 	name := systypes.Name(t)
 	prec, scale := systypes.PrecScale(t)
 	padded := systypes.AnsiPadded(t)
-	notNull := !t.Nullable && c.Computed == "" // SQL Server takes a computed column for one that may be NULL
+	notNull := !t.Nullable
 	typestat := int64(0)
 	if notNull {
 		typestat |= 1

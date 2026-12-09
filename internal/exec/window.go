@@ -68,7 +68,7 @@ func materializeWindows(cols []catalog.Column, idx map[string]int, rows [][]any,
 			return nil, nil, nil, nil, err
 		}
 		wt := windowColType(d.spec, cols, idx)
-		wt.NonNull = false
+		wt.NonNull, wt.Nullable = false, true
 		newCols = append(newCols, catalog.Column{Name: d.name, Type: wt})
 		for r := range out {
 			out[r] = append(out[r], vals[r])

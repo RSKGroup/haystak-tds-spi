@@ -337,6 +337,9 @@ func unionRun(ctx context.Context, b tds.Backend, head *tds.Query) (tds.Rows, er
 			if j >= len(ac) || !ac[j].Type.NonNull {
 				outCols[j].Type.NonNull = false
 			}
+			if j < len(ac) && ac[j].Type.Nullable {
+				outCols[j].Type.Nullable = true
+			}
 		}
 	}
 	labels := exec.UnionLabels(armCols, armSel)

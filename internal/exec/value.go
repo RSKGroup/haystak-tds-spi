@@ -721,6 +721,7 @@ func evalFunc(name string, a []any, env *Env) any {
 				if t, ok := env.Table(oid); ok {
 					for i, c := range t.Columns {
 						if strings.EqualFold(c.Name, col) {
+							c.Type.Nullable = ColumnNullable(c, t.Columns)
 							return columnProperty(c, i+1, prop)
 						}
 					}
