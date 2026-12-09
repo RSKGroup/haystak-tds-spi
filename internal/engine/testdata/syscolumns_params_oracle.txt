@@ -1,0 +1,90 @@
+>>> SELECT name, xtype, length, isoutparam, colid FROM syscolumns WHERE id = OBJECT_ID('uspAddOrder') ORDER BY colid
+@user_id|56|4|0|1
+@amount|56|4|0|2
+<<<
+>>> SELECT name, colid, xtype, length, xprec, xscale, isoutparam, isnullable, number, colorder, type, usertype, status, typestat, xusertype, offset, cdefault, domain, colstat, prec, scale, iscomputed, collation, collationid FROM syscolumns WHERE id = OBJECT_ID('uspMix') ORDER BY colid
+@a|1|167|20|0|0|0|1|1|1|39|2|8|0|167|0|0|0|0|20|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@b|2|231|-1|0|0|0|1|1|2|39|0|8|0|231|0|0|0|0|-1|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@c|3|106|9|10|2|1|1|1|3|106|24|72|0|106|0|0|0|4|10|2|0|NULL|0
+@d|4|61|8|23|3|0|1|1|4|111|12|8|0|61|0|0|0|0|23|3|0|NULL|0
+@e|5|104|1|1|0|0|1|1|5|50|16|8|0|104|0|0|0|0|1|NULL|0|NULL|0
+@f|6|127|8|19|0|0|1|1|6|108|0|8|0|127|0|0|0|0|19|0|0|NULL|0
+@g|7|36|16|0|0|0|1|1|7|37|0|8|0|36|0|0|0|0|0|NULL|0|NULL|0
+@h|8|165|16|0|0|0|1|1|8|37|4|8|0|165|0|0|0|0|16|NULL|0|NULL|0
+@i|9|60|8|19|4|0|1|1|9|110|11|8|0|60|0|0|0|0|19|4|0|NULL|0
+@j|10|62|8|53|0|0|1|1|10|109|8|8|0|62|0|0|0|0|53|NULL|0|NULL|0
+<<<
+>>> SELECT name, colid, xtype, length, xprec, xscale, isoutparam, isnullable, number, colorder, type, usertype, status, typestat, xusertype, offset, cdefault, domain, colstat, prec, scale, iscomputed, collation, collationid FROM syscolumns WHERE id = OBJECT_ID('uspMix2') ORDER BY colid
+@k|1|175|5|0|0|0|1|1|1|39|1|40|0|175|0|0|0|0|5|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@l|2|173|4|0|0|0|1|1|2|37|3|40|0|173|0|0|0|0|4|NULL|0|NULL|0
+@m|3|239|6|0|0|0|1|1|3|39|0|8|0|239|0|0|0|0|3|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@n|4|52|2|5|0|0|1|1|4|38|6|8|0|52|0|0|0|0|5|0|0|NULL|0
+@o|5|48|1|3|0|0|1|1|5|38|5|8|0|48|0|0|0|0|3|0|0|NULL|0
+@p|6|59|4|24|0|0|1|1|6|109|23|8|0|59|0|0|0|0|24|NULL|0|NULL|0
+@q|7|40|3|10|0|0|1|1|7|0|0|8|0|40|0|0|0|0|10|0|0|NULL|0
+@r|8|42|7|23|3|0|1|1|8|0|0|8|0|42|0|0|0|0|23|3|0|NULL|0
+@s|9|58|4|16|0|0|1|1|9|111|22|8|0|58|0|0|0|0|16|0|0|NULL|0
+@t|10|108|5|5|1|0|1|1|10|108|10|8|0|108|0|0|0|0|5|1|0|NULL|0
+@u|11|167|-1|0|0|0|1|1|11|39|2|8|0|167|0|0|0|0|-1|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@v|12|165|-1|0|0|0|1|1|12|37|4|8|0|165|0|0|0|0|-1|NULL|0|NULL|0
+@w|13|122|4|10|4|0|1|1|13|110|21|8|0|122|0|0|0|0|10|4|0|NULL|0
+@x|14|41|4|13|4|0|1|1|14|0|0|8|0|41|0|0|0|0|13|4|0|NULL|0
+@y|15|43|8|29|2|0|1|1|15|0|0|8|0|43|0|0|0|0|29|2|0|NULL|0
+@z|16|231|100|0|0|1|1|1|16|39|0|72|0|231|0|0|0|4|50|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+<<<
+>>> SELECT name, colid, xtype, length, xprec, xscale, isoutparam, isnullable, number, colorder, type, usertype, status, typestat, xusertype, offset, cdefault, domain, colstat, prec, scale, iscomputed, collation, collationid FROM syscolumns WHERE id = OBJECT_ID('ufnPriceWithTax') ORDER BY colid
+|0|106|9|10|2|1|1|0|0|106|24|72|0|106|0|0|0|4|10|2|0|NULL|0
+@price|1|106|9|10|2|0|1|0|1|106|24|8|0|106|0|0|0|0|10|2|0|NULL|0
+<<<
+>>> SELECT name, colid, xtype, length, xprec, xscale, isoutparam, isnullable, number, colorder, type, usertype, status, typestat, xusertype, offset, cdefault, domain, colstat, prec, scale, iscomputed, collation, collationid FROM syscolumns WHERE id = OBJECT_ID('ufnTwo') ORDER BY colid
+|0|167|40|0|0|1|1|0|0|39|2|72|0|167|0|0|0|4|40|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+@a|1|56|4|10|0|0|1|0|1|38|7|8|0|56|0|0|0|0|10|0|0|NULL|0
+@s|2|167|30|0|0|0|1|0|2|39|2|8|0|167|0|0|0|0|30|NULL|0|SQL_Latin1_General_CP1_CI_AS|872468488
+<<<
+>>> SELECT name, colid, xtype, length, xprec, xscale, isoutparam, isnullable, number, colorder, type, usertype, status, typestat, xusertype, offset, cdefault, domain, colstat, prec, scale, iscomputed, collation, collationid FROM syscolumns WHERE id = OBJECT_ID('ufnNoArg') ORDER BY colid
+|0|56|4|10|0|1|1|0|0|38|7|72|0|56|0|0|0|4|10|0|0|NULL|0
+<<<
+>>> SELECT name, colid, xtype, length FROM syscolumns WHERE id = OBJECT_ID('uspNone')
+
+<<<
+>>> SELECT name, colid, xtype, length, isoutparam FROM syscolumns WHERE id = OBJECT_ID('uspGetUser')
+@id|1|56|4|0
+<<<
+>>> SELECT o.name, c.name, c.colid, c.isoutparam FROM syscolumns c JOIN sysobjects o ON o.id = c.id WHERE o.name IN ('uspAddOrder', 'uspGetUser', 'uspNone', 'ufnPriceWithTax', 'ufnTwo', 'ufnNoArg') ORDER BY o.name, c.colid
+ufnNoArg||0|1
+ufnPriceWithTax||0|1
+ufnPriceWithTax|@price|1|0
+ufnTwo||0|1
+ufnTwo|@a|1|0
+ufnTwo|@s|2|0
+uspAddOrder|@user_id|1|0
+uspAddOrder|@amount|2|0
+uspGetUser|@id|1|0
+<<<
+>>> SELECT COUNT(*) FROM syscolumns WHERE id = OBJECT_ID('uspMix') AND isoutparam = 1
+1
+<<<
+>>> SELECT COUNT(*) FROM syscolumns WHERE id = OBJECT_ID('ufnTwo') AND colid = 0
+1
+<<<
+>>> SELECT c.name, t.name FROM syscolumns c JOIN systypes t ON t.xusertype = c.xusertype WHERE c.id = OBJECT_ID('uspMix') ORDER BY c.colid
+@a|varchar
+@b|nvarchar
+@c|decimal
+@d|datetime
+@e|bit
+@f|bigint
+@g|uniqueidentifier
+@h|varbinary
+@i|money
+@j|float
+<<<
+>>> SELECT o.name, COUNT(*) FROM syscolumns c JOIN sysobjects o ON o.id = c.id WHERE o.xtype IN ('P', 'FN') AND o.name IN ('uspAddOrder', 'uspGetUser', 'uspNone', 'uspMix', 'uspMix2', 'ufnPriceWithTax', 'ufnTwo', 'ufnNoArg') GROUP BY o.name ORDER BY o.name
+ufnNoArg|1
+ufnPriceWithTax|2
+ufnTwo|3
+uspAddOrder|2
+uspGetUser|1
+uspMix|10
+uspMix2|16
+<<<

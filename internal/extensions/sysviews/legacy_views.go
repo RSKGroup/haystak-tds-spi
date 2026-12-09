@@ -205,8 +205,79 @@ func syscolumnsRows(schema catalog.Schema, rts []*tds.Routine, vc ViewColumns) (
 			cs := vc(r.Name)
 			add(oid(r.Name), cs, make([]int64, len(cs)), func(catalog.Column) int64 { return 0 })
 		}
+		rows = append(rows, routineParamRows(r)...)
 	}
 	return cols, rows
+}
+
+// routineParamRows is the syscolumns rows of a procedure or a function: a row for each parameter (colid 1 and up), and for a scalar function the row of its return value (colid 0, an empty name, an output). A row is that of a nullable column of the type, without the padding bits of a stored column, with the output flags of an OUTPUT parameter and the return value, and a number of 1 for a procedure and 0 for a function.
+func routineParamRows(r *tds.Routine) [][]any {
+	if r.Kind != tds.RoutineProc && r.Kind != tds.RoutineFunc {
+		return nil
+	}
+	number := int64(1)
+	if r.Kind == tds.RoutineFunc {
+		number = 0
+	}
+	row := func(colid int, name, decl string, output bool) []any {
+		t := systypes.FromDeclared(decl)
+		t.Nullable = true
+		out := legacyColumnRow(oid(r.Name), colid, catalog.Column{Name: name, Type: t}, 0, 0)
+		status := out[21].(int64) &^ 16
+		out[3] = int64(0)
+		out[15] = number
+		if output {
+			status |= 64
+			out[12] = int64(4)
+			out[28] = int64(1)
+		}
+		out[21] = status
+		return out
+	}
+	var rows [][]any
+	if r.Kind == tds.RoutineFunc {
+		if decl, ok := returnType(r.Body); ok {
+			rows = append(rows, row(0, "", decl, true))
+		}
+	}
+	for i, p := range r.Params {
+		rows = append(rows, row(i+1, p.Name, p.Type, p.Output))
+	}
+	return rows
+}
+
+// returnType is the type a scalar function body declares after RETURNS ("decimal(10,2)"), and false for a function that returns a table or has no RETURNS.
+func returnType(body string) (string, bool) {
+	rest := strings.TrimSpace(body)
+	if len(rest) < 8 || !strings.EqualFold(rest[:7], "RETURNS") || !strings.ContainsRune(" \t\r\n", rune(rest[7])) {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest[7:])
+	if len(rest) >= 5 && strings.EqualFold(rest[:5], "TABLE") && (len(rest) == 5 || !isWordByte(rest[5])) {
+		return "", false
+	}
+	n := 0
+	for n < len(rest) && isWordByte(rest[n]) {
+		n++
+	}
+	end := n
+	for end < len(rest) && (rest[end] == ' ' || rest[end] == '\t') {
+		end++
+	}
+	if n == 0 {
+		return "", false
+	}
+	if end < len(rest) && rest[end] == '(' {
+		if close := strings.IndexByte(rest[end:], ')'); close >= 0 {
+			return rest[:end+close+1], true
+		}
+		return "", false
+	}
+	return rest[:n], true
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // legacyColumnRow is the syscolumns row of the colid-th column of an object.
