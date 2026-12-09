@@ -1,0 +1,54 @@
+>>> SELECT OBJECT_NAME(i.object_id) AS t, i.index_id, INDEXPROPERTY(i.object_id, i.name, 'IndexID') iid, INDEXPROPERTY(i.object_id, i.name, 'IsClustered') cl, INDEXPROPERTY(i.object_id, i.name, 'IsUnique') un, INDEXPROPERTY(i.object_id, i.name, 'IsStatistics') st, INDEXPROPERTY(i.object_id, i.name, 'IsAutoStatistics') ast, INDEXPROPERTY(i.object_id, i.name, 'IsHypothetical') hy, INDEXPROPERTY(i.object_id, i.name, 'IsPadIndex') pad, INDEXPROPERTY(i.object_id, i.name, 'IndexFillFactor') ff, INDEXPROPERTY(i.object_id, i.name, 'IsRowLockDisallowed') rl, INDEXPROPERTY(i.object_id, i.name, 'IsPageLockDisallowed') pl, INDEXPROPERTY(i.object_id, i.name, 'IsInsertRowLockDisallowed') irl, INDEXPROPERTY(i.object_id, i.name, 'IsDisabled') dis, INDEXPROPERTY(i.object_id, i.name, 'IsFulltextKey') ft, INDEXPROPERTY(i.object_id, i.name, 'bogus') bg FROM sys.indexes i WHERE i.name IS NOT NULL AND i.object_id IN (OBJECT_ID('ip_pk'), OBJECT_ID('ip_np'), OBJECT_ID('ip_order'), OBJECT_ID('ip_pkonly')) ORDER BY OBJECT_NAME(i.object_id), i.index_id
+ip_np|2|2|0|0|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_np|3|3|0|0|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_order|1|1|1|0|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_order|2|2|0|0|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_order|3|3|0|0|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_pk|1|1|1|1|0|0|0|0|0|0|0|NULL|0|0|NULL
+ip_pkonly|1|1|1|1|0|0|0|0|0|0|0|NULL|0|0|NULL
+<<<
+>>> SELECT INDEXPROPERTY(OBJECT_ID('ip_pkonly'), 'PK_ip_pkonly', 'IsClustered'), INDEXPROPERTY(OBJECT_ID('ip_pkonly'), 'PK_ip_pkonly', 'IsUnique'), INDEXPROPERTY(OBJECT_ID('ip_pkonly'), 'PK_ip_pkonly', 'IsStatistics'), INDEXPROPERTY(OBJECT_ID('ip_pkonly'), 'PK_ip_pkonly', 'IsAutoStatistics'), INDEXPROPERTY(OBJECT_ID('ip_pkonly'), 'PK_ip_pkonly', 'IndexID')
+1|1|0|0|1
+<<<
+>>> SELECT INDEXPROPERTY(OBJECT_ID('ip_mix'), 'IX_MIX_N', 'indexid'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n', 'ISUNIQUE'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'nosuch', 'IndexID'), INDEXPROPERTY(OBJECT_ID('nosuch'), 'ix_mix_n', 'IndexID'), INDEXPROPERTY(NULL, 'ix_mix_n', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), NULL, 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n', NULL), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n ', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n', ' IndexID')
+2|0|NULL|NULL|NULL|NULL|NULL|2|NULL
+<<<
+>>> SELECT INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IsClustered'), INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IsUnique'), INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IsStatistics'), INDEXPROPERTY(OBJECT_ID('ip_np'), NULL, 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_pk'), NULL, 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_order'), NULL, 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IndexDepth'), INDEXPROPERTY(OBJECT_ID('ip_heap'), NULL, 'IsInsertRowLockDisallowed')
+0|0|0|0|0|NULL|NULL|NULL|NULL
+<<<
+>>> SELECT INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_c', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_u', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_d', 'IndexID'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_u', 'IsUnique'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_d', 'IsUnique'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_c', 'IsClustered'), INDEXPROPERTY(OBJECT_ID('ip_mix'), 'ix_mix_n', 'IsClustered')
+1|2|3|4|1|0|1|0
+<<<
+>>> SELECT OBJECT_NAME(id) AS t, COUNT(*) AS n FROM sysindexes WHERE id IN (OBJECT_ID('ip_heap'), OBJECT_ID('ip_pk'), OBJECT_ID('ip_mix'), OBJECT_ID('ip_np'), OBJECT_ID('ip_order'), OBJECT_ID('ip_pkonly')) AND indid BETWEEN 1 AND 254 AND INDEXPROPERTY(id, name, 'IsStatistics') = 0 GROUP BY OBJECT_NAME(id) ORDER BY t
+ip_mix|4
+ip_np|2
+ip_order|3
+ip_pk|1
+ip_pkonly|1
+<<<
+>>> SELECT name, indid, INDEXPROPERTY(id, name, 'IndexID') FROM sysindexes WHERE id = OBJECT_ID('ip_order') ORDER BY indid
+ix_o3|1|1
+ix_o1|2|2
+ix_o2|3|3
+<<<
+>>> SELECT name, indid, INDEXPROPERTY(id, name, 'IndexID') FROM sysindexes WHERE id = OBJECT_ID('ip_np') ORDER BY indid
+NULL|0|0
+ix_np|2|2
+ix_np2|3|3
+<<<
+>>> SELECT OBJECTPROPERTY(OBJECT_ID('ip_heap'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_pk'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_mix'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_np'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_pkonly'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_order'), 'TableHasIndex')
+0|1|1|1|1|1
+<<<
+>>> SELECT OBJECTPROPERTY(OBJECT_ID('nv1'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('uspAddOrder'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('PK_ip_pkonly'), 'TableHasIndex'), OBJECTPROPERTY(OBJECT_ID('ip_heap'), 'tablehasindex'), OBJECTPROPERTY(OBJECT_ID('ip_heap'), 'IsIndexed'), OBJECTPROPERTY(OBJECT_ID('ip_heap'), 'TableHasClustIndex'), OBJECTPROPERTY(OBJECT_ID('ip_np'), 'TableHasClustIndex'), OBJECTPROPERTY(OBJECT_ID('ip_pkonly'), 'TableHasPrimaryKey'), OBJECTPROPERTY(OBJECT_ID('ip_heap'), 'TableHasPrimaryKey')
+NULL|NULL|NULL|0|0|0|0|1|0
+<<<
+>>> SELECT name FROM sysobjects WHERE xtype = 'U' AND name LIKE 'ip[_]%' AND OBJECTPROPERTY(id, 'TableHasIndex') = 1 ORDER BY name
+ip_mix
+ip_np
+ip_order
+ip_pk
+ip_pkonly
+<<<
+>>> SELECT name FROM sysobjects WHERE xtype = 'U' AND name LIKE 'ip[_]%' AND OBJECTPROPERTY(id, 'TableHasIndex') = 0 ORDER BY name
+ip_heap
+<<<

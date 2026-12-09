@@ -770,9 +770,19 @@ func evalFunc(name string, a []any, env *Env) any {
 				name, _ := a[1].(string)
 				prop, _ := a[2].(string)
 				if t, ok := env.Table(oid); ok {
-					for i, ix := range t.Indexes {
+					ixs := TableIndexes(t)
+					ids := IndexIDs(ixs)
+					if a[1] == nil {
+						// no name is the heap, which a table with no clustered index is
+						if !anyIndex(ixs, func(ix catalog.Index) bool { return ix.Clustered }) {
+							return indexProperty(catalog.Index{}, 0, prop)
+						}
+						return nil
+					}
+					name = strings.TrimRight(name, " ")
+					for i, ix := range ixs {
 						if strings.EqualFold(ix.Name, name) {
-							return indexProperty(ix, int64(i+1), prop)
+							return indexProperty(ix, ids[i], prop)
 						}
 					}
 				}
@@ -925,7 +935,7 @@ func indexProperty(ix catalog.Index, id int64, prop string) any {
 		return boolToInt(ix.Clustered)
 	case "isunique":
 		return boolToInt(ix.Unique)
-	case "ispadindex", "isdisabled", "isautostatistics", "isfulltextkey":
+	case "ispadindex", "isdisabled", "isautostatistics", "isfulltextkey", "isstatistics", "ishypothetical", "isrowlockdisallowed", "ispagelockdisallowed", "indexfillfactor":
 		return int64(0)
 	}
 	return nil

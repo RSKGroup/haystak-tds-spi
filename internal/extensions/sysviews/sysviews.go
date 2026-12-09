@@ -937,19 +937,7 @@ func tableTypesRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
 
 // sequencesRows is sys.sequences: empty, no sequences are modeled.
 // indexIDs is the index_id of each index of a table in indexesRows: the clustered one is 1, the rest follow from 2.
-func indexIDs(ixs []catalog.Index) []int64 {
-	ids := make([]int64, len(ixs))
-	next := int64(2)
-	for i, ix := range ixs {
-		if ix.Clustered {
-			ids[i] = 1
-		} else {
-			ids[i] = next
-			next++
-		}
-	}
-	return ids
-}
+func indexIDs(ixs []catalog.Index) []int64 { return exec.IndexIDs(ixs) }
 
 // statsRows is one statistics object per index, which is what SQL Server keeps for an index it builds.
 func statsRows(schema catalog.Schema) ([]catalog.Column, [][]any) {
