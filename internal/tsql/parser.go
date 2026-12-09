@@ -238,7 +238,11 @@ func (p *parser) queryExpr() (*tds.Query, error) {
 	if err := p.unionArms(q, false); err != nil {
 		return nil, err
 	}
-	return p.trailingOrder(q)
+	q, err = p.trailingOrder(q)
+	if err != nil {
+		return nil, err
+	}
+	return q, p.forClause(q)
 }
 
 // queryPrimary is a SELECT or a parenthesized query; inside parentheses a SELECT of the statement itself takes no ORDER BY, which SQL Server answers at the ORDER (inside a sub-select, a derived table or a WITH query it may, with a TOP or an OFFSET).
@@ -475,7 +479,7 @@ func (p *parser) optTableAlias() string {
 	}
 	t := p.peek()
 	// A bare PIVOT/UNPIVOT/TABLESAMPLE after a table opens that clause; after AS it is a name.
-	if !as && t.kind == tIdent && strings.EqualFold(t.text, "OPTION") {
+	if !as && (t.kind == tIdent && strings.EqualFold(t.text, "OPTION") || p.forAhead()) {
 		return ""
 	}
 	if t.kind == tIdent || (p.identLike() && (as || !tableClauseWord(t.text))) {
@@ -2266,7 +2270,7 @@ func (p *parser) optAlias() string {
 		p.holdAliasErr()
 		return ""
 	}
-	if (p.identLike() && !p.peekIs("OPTION") && !p.peekIs("COLLATE")) || p.peek().kind == tString || p.peek().kind == tOpenText { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints; a string is an alias in a select list
+	if (p.identLike() && !p.peekIs("OPTION") && !p.peekIs("COLLATE") && !p.forAhead()) || p.peek().kind == tString || p.peek().kind == tOpenText { // bare alias: `expr alias` with no AS; OPTION is reserved and opens the query hints; a string is an alias in a select list
 		return p.takeAlias()
 	}
 	return ""

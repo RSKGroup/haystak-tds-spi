@@ -474,6 +474,9 @@ func nationalArms(armCols [][]catalog.Column) []bool {
 }
 
 func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
+	if q.For != nil {
+		return runFor(ctx, b, q)
+	}
 	// A set operation nested in a CTE body or derived table reaches here, not Query; without this every
 	// arm after the first was silently dropped.
 	if q.Union != nil {

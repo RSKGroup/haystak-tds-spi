@@ -98,6 +98,9 @@ func allNameErrors(ctx context.Context, b tds.Backend, fresh func() *tds.Query) 
 
 // runTop runs a parsed statement: its set operation, or its one SELECT.
 func runTop(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
+	if q.For != nil {
+		return runFor(ctx, b, q)
+	}
 	if q.Union != nil {
 		return unionRun(ctx, b, q)
 	}

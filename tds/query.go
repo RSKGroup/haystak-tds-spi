@@ -317,4 +317,28 @@ type Query struct {
 
 	// Collated holds every operand of this SELECT written with a COLLATE clause, each with its Collate set; SQL Server takes the clause on a text operand only.
 	Collated []*ValueExpr
+
+	// For is the FOR JSON or FOR XML clause that ends the statement (or the sub-select) and turns its rows into one document; nil where it has none. A set operation carries it on its first SELECT, for the whole result.
+	For *ForClause
+}
+
+// ForClause is a FOR JSON or FOR XML clause as written.
+type ForClause struct {
+	XML  bool   // FOR XML; false is FOR JSON
+	Mode string // PATH, AUTO or RAW, in capitals (JSON has PATH and AUTO only)
+
+	Name    string // the row name of PATH('name') or RAW('name')
+	NameSet bool   // the clause wrote a name, an empty one included (PATH('') leaves out the row element)
+
+	Root    string // ROOT('name'); "root" where ROOT is written with no name
+	RootSet bool
+
+	IncludeNullValues   bool // FOR JSON: INCLUDE_NULL_VALUES
+	WithoutArrayWrapper bool // FOR JSON: WITHOUT_ARRAY_WRAPPER
+
+	Elements bool // FOR XML: ELEMENTS
+	XSINil   bool // FOR XML: ELEMENTS XSINIL
+	Type     bool // FOR XML: TYPE
+
+	BinaryBase64 bool // FOR XML: BINARY BASE64
 }
