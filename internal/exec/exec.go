@@ -172,6 +172,9 @@ func applyWith(cols []catalog.Column, data [][]any, q *tds.Query, env *Env) (tds
 	if err != nil {
 		return nil, err
 	}
+	if len(mSel) == 0 && len(q.Joins) > 0 {
+		outCols = unqualified(outCols)
+	}
 	var out [][]any
 	for _, row := range filtered {
 		out = append(out, pick(row, proj))
@@ -348,6 +351,18 @@ func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectIte
 	return outCols, proj, nil
 }
 
+// unqualified is the columns of a join as the tables name them: a join holds each column as alias.name, and a SELECT * answers name, whatever dots the name has.
+func unqualified(cols []catalog.Column) []catalog.Column {
+	out := make([]catalog.Column, len(cols))
+	for i, c := range cols {
+		if dot := strings.Index(c.Name, "."); dot >= 0 {
+			c.Name = c.Name[dot+1:]
+		}
+		out[i] = c
+	}
+	return out
+}
+
 func isStar(it tds.SelectItem) bool {
 	return it.Column == "*" || strings.HasSuffix(it.Column, ".*")
 }
@@ -363,7 +378,7 @@ func starColumns(cols []catalog.Column, star string) []int {
 		}
 		return at
 	}
-	prefix := strings.ToLower(star[:len(star)-1])
+	prefix := strings.ToLower(bareName(star[:len(star)-2]) + ".")
 	// Rows from a single source carry bare names, so alias.* is each of its own columns.
 	single := !anyQualified(cols)
 	for i, c := range cols {
@@ -466,6 +481,11 @@ func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[strin
 		at := proj[o.Ordinal-1]
 		if j, ok := resolveCol(idx, cols[at].Name); ok && j == at {
 			order[i].Column = cols[at].Name
+		} else if cols[at].Name != "" {
+			// A name that another column has too (a star over a join has Id twice) cannot say which of them the position is: the position is given a name of its own.
+			key := "\x00" + strconv.Itoa(at)
+			idx[key] = at
+			order[i].Column = key
 		}
 	}
 	return order, nil
@@ -501,6 +521,7 @@ type Env struct {
 	SubType    SubTypeFn
 	OuterRefs  OuterRefsFn // the columns of the grouped statement a sub-select of its HAVING or select list reads outside an aggregate of them; nil finds none
 	GroupSub   GroupSubFn  // binds the aggregates of the grouped statement's own columns in a sub-select of its HAVING or select list; nil leaves them to the sub-select
+	SubAgg     SubAggFn    // whether a sub-select holds an aggregate over the statement's own columns alone, which is Msg 147 in its WHERE; nil finds none
 	ObjectName func(int64) (string, bool)
 	DBName     func(int64) (string, bool)
 	Table      func(int64) (catalog.Table, bool) // table by object id (COL_*/OBJECTPROPERTY)

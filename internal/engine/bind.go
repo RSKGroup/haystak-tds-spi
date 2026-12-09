@@ -21,6 +21,7 @@ type binder struct {
 	levels  []*tds.Query                             // the queries with sources of their own between the root of this binding and the name read, whose sources shadow an enclosing column
 	group   func(*tds.ValueExpr) *tds.ValueExpr      // set: only the aggregate calls over columns of the enclosing query alone are bound, to what group makes of the call, and no column is
 	seen    func(string)                             // with group: told each column of the enclosing query that is read outside such a call
+	unbound *string                                  // set: the first column of a query with no source that goes by a qualifier no query on the way reads from, which is left in it
 }
 
 func bindOuter(sub *tds.Query, resolve func(string) (any, bool), typeOf func(string) (types.Type, bool)) *tds.Query {
@@ -39,6 +40,13 @@ func isCorrelated(sub *tds.Query, quals map[string]bool) bool {
 	return found
 }
 
+// unboundOuterName is the first column, in a SELECT with no source of q or of a query nested in it, that goes by a qualifier no query on the way reads from: a qualified name in a query with no source can only be a column of an enclosing query, so SQL Server raises Msg 4104 before it reads a row.
+func unboundOuterName(q *tds.Query) string {
+	var bad string
+	binder{resolve: func(string) (any, bool) { return nil, false }, unbound: &bad}.query(q, nil)
+	return bad
+}
+
 func qualifierOf(col string) string {
 	if dot := strings.LastIndex(col, "."); dot >= 0 {
 		return col[:dot]
@@ -49,7 +57,7 @@ func qualifierOf(col string) string {
 // sourceQuals names q's FROM and JOIN sources; exposed keeps only the alias where one is given, as SQL Server does.
 func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 	m := map[string]bool{}
-	add := func(alias, schema, table string) {
+	add := func(alias, db, schema, table string) {
 		if alias != "" {
 			m[strings.ToLower(alias)] = true
 			if exposed {
@@ -62,17 +70,20 @@ func sourceQuals(q *tds.Query, exposed bool) map[string]bool {
 				schema = "dbo"
 			}
 			m[strings.ToLower(schema+"."+table)] = true
+			if db != "" {
+				m[strings.ToLower(db+"."+schema+"."+table)] = true
+			}
 		}
 	}
-	add(q.FromAlias, q.Schema, q.Table)
+	add(q.FromAlias, q.Database, q.Schema, q.Table)
 	for _, j := range q.Joins {
-		add(j.Alias, j.Schema, j.Table)
+		add(j.Alias, j.Database, j.Schema, j.Table)
 	}
 	if q.Pivot != nil {
-		add(q.Pivot.Alias, "", "")
+		add(q.Pivot.Alias, "", "", "")
 	}
 	if q.Unpivot != nil {
-		add(q.Unpivot.Alias, "", "")
+		add(q.Unpivot.Alias, "", "", "")
 	}
 	return m
 }
@@ -115,7 +126,11 @@ func (b binder) outer(col string, local map[string]bool) (any, bool) {
 		if local[strings.ToLower(q)] {
 			return nil, false
 		}
-		return b.resolve(col)
+		v, ok := b.resolve(col)
+		if !ok && b.unbound != nil && local[fromless] && *b.unbound == "" {
+			*b.unbound = col
+		}
+		return v, ok
 	}
 	if b.shadowed(col) {
 		return nil, false
@@ -201,6 +216,15 @@ func (b binder) query(q *tds.Query, local map[string]bool) *tds.Query {
 						it.Alias = it.Column[strings.LastIndex(it.Column, ".")+1:]
 					}
 					it.Expr, it.Column = b.lit(it.Column, v), ""
+				}
+			}
+			if call := exec.ItemCall(it); call != nil && b.group != nil && b.groupCall(call, inner) {
+				c.Select[i] = tds.SelectItem{Expr: b.group(call), Alias: it.Alias}
+				continue
+			}
+			if it.Arg != "" && it.Arg != "*" {
+				if v, ok := b.lookup(it.Arg, inner); ok {
+					it.ArgExpr, it.Arg = b.lit(it.Arg, v), ""
 				}
 			}
 			it.Expr = b.val(it.Expr, inner)
@@ -474,35 +498,25 @@ func colIndex(idx map[string]int, col string) (int, bool) {
 	return 0, false
 }
 
-// groupCall is whether ve is an aggregate call that reads columns of the enclosing query and no other: SQL Server runs it over the enclosing query's group.
-func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
-	if !exec.IsAggCall(ve) {
-		return false
-	}
-	n := 0
-	ok := true
+// callColumns are the columns an aggregate call reads, with whether the call reads nothing else than columns, constants and operators (no sub-select, no window).
+func callColumns(ve *tds.ValueExpr) (cols []string, plain bool) {
+	plain = true
 	var walk func(*tds.ValueExpr)
 	walk = func(v *tds.ValueExpr) {
-		if v == nil || !ok {
+		if v == nil {
 			return
 		}
 		switch {
 		case v.Kind == tds.ValCol:
-			n++
-			_, found := b.outer(v.Col, local)
-			ok = ok && found
+			cols = append(cols, v.Col)
 		case v.Kind == tds.ValSubquery, v.Kind == tds.ValWindow:
-			ok = false
+			plain = false
 		}
 		for _, c := range append([]*tds.ValueExpr{v.Left, v.Right, v.Operand, v.Else}, v.Args...) {
 			walk(c)
 		}
 		for _, w := range v.Whens {
-			for _, col := range exprCols(w.Cond) {
-				n++
-				_, found := b.outer(col, local)
-				ok = ok && found
-			}
+			cols = append(cols, exprCols(w.Cond)...)
 			walk(w.Match)
 			walk(w.Result)
 		}
@@ -514,8 +528,25 @@ func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
 		if o.Expr != nil {
 			walk(o.Expr)
 		} else if o.Column != "" {
-			walk(&tds.ValueExpr{Kind: tds.ValCol, Col: o.Column})
+			cols = append(cols, o.Column)
 		}
 	}
-	return ok && n > 0
+	return cols, plain
+}
+
+// groupCall is whether ve is an aggregate call that reads columns of the enclosing query and no other: SQL Server runs it over the enclosing query's group.
+func (b binder) groupCall(ve *tds.ValueExpr, local map[string]bool) bool {
+	if !exec.IsAggCall(ve) {
+		return false
+	}
+	cols, plain := callColumns(ve)
+	if !plain || len(cols) == 0 {
+		return false
+	}
+	for _, col := range cols {
+		if _, found := b.outer(col, local); !found {
+			return false
+		}
+	}
+	return true
 }

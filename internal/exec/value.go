@@ -329,6 +329,9 @@ func evalValueOf(idx map[string]int, row []any, ve *tds.ValueExpr, env *Env) (an
 		if err := datePartError(ve, args, env); err != nil {
 			return nil, err
 		}
+		if err := dateTextArgs(ve, args, env); err != nil {
+			return nil, err
+		}
 		if err := fromPartsArgError(ve, args); err != nil {
 			return nil, err
 		}

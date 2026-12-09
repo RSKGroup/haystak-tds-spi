@@ -5,12 +5,12 @@ package tsql
 
 import "testing"
 
-func TestAStarOfATableWrittenWithItsSchemaAndDatabaseIsTheStarOfTheTable(t *testing.T) {
+func TestAStarKeepsTheSchemaAndDatabaseItIsWrittenWith(t *testing.T) {
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT t.* FROM t", "t.*"},
-		{"SELECT dbo.t.* FROM dbo.t", "t.*"},
-		{"SELECT db.dbo.t.* FROM db.dbo.t", "t.*"},
-		{"SELECT [dbo].[t].* FROM [dbo].[t]", "t.*"},
+		{"SELECT dbo.t.* FROM dbo.t", "dbo.t.*"},
+		{"SELECT db.dbo.t.* FROM db.dbo.t", "db.dbo.t.*"},
+		{"SELECT [dbo].[t].* FROM [dbo].[t]", "dbo.t.*"},
 	} {
 		q, err := Parse(c.sql)
 		if err != nil {

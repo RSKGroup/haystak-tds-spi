@@ -22,6 +22,8 @@ func scopeNames(q *tds.Query) []scopeName {
 		switch {
 		case fn != nil:
 			out = append(out, scopeName{name: cmp.Or(alias, fn.Name)})
+		case table != "" && alias == "" && !strings.Contains(written, ".") && isCTEName(q, table):
+			out = append(out, scopeName{name: table})
 		case table != "" && alias == "":
 			out = append(out, scopeName{table, schema, db, true})
 		case sub && alias != "" && strings.EqualFold(alias, bareName(written)) && !isCTEName(q, written):
@@ -33,6 +35,12 @@ func scopeNames(q *tds.Query) []scopeName {
 	add(q.Table, q.Schema, q.Database, q.FromAlias, q.Written, q.FromSub != nil, q.FromFunc)
 	for _, j := range q.Joins {
 		add(j.Table, j.Schema, j.Database, j.Alias, j.Written, j.FromSub != nil, j.FromFunc)
+	}
+	if q.Pivot != nil {
+		add("", "", "", q.Pivot.Alias, "", false, nil)
+	}
+	if q.Unpivot != nil {
+		add("", "", "", q.Unpivot.Alias, "", false, nil)
 	}
 	return out
 }
@@ -55,7 +63,7 @@ func schemaUnbound(q *tds.Query, env *Env, name string) bool {
 	case len(parts) > 3:
 		return true
 	}
-	table, schema, db := parts[len(parts)-1], parts[len(parts)-2], ""
+	table, schema, db := parts[len(parts)-1], cmp.Or(parts[len(parts)-2], "dbo"), ""
 	if len(parts) == 3 {
 		db = parts[0]
 	}

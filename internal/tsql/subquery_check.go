@@ -11,6 +11,9 @@ import (
 
 // holdOrder keeps Msg 1033 for a nested query whose ORDER BY has neither a TOP nor an OFFSET to go with it.
 func (p *parser) holdOrder(q *tds.Query) {
+	if q.For != nil {
+		return
+	}
 	for a := q; a != nil && p.orderErr == nil; a = a.Union {
 		if len(a.OrderBy) > 0 && !a.LimitTop && !p.offsets[a] {
 			p.orderErr = &sqlError{1033, "The ORDER BY clause is invalid in views, inline functions, derived tables, subqueries, and common table expressions, unless TOP, OFFSET or FOR XML is also specified."}
@@ -20,7 +23,7 @@ func (p *parser) holdOrder(q *tds.Query) {
 
 // holdOneColumn keeps Msg 116 for a sub-select that answers a value or a list and names more than one column; a lone * or t.* is counted when the sub-select runs.
 func (p *parser) holdOneColumn(q *tds.Query) {
-	if p.colErr == nil && len(q.Select) > 1 {
+	if p.colErr == nil && len(q.Select) > 1 && q.For == nil {
 		p.colErr = &sqlError{116, "Only one expression can be specified in the select list when the subquery is not introduced with EXISTS."}
 	}
 }

@@ -247,6 +247,9 @@ func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, erro
 			return nil, err
 		}
 	}
+	if col := unboundOuterName(q); col != "" {
+		return nil, exec.UnboundNameError(col)
+	}
 	rs, err := runTop(ctx, b, q)
 	if err != nil && exec.IsNameError(err) {
 		if all := allNameErrors(ctx, b, fresh); all != nil {
@@ -508,12 +511,15 @@ func nationalArms(armCols [][]catalog.Column) []bool {
 }
 
 func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error) {
+	if q.For != nil {
+		return runFor(ctx, b, q)
+	}
 	// A set operation nested in a CTE body or derived table reaches here, not Query; without this every
 	// arm after the first was silently dropped.
 	if q.Union != nil {
 		return unionRun(ctx, b, q)
 	}
-	if err := exec.StarSourceError(q); err != nil {
+	if err := exec.StarSourceError(q, &exec.Env{CurrentDB: currentDB(ctx)}); err != nil {
 		return nil, err
 	}
 	readLegacyViews(ctx, b, q)
@@ -532,6 +538,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		c.Limit, c.LimitTop, c.LimitPercent, c.Offset = 0, true, false, 0
 		q = &c
 	}
+	q = withSubAggregate(q)
 	if err := resolveStatementSubqueries(ctx, b, q); err != nil {
 		return nil, err
 	}
@@ -541,7 +548,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 	}
 	if q.CTEs != nil && q.Table != "" && !qualified(q.Schema, q.Written, q.Table) {
-		if cte, ok := q.CTEs[q.Table]; ok {
+		if key, cte, ok := cteNamed(q.CTEs, q.Table); ok {
 			noteCTERead(ctx, q.Table)
 			if isRecursiveCTE(cte, q.Table) {
 				cols, data, err := runRecursiveCTE(ctx, b, q.Table, cte)
@@ -552,7 +559,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 					rest := *q
 					rest.CTEs = make(map[string]*tds.Query, len(q.CTEs))
 					for k, v := range q.CTEs {
-						if k != q.Table {
+						if k != key {
 							rest.CTEs[k] = v
 						}
 					}
@@ -894,6 +901,7 @@ func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec
 	env.SubType = makeSubTypeFn(ctx, b, q, joined)
 	env.GroupSub = makeGroupSubFn(ctx, b, q, joined)
 	env.OuterRefs = makeOuterRefsFn(ctx, b, q, joined)
+	env.SubAgg = outerAggregate(q)
 	return env
 }
 
@@ -1040,18 +1048,21 @@ func checkStarColumns(ctx context.Context, b tds.Backend, sub *tds.Query, quals 
 	return nil
 }
 
-// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them (1521).
+// makeOuterRefsFn lists the columns of the statement a sub-select reads outside an aggregate of them, and those it reads inside one (1521, 1567).
 func makeOuterRefsFn(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) exec.OuterRefsFn {
 	quals := sourceQuals(q, false)
 	own := newOwnedColumns(ctx, b).of
-	return func(sub *tds.Query, idx map[string]int) []string {
+	return func(sub *tds.Query, idx map[string]int) (outside, inside []string) {
 		width := 0
 		for _, i := range idx {
 			width = max(width, i+1)
 		}
-		var refs []string
-		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr { return call }, seen: func(col string) { refs = append(refs, col) }}.query(sub, nil)
-		return refs
+		binder{resolve: rowResolver(make([]any, width), idx, quals, joined), own: own, group: func(call *tds.ValueExpr) *tds.ValueExpr {
+			cols, _ := callColumns(call)
+			inside = append(inside, cols...)
+			return call
+		}, seen: func(col string) { outside = append(outside, col) }}.query(sub, nil)
+		return outside, inside
 	}
 }
 
@@ -1184,7 +1195,26 @@ func joinedCTE(q *tds.Query, j tds.Join) *tds.Query {
 	if j.Table == "" || j.FromSub != nil || j.FromFunc != nil || j.FromValues != nil || qualified(j.Schema, j.Written, j.Table) || q.CTEs == nil {
 		return nil
 	}
-	return q.CTEs[j.Table]
+	return cteBody(q.CTEs, j.Table)
+}
+
+// cteBody is the WITH query a table name stands for, in any case; nil where it stands for none.
+func cteBody(ctes map[string]*tds.Query, name string) *tds.Query {
+	_, cte, _ := cteNamed(ctes, name)
+	return cte
+}
+
+// cteNamed is the WITH query a table name stands for and the name as the WITH clause wrote it: SQL Server reads the name in any case (the collation of the default database is not case sensitive), so a WITH name written C is read as c; a name written exactly is found first.
+func cteNamed(ctes map[string]*tds.Query, name string) (string, *tds.Query, bool) {
+	if cte, ok := ctes[name]; ok {
+		return name, cte, true
+	}
+	for key, cte := range ctes {
+		if strings.EqualFold(key, name) {
+			return key, cte, true
+		}
+	}
+	return "", nil, false
 }
 
 // cteRows reads a WITH query where a join names it, the rows of its own recursion for a recursive one.
@@ -1670,6 +1700,11 @@ func applyJoin(ctx context.Context, b tds.Backend, q *tds.Query, lcols []catalog
 				continue
 			}
 			brcols, brrows, err = applyRight(ctx, b, q, j, lr, lcols, leftIdx, own, lean)
+			if err != nil && isRowError(err) {
+				if pc, pr, ok := applyPlaceholder(ctx, b, q, j, lr, lcols, leftIdx, own, lean, jAlias); ok {
+					brcols, brrows, err = pc, pr, nil
+				}
+			}
 		}
 		if err != nil {
 			return nil, nil, err
@@ -1715,6 +1750,16 @@ func applyRight(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr
 	return nil, nil, fmt.Errorf("engine: APPLY requires a subquery or table-valued function")
 }
 
+// applyPlaceholder is the right side of an APPLY for the left row lr as lateralLean.placeholder reads it.
+func applyPlaceholder(ctx context.Context, b tds.Backend, q *tds.Query, j tds.Join, lr []any, lcols []catalog.Column, leftIdx map[string]int, own func(*tds.Query) (map[string]bool, bool), lean *lateralLean, alias string) ([]catalog.Column, [][]any, bool) {
+	if j.FromSub == nil {
+		return nil, nil, false
+	}
+	runCtx, _ := noteOuterColumns(ctx, q, lcols, leftIdx)
+	bound := binder{resolve: leftRowResolver(lr, leftIdx), typeOf: leftTyper(lcols, leftIdx), own: own}.query(j.FromSub, nil)
+	return lean.placeholder(runCtx, b, bound, lcols, lr, alias)
+}
+
 func concatRow(a, b []any) []any {
 	out := make([]any, 0, len(a)+len(b))
 	out = append(out, a...)
@@ -1737,6 +1782,19 @@ func runPivot(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	}
 	if err != nil {
 		return nil, err
+	}
+	if len(q.Joins) > 0 {
+		// The joins read the rotated rows as the table the PIVOT or UNPIVOT is named.
+		rest := *q
+		alias := ""
+		if q.Pivot != nil {
+			alias = q.Pivot.Alias
+		} else {
+			alias = q.Unpivot.Alias
+		}
+		rest.Pivot, rest.Unpivot, rest.FromSub = nil, nil, nil
+		rest.Database, rest.Schema, rest.Written, rest.FromAlias, rest.Table = "", "", alias, "", alias
+		return runParsed(ctx, &cteOverlay{real: b, name: alias, cols: cols, rows: data}, &rest)
 	}
 	return exec.ApplyWith(cols, data, q, subEnv(ctx, b, q, false))
 }
@@ -2177,8 +2235,8 @@ func hasTopLevelComma(s string) bool {
 type probeReaders struct{ rowCount, lastErr, tranCount func() int64 }
 
 func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
-	u := strings.TrimSuffix(strings.TrimSpace(sql), ";")
-	u = strings.ToUpper(strings.TrimSpace(u))
+	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sql), ";"))
+	u := strings.ToUpper(text)
 	if u == "" || strings.HasPrefix(u, "SET ") || strings.HasPrefix(u, "USE ") {
 		return nil, true, nil
 	}
@@ -2189,7 +2247,13 @@ func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
 	if hasTopLevelComma(e) {
 		return nil, false, nil // multiple select items — not a bare scalar; let the parser handle it
 	}
+	name := ""
 	if i := strings.Index(e, " AS "); i >= 0 {
+		q, err := tsql.Parse(text)
+		if err != nil || !bareSelectItem(q) {
+			return nil, false, nil // a clause written after the alias, or a name the parser refuses: the parser answers
+		}
+		name = q.Select[0].Alias
 		e = strings.TrimSpace(e[:i])
 	}
 	val, ok := probeValue(e, db, spid, rd)
@@ -2203,7 +2267,7 @@ func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
 	case time.Time:
 		t = types.Type{Kind: types.Time}
 	}
-	rs, err := scalarRows("", t, val)
+	rs, err := scalarRows(name, t, val)
 	return rs, true, err
 }
 

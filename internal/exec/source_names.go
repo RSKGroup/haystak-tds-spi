@@ -70,6 +70,11 @@ func CheckArmCount(want, got int) error {
 	return &sqlError{205, "All queries combined using a UNION, INTERSECT or EXCEPT operator must have an equal number of expressions in their target lists."}
 }
 
+// UnboundNameError is Msg 4104 for a column that goes by a qualifier no source has.
+func UnboundNameError(name string) error {
+	return &sqlError{4104, "The multi-part identifier \"" + name + "\" could not be bound."}
+}
+
 // OneColumnError is Msg 116, for a sub-select of IN, ANY, SOME, ALL or a comparison that answers more or fewer than one column.
 func OneColumnError() error {
 	return &sqlError{116, "Only one expression can be specified in the select list when the subquery is not introduced with EXISTS."}

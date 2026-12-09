@@ -18,14 +18,14 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 	idx := indexCols(cols)
 	pivIdx, ok := resolveCol(idx, spec.PivotCol)
 	if !ok {
-		return nil, nil, fmt.Errorf("exec: PIVOT column %q not found", spec.PivotCol)
+		return nil, nil, nameError(spec.PivotCol)
 	}
 	valIdx := -1
 	if spec.ValueCol != "*" {
 		if i, ok := resolveCol(idx, spec.ValueCol); ok {
 			valIdx = i
 		} else {
-			return nil, nil, fmt.Errorf("exec: PIVOT value column %q not found", spec.ValueCol)
+			return nil, nil, nameError(spec.ValueCol)
 		}
 	}
 
@@ -95,7 +95,7 @@ func Pivot(cols []catalog.Column, data [][]any, spec *tds.PivotSpec) ([]catalog.
 	return outCols, out, nil
 }
 
-// Unpivot rotates columns to rows: each listed column becomes a (NameCol, ValueCol) pair per source
+// Unpivot rotates columns to rows: each listed column becomes a (ValueCol, NameCol) pair per source
 // row, carrying the other columns through. NULL cells are dropped, matching T-SQL UNPIVOT.
 func Unpivot(cols []catalog.Column, data [][]any, spec *tds.UnpivotSpec) ([]catalog.Column, [][]any, error) {
 	idx := indexCols(cols)
@@ -105,7 +105,7 @@ func Unpivot(cols []catalog.Column, data [][]any, spec *tds.UnpivotSpec) ([]cata
 	for n, name := range spec.Columns {
 		i, ok := resolveCol(idx, name)
 		if !ok {
-			return nil, nil, fmt.Errorf("exec: UNPIVOT column %q not found", name)
+			return nil, nil, nameError(name)
 		}
 		upMember[i] = true
 		upIdx = append(upIdx, i)
@@ -124,8 +124,8 @@ func Unpivot(cols []catalog.Column, data [][]any, spec *tds.UnpivotSpec) ([]cata
 		outCols = append(outCols, c)
 	}
 	outCols = append(outCols,
-		catalog.Column{Name: spec.NameCol, Type: types.Type{Kind: types.String, MaxLen: 128}},
-		catalog.Column{Name: spec.ValueCol, Type: valType})
+		catalog.Column{Name: spec.ValueCol, Type: valType},
+		catalog.Column{Name: spec.NameCol, Type: types.Type{Kind: types.String, MaxLen: 128}})
 
 	var out [][]any
 	for _, row := range data {
@@ -137,7 +137,7 @@ func Unpivot(cols []catalog.Column, data [][]any, spec *tds.UnpivotSpec) ([]cata
 			for _, ki := range keepIdx {
 				outRow = append(outRow, row[ki])
 			}
-			outRow = append(outRow, spec.Columns[n], row[ci])
+			outRow = append(outRow, row[ci], spec.Columns[n])
 			out = append(out, outRow)
 		}
 	}

@@ -200,7 +200,7 @@ func expandJoinedViews(ctx context.Context, b tds.Backend, q *tds.Query) (*tds.Q
 	c := *q
 	changed := false
 	view := func(database, schema, table, written string) (*tds.Query, bool, error) {
-		if table == "" || isSystemSchema(schema) || isTempName(table) || (q.CTEs != nil && !qualified(schema, written, table) && q.CTEs[table] != nil) {
+		if table == "" || isSystemSchema(schema) || isTempName(table) || (q.CTEs != nil && !qualified(schema, written, table) && cteBody(q.CTEs, table) != nil) {
 			return nil, false, nil
 		}
 		db := database

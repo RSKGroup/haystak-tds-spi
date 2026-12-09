@@ -16,6 +16,14 @@ import (
 type sourceFilter struct {
 	conj []*tds.Expr
 	own  map[string]bool
+
+	// guard holds the rows of the source whose computed columns are read, where every row of it is needed to join but only these come out; the other rows answer NULL in those columns.
+	guard []*tds.Expr
+
+	// stmt, pos and alias say which source of which statement this is (pos -1: the FROM) where its rows may be narrowed to those the statement keeps; stmt is nil where they may not.
+	stmt  *tds.Query
+	pos   int
+	alias string
 }
 
 func ownNames(names ...string) map[string]bool {
@@ -45,7 +53,7 @@ func (f sourceFilter) column(plain map[string]string) func(string) (string, bool
 
 // whereFilter is the filter of a statement that reads sub alone.
 func whereFilter(q *tds.Query) sourceFilter {
-	return sourceFilter{conj: flattenAnd(q.Where), own: ownNames(q.FromAlias)}
+	return sourceFilter{conj: flattenAnd(q.Where), own: ownNames(q.FromAlias), stmt: q, pos: -1, alias: q.FromAlias}
 }
 
 // nullExtended is whether the source at i (-1: the FROM) can come out of the join as NULLs.
@@ -55,7 +63,10 @@ func nullExtended(joins []tds.Join, i int) bool {
 
 // joinFilter is the filter of a statement that joins the source at pos (-1: the FROM): the conjuncts of its WHERE and of the ON of its inner joins that read it alone, those of its own ON where a LEFT join makes it the NULL side, the keys of the rows to its left, which is the semi-join that a table gets, and the keys of the tables an inner join after it keeps (later).
 func joinFilter(q *tds.Query, joins []tds.Join, pos int, names []string, cols []catalog.Column, rows [][]any, env *exec.Env, later func(own map[string]bool) []*tds.Expr) sourceFilter {
-	f := sourceFilter{own: ownNames(names...)}
+	f := sourceFilter{own: ownNames(names...), stmt: q, pos: pos}
+	if len(names) == 1 {
+		f.alias = names[0]
+	}
 	nulls := nullExtended(q.Joins, pos)
 	keep := func(conj []*tds.Expr, rejecting bool) {
 		for _, c := range conj {
@@ -283,6 +294,9 @@ type lateralLean struct {
 	filter sourceFilter
 	left   []*tds.Expr
 	env    *exec.Env
+
+	// upto is the conjuncts of the WHERE that read the sources up to this one, which a row of them and of this one meets before the rest of the joins.
+	upto []*tds.Expr
 }
 
 func lateralFor(ctx context.Context, b tds.Backend, q *tds.Query, pos int, names []string) *lateralLean {
@@ -290,10 +304,47 @@ func lateralFor(ctx context.Context, b tds.Backend, q *tds.Query, pos int, names
 	outer := *q
 	outer.Joins = append([]tds.Join(nil), q.Joins...)
 	outer.Joins[pos].FromSub = nil
-	return &lateralLean{outer: &outer, filter: joinFilter(q, q.Joins, pos, names, nil, nil, nil, nil), left: leftConj(q, pos), env: env}
+	return &lateralLean{outer: &outer, filter: joinFilter(q, q.Joins, pos, names, nil, nil, nil, nil), left: leftConj(q, pos), env: env, upto: leftConj(q, pos+1)}
 }
 
 // rejects is whether the statement's own filter on the left rows drops lr, so that the source is never read for it.
 func (l *lateralLean) rejects(lcols []catalog.Column, lr []any) bool {
 	return len(keptRows(lcols, [][]any{lr}, l.left, l.env)) == 0
+}
+
+// placeholder is the rows of the source for the left row lr when every one of them fails the filters of the statement on the sources up to this one: SQL Server computes the columns it selects only where the rows come out, so these are read over the columns the filters read (the others NULL) and the filters drop each of them again. False where one of them passes, which is read as it is.
+func (l *lateralLean) placeholder(ctx func() context.Context, b tds.Backend, bound *tds.Query, lcols []catalog.Column, lr []any, alias string) ([]catalog.Column, [][]any, bool) {
+	if len(l.upto) == 0 {
+		return nil, nil, false
+	}
+	listed := listedSource(ctx(), b, bound)
+	names := sourceNames(listed)
+	if names == nil {
+		return nil, nil, false
+	}
+	read := namesRead(&tds.Query{Where: andAll(nil, l.upto)})
+	var items []tds.SelectItem
+	for i, n := range names {
+		if n != "" && read[n] {
+			items = append(items, tds.SelectItem{Column: outputName(listed, i)})
+		}
+	}
+	if len(items) == 0 {
+		return nil, nil, false
+	}
+	narrowed, pruned := prunedSource(&tds.Query{Select: items}, listed)
+	if !pruned {
+		return nil, nil, false
+	}
+	rcols, rrows, err := runMaterialize(ctx(), b, narrowed)
+	if err != nil {
+		return nil, nil, false
+	}
+	all := append(append([]catalog.Column(nil), lcols...), qualify(rcols, alias)...)
+	for _, rr := range rrows {
+		if len(keptRows(all, [][]any{concatRow(lr, rr)}, l.upto, l.env)) > 0 {
+			return nil, nil, false
+		}
+	}
+	return rcols, rrows, true
 }
