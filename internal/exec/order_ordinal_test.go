@@ -64,11 +64,17 @@ func TestAStarsPositionIsTheColumnAtThatPosition(t *testing.T) {
 	}
 }
 
-func TestAPositionOverAColumnNamedTwiceIsLeftToStop(t *testing.T) {
+func TestAPositionOverAColumnNamedTwiceIsTheColumnAtThatPosition(t *testing.T) {
 	cols := []catalog.Column{{Name: "a"}, {Name: "a"}}
-	got, err := resolveOrdinals([]tds.OrderItem{{Ordinal: 1}, {Ordinal: 2}}, cols, indexCols(cols), nil)
-	if err != nil || got[0].Column != "" || got[1].Column != "a" {
-		t.Errorf("columns %q and %q (%v), want none and a: the name reads the last of the two", got[0].Column, got[1].Column, err)
+	idx := indexCols(cols)
+	got, err := resolveOrdinals([]tds.OrderItem{{Ordinal: 1}, {Ordinal: 2}}, cols, idx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, o := range got {
+		if at, ok := resolveCol(idx, o.Column); !ok || at != i {
+			t.Errorf("position %d: column %q is %d (%v), want %d", i+1, o.Column, at, ok, i)
+		}
 	}
 }
 

@@ -302,11 +302,15 @@ func indexCols(cols []catalog.Column) map[string]int {
 
 func projectItems(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) ([]catalog.Column, []int, error) {
 	if len(sel) == 0 {
+		outCols := make([]catalog.Column, len(cols))
 		proj := make([]int, len(cols))
-		for i := range cols {
-			proj[i] = i
+		for i, c := range cols {
+			if dot := strings.LastIndex(c.Name, "."); dot >= 0 {
+				c.Name = c.Name[dot+1:]
+			}
+			outCols[i], proj[i] = c, i
 		}
-		return cols, proj, nil
+		return outCols, proj, nil
 	}
 	outCols := make([]catalog.Column, 0, len(sel))
 	proj := make([]int, 0, len(sel))
@@ -458,6 +462,11 @@ func resolveOrdinals(order []tds.OrderItem, cols []catalog.Column, idx map[strin
 		at := proj[o.Ordinal-1]
 		if j, ok := resolveCol(idx, cols[at].Name); ok && j == at {
 			order[i].Column = cols[at].Name
+		} else if cols[at].Name != "" {
+			// A name that another column has too (a star over a join has Id twice) cannot say which of them the position is: the position is given a name of its own.
+			key := "\x00" + strconv.Itoa(at)
+			idx[key] = at
+			order[i].Column = key
 		}
 	}
 	return order, nil
