@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.23.0 - 2026-12-09
 
 **A statement-terminating error ends only its statement (1563).** `SELECT 1 AS a; SELECT 1/0; SELECT 2 AS b` sent the first result set and ended the batch at the error, where SQL Server sends the error in its place among the result sets and runs `SELECT 2 AS b`; a client lost every statement after a divide by zero, an overflow, a duplicate key, a NULL into a NOT NULL column, a CHECK, a value past its column or a subquery that returns two values. The errors SQL Server ends only their statement for now do, in a batch, a procedure, the text of an `EXEC`, an `IF` and a `WHILE`; a conversion that fails, a name already taken and a `THROW` still end the batch; an error SQL Server finds while it reads the batch (a syntax error, an ambiguous or unknown column of a table that exists) sends no result set of the batch. `SET XACT_ABORT ON` ends the batch at any statement error but a `RAISERROR` and a `DROP` of a name that is not there, and a procedure or an `EXEC` that sets it puts it back at its end. A name not found in a procedure or in the text of an `EXEC` ends that call and not its caller; an `IF` whose condition fails takes its `ELSE`; a variable assigned from rows that fail keeps the rows read before the one that failed; a `DECLARE` whose value fails declares the variable NULL. `@@ERROR` answered 0 always and now answers the number of the last statement's error, to the next batch.
 
