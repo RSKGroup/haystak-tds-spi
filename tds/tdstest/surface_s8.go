@@ -7,6 +7,7 @@ func init() {
 	languageCases = append(languageCases, roleMemberCases...)
 	languageCases = append(languageCases, principalCases...)
 	stringCases = append(stringCases, unitCases...)
+	languageCases = append(languageCases, identityCases...)
 }
 
 // db_owner holds dbo in every database, as SQL Server lists it (1578).
@@ -33,4 +34,10 @@ var unitCases = []Case{
 	{Name: "string/units: SUBSTRING at the position CHARINDEX gives", SQL: "SELECT SUBSTRING(N'a\U0001F600b', CHARINDEX(N'b', N'a\U0001F600b'), 1), LEFT(N'a\U0001F600b', 3), RIGHT(N'a\U0001F600b', 3)", Want: []any{"b", "a\U0001F600", "\U0001F600b"}},
 	{Name: "string/units: STUFF counts an emoji as two", SQL: "SELECT STUFF(N'a\U0001F600b', 2, 2, N'X'), STUFF(N'a\U0001F600b', 5, 1, N'X')", Want: []any{"aXb", P(isNull)}},
 	{Name: "string/units: PATINDEX ends where its pattern ends", SQL: "SELECT PATINDEX('%ab', 'abx'), PATINDEX('ab', 'abc'), PATINDEX('%[^0-9]%', '123a45'), PATINDEX('%a%b%', 'a' + CHAR(10) + 'b')", Want: []any{0, 0, 4, 1}},
+}
+
+// SYSTEM_USER, CURRENT_USER, SESSION_USER and USER are functions in any expression, beside another select item, in a filter and in a CASE (SQL Server 2022 reads them there); the cases keep to what the identity does not change.
+var identityCases = []Case{
+	{Name: "identity/keywords beside another item", SQL: "SELECT 1 AS n, SIGN(LEN(SYSTEM_USER)), SIGN(LEN(CURRENT_USER)), SIGN(LEN(SESSION_USER)), SIGN(LEN(USER))", Want: []any{1, 1, 1, 1, 1}},
+	{Name: "identity/keywords in a CASE and a filter", SQL: "SELECT CASE WHEN SYSTEM_USER IS NOT NULL THEN 'y' ELSE 'n' END, (SELECT COUNT(*) FROM (SELECT 1 AS a) t WHERE USER = CURRENT_USER)", Want: []any{"y", 1}},
 }
