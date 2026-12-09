@@ -2175,6 +2175,9 @@ func probeValue(e, db string, spid int, rowCount func() int64) (any, bool) {
 	if !isProbeScalar(name) {
 		return nil, false
 	}
+	if name == "SERVERPROPERTY" && !plainTextArg(e) {
+		return nil, false // the name is N'...', a text joined from two, a number or NULL: the parser reads it
+	}
 	if strings.Contains(e, "(") && !tsql.CallCount(name, probeArgCount(e)) {
 		return nil, false // a wrong count of arguments is the parser's error
 	}

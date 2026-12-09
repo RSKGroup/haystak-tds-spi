@@ -1,0 +1,126 @@
+>>> SELECT SERVERPROPERTY('ProductMajorVersion')
+16
+<<<
+>>> SELECT SERVERPROPERTY('ProductMinorVersion')
+0
+<<<
+>>> SELECT SERVERPROPERTY('ProductMajorVersion'), SERVERPROPERTY('ProductMinorVersion')
+16|0
+<<<
+>>> SELECT 1 AS n, SERVERPROPERTY('ProductMajorVersion') AS major, SERVERPROPERTY('ProductMinorVersion') AS minor
+1|16|0
+<<<
+>>> SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int), CAST(SERVERPROPERTY('ProductMinorVersion') AS int)
+16|0
+<<<
+>>> SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int) + 1
+17
+<<<
+>>> SELECT 1 WHERE CAST(SERVERPROPERTY('ProductMajorVersion') AS int) >= 16
+1
+<<<
+>>> SELECT SIGN(CAST(SERVERPROPERTY('ProductBuild') AS int)), SIGN(CAST(SERVERPROPERTY('ProcessID') AS int))
+1|1
+<<<
+>>> SELECT CASE WHEN CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(30)) LIKE CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(5)) + '.' + CAST(SERVERPROPERTY('ProductMinorVersion') AS nvarchar(5)) + '.' + CAST(SERVERPROPERTY('ProductBuild') AS nvarchar(8)) + '.%' THEN 'same' ELSE 'different' END
+same
+<<<
+>>> SELECT SERVERPROPERTY('productmajorversion'), SERVERPROPERTY('PRODUCTMAJORVERSION'), SERVERPROPERTY('ProductMajorVersion '), SERVERPROPERTY('ProductMajorVersion   ')
+16|16|16|16
+<<<
+>>> SELECT SERVERPROPERTY(' ProductMajorVersion')
+NULL
+<<<
+>>> SELECT SERVERPROPERTY('ProductMajorVersion ')
+16
+<<<
+>>> SELECT SERVERPROPERTY('Edition ')
+Developer Edition (64-bit)
+<<<
+>>> SELECT SERVERPROPERTY(N'Edition')
+Developer Edition (64-bit)
+<<<
+>>> SELECT SERVERPROPERTY(N'EngineEdition')
+3
+<<<
+>>> SELECT SERVERPROPERTY(N'ProductMajorVersion')
+16
+<<<
+>>> SELECT SERVERPROPERTY('Edi' + 'tion')
+Developer Edition (64-bit)
+<<<
+>>> SELECT SERVERPROPERTY('ProductMajor' + 'Version')
+16
+<<<
+>>> DECLARE @v varchar(30) = 'ProductMajorVersion'; SELECT SERVERPROPERTY(@v)
+16
+<<<
+>>> DECLARE @v varchar(30) = 'zzz'; SELECT SERVERPROPERTY(@v)
+NULL
+<<<
+>>> SELECT SERVERPROPERTY('zzz')
+NULL
+<<<
+>>> SELECT SERVERPROPERTY('zzz') AS z
+NULL
+<<<
+>>> SELECT SERVERPROPERTY(NULL)
+NULL
+<<<
+>>> SELECT SERVERPROPERTY('')
+NULL
+<<<
+>>> SELECT SERVERPROPERTY(1)
+NULL
+<<<
+>>> SELECT SERVERPROPERTY(1.5)
+NULL
+<<<
+>>> SELECT SERVERPROPERTY(CAST(NULL AS varchar(10)))
+NULL
+<<<
+>>> SELECT SERVERPROPERTY(NULL), SERVERPROPERTY(''), SERVERPROPERTY(' Edition'), SERVERPROPERTY('zzz'), SERVERPROPERTY('Edition ')
+NULL|NULL|NULL|NULL|Developer Edition (64-bit)
+<<<
+>>> SELECT SERVERPROPERTY('LicenseType'), SERVERPROPERTY('NumLicenses')
+DISABLED|NULL
+<<<
+>>> SELECT SERVERPROPERTY('InstanceName'), SERVERPROPERTY('IsExternalAuthenticationOnly'), SERVERPROPERTY('IsExternalScriptsEnabled'), SERVERPROPERTY('ProductUpdateType')
+NULL|NULL|NULL|NULL
+<<<
+>>> SELECT ISNULL(SERVERPROPERTY('zzz'), 'none')
+none
+<<<
+>>> SELECT ISNULL(CAST(SERVERPROPERTY('zzz') AS nvarchar(20)), 'none')
+none
+<<<
+>>> SELECT CASE WHEN SERVERPROPERTY('zzz') IS NULL THEN 'null' ELSE 'value' END, CASE WHEN SERVERPROPERTY('LicenseType') IS NULL THEN 'null' ELSE 'value' END
+null|value
+<<<
+>>> SELECT COUNT(*) FROM u6t WHERE SERVERPROPERTY('zzz') IS NULL
+6
+<<<
+>>> SELECT LEN(CAST(SERVERPROPERTY('zzz') AS nvarchar(20))), LEN(CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(20)))
+NULL|2
+<<<
+>>> SELECT SERVERPROPERTY('LCID'), SERVERPROPERTY('FilestreamConfiguredLevel'), SERVERPROPERTY('FilestreamEffectiveLevel'), SERVERPROPERTY('IsBigDataCluster'), SERVERPROPERTY('IsTempdbMetadataMemoryOptimized'), SERVERPROPERTY('IsServerSuspendedForSnapshotBackup'), SERVERPROPERTY('SuspendedDatabaseCount')
+1033|0|0|0|0|0|0
+<<<
+>>> SELECT SERVERPROPERTY('LCID')
+1033
+<<<
+>>> SELECT SERVERPROPERTY('EditionID')
+-2117995310
+<<<
+>>> SELECT CAST(SERVERPROPERTY('LCID') AS int) + 1, CAST(SERVERPROPERTY('EditionID') AS int)
+1034|-2117995310
+<<<
+>>> SELECT SERVERPROPERTY('SqlSortOrderName'), SERVERPROPERTY('SqlCharSetName'), SERVERPROPERTY('SqlSortOrder'), SERVERPROPERTY('SqlCharSet')
+nocase_iso|iso_1|52|1
+<<<
+>>> SELECT SERVERPROPERTY('Collation'), SERVERPROPERTY('CollationID'), SERVERPROPERTY('ComparisonStyle'), SERVERPROPERTY('BuildClrVersion'), SERVERPROPERTY('Edition'), SERVERPROPERTY('EngineEdition')
+SQL_Latin1_General_CP1_CI_AS|872468488|196609|v4.0.30319|Developer Edition (64-bit)|3
+<<<
+>>> SELECT SERVERPROPERTY('IsClustered'), SERVERPROPERTY('IsHadrEnabled'), SERVERPROPERTY('IsIntegratedSecurityOnly'), SERVERPROPERTY('IsLocalDB'), SERVERPROPERTY('IsPolyBaseInstalled'), SERVERPROPERTY('IsSingleUser')
+0|0|0|0|0|0
+<<<

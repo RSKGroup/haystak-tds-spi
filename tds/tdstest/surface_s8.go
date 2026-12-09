@@ -8,6 +8,7 @@ func init() {
 	languageCases = append(languageCases, principalCases...)
 	stringCases = append(stringCases, unitCases...)
 	languageCases = append(languageCases, identityCases...)
+	systemCases = append(systemCases, serverPropertyCases...)
 }
 
 // db_owner holds dbo in every database, as SQL Server lists it (1578).
@@ -40,4 +41,15 @@ var unitCases = []Case{
 var identityCases = []Case{
 	{Name: "identity/keywords beside another item", SQL: "SELECT 1 AS n, SIGN(LEN(SYSTEM_USER)), SIGN(LEN(CURRENT_USER)), SIGN(LEN(SESSION_USER)), SIGN(LEN(USER))", Want: []any{1, 1, 1, 1, 1}},
 	{Name: "identity/keywords in a CASE and a filter", SQL: "SELECT CASE WHEN SYSTEM_USER IS NOT NULL THEN 'y' ELSE 'n' END, (SELECT COUNT(*) FROM (SELECT 1 AS a) t WHERE USER = CURRENT_USER)", Want: []any{"y", 1}},
+}
+
+// SERVERPROPERTY answers the properties a connecting tool reads and NULL for a name it does not know, however the name is written (SQL Server 2022).
+var serverPropertyCases = []Case{
+	{Name: "SERVERPROPERTY/ProductMajorVersion and ProductMinorVersion", SQL: "SELECT SERVERPROPERTY('ProductMajorVersion'), SERVERPROPERTY('ProductMinorVersion')", Want: []any{"16", "0"}},
+	{Name: "SERVERPROPERTY/ProductMajorVersion as the only item", SQL: "SELECT SERVERPROPERTY('ProductMajorVersion')", Want: []any{"16"}},
+	{Name: "SERVERPROPERTY/a name it does not know is NULL", SQL: "SELECT SERVERPROPERTY('zzz_surface_none'), SERVERPROPERTY(NULL), SERVERPROPERTY('')", Want: []any{P(isNull), P(isNull), P(isNull)}},
+	{Name: "SERVERPROPERTY/a name it does not know is NULL as the only item", SQL: "SELECT SERVERPROPERTY('zzz_surface_none')", Want: []any{P(isNull)}},
+	{Name: "SERVERPROPERTY/the name as N'...' or with spaces after it", SQL: "SELECT SERVERPROPERTY(N'Edition'), SERVERPROPERTY('Edition  '), SERVERPROPERTY('edition')", Want: []any{"Developer Edition (64-bit)", "Developer Edition (64-bit)", "Developer Edition (64-bit)"}},
+	{Name: "SERVERPROPERTY/the name as N'...' as the only item", SQL: "SELECT SERVERPROPERTY(N'EngineEdition')", Want: []any{3}},
+	{Name: "SERVERPROPERTY/LicenseType and LCID", SQL: "SELECT SERVERPROPERTY('LicenseType'), SERVERPROPERTY('LCID')", Want: []any{"DISABLED", 1033}},
 }

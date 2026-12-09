@@ -1575,16 +1575,14 @@ func serverPropertyArg(args []*tds.ValueExpr) string {
 	if !ok {
 		return ""
 	}
-	return strings.ToUpper(s)
+	return strings.ToUpper(strings.TrimRight(s, " "))
 }
 
+// serverPropertyInt says whether the property a call names is one the registry answers as a number, so the column is an int where SQL Server's sql_variant holds one; a name that is not a literal is read at run time and has no such type.
 func serverPropertyInt(args []*tds.ValueExpr) bool {
-	switch serverPropertyArg(args) {
-	case "ENGINEEDITION", "ISCLUSTERED", "ISINTEGRATEDSECURITYONLY", "ISFULLTEXTINSTALLED", "ISHADRENABLED",
-		"COLLATIONID", "COMPARISONSTYLE", "SQLCHARSET", "SQLSORTORDER", "HADRMANAGERSTATUS":
-		return true
-	}
-	return false
+	v, _ := functions.Eval("SERVERPROPERTY", []any{serverPropertyArg(args)})
+	_, ok := v.(int64)
+	return ok
 }
 
 func toStr(v any) string {
