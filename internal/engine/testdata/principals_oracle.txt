@@ -1,0 +1,183 @@
+>>> SELECT DATABASE_PRINCIPAL_ID('db_datareader'), DATABASE_PRINCIPAL_ID('nosuch'), DATABASE_PRINCIPAL_ID(), DATABASE_PRINCIPAL_ID(NULL), DATABASE_PRINCIPAL_ID('dbo'), DATABASE_PRINCIPAL_ID('public'), DATABASE_PRINCIPAL_ID('DB_OWNER')
+16390|NULL|5|NULL|1|0|16384
+<<<
+>>> SELECT DATABASE_PRINCIPAL_ID('db_owner '), DATABASE_PRINCIPAL_ID(' db_owner'), DATABASE_PRINCIPAL_ID(1), DATABASE_PRINCIPAL_ID(''), DATABASE_PRINCIPAL_ID('   '), DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID('INFORMATION_SCHEMA'), DATABASE_PRINCIPAL_ID('sys')
+16384|NULL|NULL|5|NULL|2|3|4
+<<<
+>>> SELECT DATABASE_PRINCIPAL_ID('haystak'), DATABASE_PRINCIPAL_ID('HAYSTAK'), DATABASE_PRINCIPAL_ID('r408'), DATABASE_PRINCIPAL_ID('db_backupoperator'), DATABASE_PRINCIPAL_ID('db_denydatawriter'), DATABASE_PRINCIPAL_ID('sa')
+5|5|6|16389|16393|NULL
+<<<
+>>> SELECT USER_ID(), USER_ID(''), USER_ID('dbo'), USER_ID('db_datareader'), USER_ID('public'), USER_ID('nosuch'), USER_ID(NULL), USER_ID('haystak')
+5|5|1|16390|0|NULL|NULL|5
+<<<
+>>> SELECT name, DATABASE_PRINCIPAL_ID(name) FROM sys.database_principals ORDER BY principal_id
+public|0
+dbo|1
+guest|2
+INFORMATION_SCHEMA|3
+sys|4
+haystak|5
+r408|6
+db_owner|16384
+db_accessadmin|16385
+db_securityadmin|16386
+db_ddladmin|16387
+db_backupoperator|16389
+db_datareader|16390
+db_datawriter|16391
+db_denydatareader|16392
+db_denydatawriter|16393
+<<<
+>>> SELECT name FROM sys.database_principals WHERE principal_id = DATABASE_PRINCIPAL_ID()
+haystak
+<<<
+>>> SELECT USER_NAME(DATABASE_PRINCIPAL_ID('db_datawriter')), USER_NAME(DATABASE_PRINCIPAL_ID('dbo')), USER_NAME(DATABASE_PRINCIPAL_ID())
+db_datawriter|dbo|haystak
+<<<
+>>> DECLARE @n sysname = 'db_owner'; SELECT DATABASE_PRINCIPAL_ID(@n)
+16384
+<<<
+>>> EXEC sp_helprole
+public|0|0
+r408|6|0
+db_owner|16384|0
+db_accessadmin|16385|0
+db_securityadmin|16386|0
+db_ddladmin|16387|0
+db_backupoperator|16389|0
+db_datareader|16390|0
+db_datawriter|16391|0
+db_denydatareader|16392|0
+db_denydatawriter|16393|0
+<<<
+>>> EXEC sp_helprole NULL
+public|0|0
+r408|6|0
+db_owner|16384|0
+db_accessadmin|16385|0
+db_securityadmin|16386|0
+db_ddladmin|16387|0
+db_backupoperator|16389|0
+db_datareader|16390|0
+db_datawriter|16391|0
+db_denydatareader|16392|0
+db_denydatawriter|16393|0
+<<<
+>>> EXEC sp_helprole 'r408'
+r408|6|0
+<<<
+>>> EXEC sp_helprole 'public'
+public|0|0
+<<<
+>>> EXEC sp_helprole 'db_owner'
+db_owner|16384|0
+<<<
+>>> EXEC sp_helprole @rolename = 'DB_DATAREADER'
+db_datareader|16390|0
+<<<
+>>> EXEC sp_helprole 'db_datawriter '
+db_datawriter|16391|0
+<<<
+>>> EXEC sp_helpuser
+dbo|db_owner|sa|master|dbo|1         |0x01
+guest|public|NULL|NULL|guest|2         |0x00
+haystak|r408|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datareader|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datawriter|haystak|master|dbo|5         |0x<sid16>
+INFORMATION_SCHEMA|public|NULL|NULL|NULL|3         |NULL
+sys|public|NULL|NULL|NULL|4         |NULL
+<<<
+>>> EXEC sp_helpuser NULL
+dbo|db_owner|sa|master|dbo|1         |0x01
+guest|public|NULL|NULL|guest|2         |0x00
+haystak|r408|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datareader|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datawriter|haystak|master|dbo|5         |0x<sid16>
+INFORMATION_SCHEMA|public|NULL|NULL|NULL|3         |NULL
+sys|public|NULL|NULL|NULL|4         |NULL
+<<<
+>>> EXEC sp_helpuser 'dbo'
+dbo|db_owner|sa|master|dbo|1         |0x01
+<<<
+>>> EXEC sp_helpuser 'DBO'
+dbo|db_owner|sa|master|dbo|1         |0x01
+<<<
+>>> EXEC sp_helpuser 'haystak'
+haystak|r408|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datareader|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datawriter|haystak|master|dbo|5         |0x<sid16>
+<<<
+>>> EXEC sp_helpuser @name_in_db = 'guest'
+guest|public|NULL|NULL|guest|2         |0x00
+<<<
+>>> EXEC sp_helpuser 'INFORMATION_SCHEMA'
+INFORMATION_SCHEMA|public|NULL|NULL|NULL|3         |NULL
+<<<
+>>> EXEC sp_helpuser 'sys'
+sys|public|NULL|NULL|NULL|4         |NULL
+<<<
+>>> EXEC sp_helpuser 'r408'
+r408|6|haystak|5
+<<<
+>>> EXEC sp_helpuser 'db_owner'
+db_owner|16384|dbo|1
+<<<
+>>> EXEC sp_helpuser 'db_datareader'
+db_datareader|16390|haystak|5
+<<<
+>>> EXEC sp_helpuser 'public'
+
+<<<
+>>> EXEC sp_helpuser 'db_denydatareader'
+
+<<<
+>>> SELECT p.name, DATABASE_PRINCIPAL_ID(p.name) AS id, DATABASE_PRINCIPAL_ID() AS me FROM sys.database_principals p JOIN sys.database_role_members m ON m.role_principal_id = p.principal_id ORDER BY p.principal_id
+r408|6|5
+db_owner|16384|5
+db_datareader|16390|5
+db_datawriter|16391|5
+<<<
+>>> SELECT t.n, DATABASE_PRINCIPAL_ID(t.n) FROM (SELECT name AS n FROM sys.database_principals WHERE principal_id < 3) t ORDER BY 1
+dbo|1
+guest|2
+public|0
+<<<
+>>> WITH c AS (SELECT name FROM sys.database_principals WHERE type = 'R' AND is_fixed_role = 1) SELECT DATABASE_PRINCIPAL_ID(name) FROM c ORDER BY 1
+16384
+16385
+16386
+16387
+16389
+16390
+16391
+16392
+16393
+<<<
+>>> SELECT DATABASE_PRINCIPAL_ID(name) AS id FROM sys.database_principals WHERE type = 'R' ORDER BY DATABASE_PRINCIPAL_ID(name) DESC
+16393
+16392
+16391
+16390
+16389
+16387
+16386
+16385
+16384
+6
+0
+<<<
+>>> SELECT name FROM sys.database_principals WHERE DATABASE_PRINCIPAL_ID(name) IN (SELECT role_principal_id FROM sys.database_role_members) ORDER BY name
+db_datareader
+db_datawriter
+db_owner
+r408
+<<<
+>>> EXEC sp_helpuser 'dbo '
+dbo|db_owner|sa|master|dbo|1         |0x01
+<<<
+>>> EXEC sp_helpuser 'db_owner '
+db_owner|16384|dbo|1
+<<<
+>>> EXEC sp_helprole 'R408'
+r408|6|0
+<<<

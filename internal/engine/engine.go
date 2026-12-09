@@ -834,6 +834,7 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env := &exec.Env{Sub: sub, CurrentDB: currentDB(ctx), SPID: currentSPID(ctx), Error: tds.ErrorFromContext(ctx), OuterFrom: outerSourceOf(ctx)}
 	env.ArithNull, _ = ctx.Value(arithKey{}).(bool)
 	env.RowCount = rowCountReader(ctx)
+	env.DBUserID = func(name string) (int64, bool) { return sysviews.PrincipalID(principalOf(ctx), name) }
 	if queryUsesCatalogFn(q) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))

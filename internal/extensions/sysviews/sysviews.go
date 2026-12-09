@@ -150,6 +150,7 @@ func ResolveViews(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 	}
 	obj, db := exec.CatalogResolvers(schema, rts, dbs)
 	env := &exec.Env{ObjectName: obj, DBName: db, Table: exec.CatalogObjects(schema), ObjectProp: exec.CatalogObjectProps(schema, rts), RoutineDef: exec.RoutineDefs(rts), CurrentDB: q.Database, SPID: spid}
+	env.DBUserID = func(name string) (int64, bool) { return PrincipalID(p, name) }
 	if base != nil {
 		env.Sub, env.SubType, env.ObjectID = base.Sub, base.SubType, base.ObjectID
 	}

@@ -1,0 +1,37 @@
+>>> EXEC sp_helpuser 'db_owner'
+db_owner|16384|dbo|1
+db_owner|16384|haystak|5
+<<<
+>>> EXEC sp_helpuser
+dbo|db_owner|sa|master|dbo|1         |0x01
+guest|public|NULL|NULL|guest|2         |0x00
+haystak|r408|haystak|master|dbo|5         |0x<sid16>
+haystak|db_owner|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datareader|haystak|master|dbo|5         |0x<sid16>
+haystak|db_datawriter|haystak|master|dbo|5         |0x<sid16>
+INFORMATION_SCHEMA|public|NULL|NULL|NULL|3         |NULL
+sys|public|NULL|NULL|NULL|4         |NULL
+<<<
+>>> EXEC sp_helprole
+public|0|0
+r408|6|0
+db_owner|16384|0
+db_accessadmin|16385|0
+db_securityadmin|16386|0
+db_ddladmin|16387|0
+db_backupoperator|16389|0
+db_datareader|16390|0
+db_datawriter|16391|0
+db_denydatareader|16392|0
+db_denydatawriter|16393|0
+<<<
+>>> SELECT * FROM sys.database_role_members
+6|5
+16384|1
+16384|5
+16390|5
+16391|5
+<<<
+>>> SELECT DATABASE_PRINCIPAL_ID('db_owner'), DATABASE_PRINCIPAL_ID()
+16384|5
+<<<

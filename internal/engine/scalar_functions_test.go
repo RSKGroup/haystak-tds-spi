@@ -40,8 +40,8 @@ func TestAggregateFunctions(t *testing.T) {
 
 func TestSecurityPredicates(t *testing.T) {
 	r := qry(t, "SELECT USER_ID(), USER_ID('dbo'), SUSER_ID(), IS_MEMBER('public'), IS_MEMBER('sales'), ORIGINAL_LOGIN()")[0]
-	if cell(r[0]) != "1" || cell(r[1]) != "1" || cell(r[2]) != "1" {
-		t.Errorf("USER_ID/SUSER_ID = %v", r[0:3])
+	if cell(r[0]) != "5" || cell(r[1]) != "1" || cell(r[2]) != "1" {
+		t.Errorf("USER_ID/SUSER_ID = %v, want the caller's id 5, dbo's 1 and 1", r[0:3])
 	}
 	if cell(r[3]) != "1" || cell(r[4]) != "<nil>" {
 		t.Errorf("IS_MEMBER = %v/%v, want 1/NULL", r[3], r[4])
