@@ -30,7 +30,13 @@ jobs:
         with:
           version: v2.15.0
       - name: go test -race (short, no live backend)
-        run: go test -short -race -coverprofile=cover.out ./...
+        run: go test -short -race -coverpkg=./... -coverprofile=cover.out ./...
+      - name: coverage report
+        uses: coverallsapp/github-action@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: cover.out
+          format: golang
 
   examples:
     name: build example modules
