@@ -26,9 +26,9 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.15.0
       - name: go test -race (short, no live backend)
         run: go test -short -race -coverprofile=cover.out ./...
 
