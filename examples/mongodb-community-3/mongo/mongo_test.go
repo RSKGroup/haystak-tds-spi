@@ -29,7 +29,7 @@ func TestConformance(t *testing.T) {
 	defer db.Drop(context.Background())
 
 	tdstest.RunConformance(t, mongobk.New(client, dbName))
-	tdstest.RunSurface(t, mongobk.New(client, dbName))
+	tdstest.RunSurfaceBare(t, mongobk.New(client, dbName))
 }
 
 // TestHardcodedRelationships proves the catalog, including FK edges, comes entirely from code: the

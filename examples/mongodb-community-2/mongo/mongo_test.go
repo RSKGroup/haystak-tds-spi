@@ -29,7 +29,7 @@ func TestConformance(t *testing.T) {
 	defer db.Drop(context.Background())
 
 	tdstest.RunConformance(t, mongobk.New(client, dbName))
-	tdstest.RunSurface(t, mongobk.New(client, dbName))
+	tdstest.RunSurfaceBare(t, mongobk.New(client, dbName))
 }
 
 // TestDeclaredRelationships asserts the backend surfaces the PK/FK declared in the system collection,

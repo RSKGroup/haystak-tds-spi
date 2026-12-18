@@ -50,6 +50,25 @@ func RunSurface(t *testing.T, b tds.Backend) {
 	}
 }
 
+// RunSurfaceBare runs the surface suite against a backend that holds only its own tables, not the
+// reference fixtures the in-memory example carries; it skips the cases listed in needsFixtures.
+func RunSurfaceBare(t *testing.T, b tds.Backend) {
+	t.Helper()
+	for _, c := range allCases() {
+		c := c
+		name := c.Name
+		if name == "" {
+			name = c.Element
+		}
+		t.Run(name, func(t *testing.T) {
+			if needsFixtures[name] {
+				t.Skip("reads reference tables a bare backend does not hold")
+			}
+			c.run(t, b)
+		})
+	}
+}
+
 // allCases aggregates every per-area surface table. Each new function/view/proc adds its case here.
 func allCases() []Case {
 	var all []Case

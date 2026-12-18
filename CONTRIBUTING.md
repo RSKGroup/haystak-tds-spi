@@ -73,7 +73,7 @@ in `tds/tdstest/surface_<area>.go`: `{Element, Name, SQL, Want}` (exact single-r
 `{..., Check}` (column/shape assertion for catalog cases). `Element` is namespaced: `func:UPPER`,
 `agg:SUM`, `sys:tables`, `infoschema:COLUMNS`, `proc:sp_help`, `parser:CAST`.
 
-`tdstest.RunSurface(t, backend)` runs the whole suite against every backend; backend-independent cases
+`tdstest.RunSurface(t, backend)` runs the whole suite against a backend that carries the in-memory example's reference tables; `tdstest.RunSurfaceBare` skips the cases listed in `tds/tdstest/surface_fixtures.go` for a backend that holds only its own tables. A new case that reads `orders`, `typed` or another reference table goes on that list, or `TestSurfaceBare` in `examples/inmem` fails. Backend-independent cases
 (tableless scalars, aggregates over the static `sys.types`, catalog column-shape) assert identically
 everywhere. `TestSurfaceCompleteness` reflects the dispatch tables in code (`functions.RegisteredNames`,
 `exec.AggregateNames`/`EnvScalarNames`, `sysviews`/`infoschema.SupportedViews`, `engine.SupportedProcs`,

@@ -1286,10 +1286,12 @@ func dmOsWaitingTasksRows() ([]catalog.Column, [][]any) {
 }
 
 func dmOsHostInfoRows() ([]catalog.Column, [][]any) {
-	return []catalog.Column{
+	cols := []catalog.Column{
 		sname("host_platform"), sname("host_distribution"), sname("host_release"),
 		sname("host_service_pack_level"), intc("host_sku"), intc("os_language_version"),
-	}, [][]any{
+	}
+	rows := [][]any{
 		{"Windows", "Windows", "10.0", "", int64(8), int64(1033)},
 	}
+	return cols, rows
 }

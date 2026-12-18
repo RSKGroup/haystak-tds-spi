@@ -56,5 +56,5 @@ func TestConformance(t *testing.T) {
 	}
 
 	tdstest.RunConformance(t, esbk.New(es, index))
-	tdstest.RunSurface(t, esbk.New(es, index))
+	tdstest.RunSurfaceBare(t, esbk.New(es, index))
 }
