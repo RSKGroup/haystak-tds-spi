@@ -606,11 +606,15 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		}
 		var schema catalog.Schema
 		var dbs []string
+		var ro map[string]bool
 		var rts []*tds.Routine
 		switch {
 		case strings.EqualFold(q.Table, "databases"): // needs only db names, never per-db structure
 			var err error
 			if dbs, err = databaseNames(ctx, b); err != nil {
+				return nil, err
+			}
+			if ro, err = readOnlyDatabases(ctx, b); err != nil {
 				return nil, err
 			}
 		case !isRuntimeDMV(q.Table): // runtime DMVs don't depend on the db schema; skip the costly introspection
@@ -620,7 +624,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 			}
 			rts = listRoutines(ctx, b, q.Database)
 		}
-		rows, handled, err := sysviews.ResolveViews(schema, rts, dbs, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false), viewColumnReader(ctx, b, q.Database))
+		rows, handled, err := sysviews.ResolveModes(schema, rts, dbs, ro, principalOf(ctx), sessionOf(ctx), currentSPID(ctx), q, subEnv(ctx, b, q, false), viewColumnReader(ctx, b, q.Database))
 		if err != nil {
 			return nil, err
 		}
@@ -888,7 +892,10 @@ func catalogEnv(ctx context.Context, b tds.Backend, q *tds.Query, sub exec.SubFn
 	env.LastError = lastErrorReader(ctx)
 	env.TranCount, env.XactState = tranCountReader(ctx), xactStateReader(ctx)
 	env.DBUserID = func(name string) (int64, bool) { return sysviews.PrincipalID(principalOf(ctx), name) }
-	if queryUsesCatalogFn(q) {
+	if queryCalls(q, isDatabasePropertyCall) {
+		env.DBReadOnly = databaseModes(ctx, b)
+	}
+	if queryCalls(q, isCatalogCall) {
 		if schema, dbs, err := introspectSchema(ctx, b, q); err == nil {
 			rts := listRoutines(ctx, b, currentDB(ctx))
 			env.ObjectName, env.DBName = exec.CatalogResolvers(schema, rts, dbs)
@@ -911,26 +918,24 @@ func subEnv(ctx context.Context, b tds.Backend, q *tds.Query, joined bool) *exec
 	return env
 }
 
-// queryUsesCatalogFn reports whether the query calls a catalog scalar (OBJECT_NAME / COL_* / *PROPERTY,
-// or DB_NAME with an argument) anywhere the evaluator threads *Env: SELECT, ORDER BY, WHERE, HAVING,
-// JOIN-ON, and searched-CASE WHEN conditions.
-func queryUsesCatalogFn(q *tds.Query) bool {
+// queryCalls reports whether the query calls a scalar match accepts anywhere the evaluator threads *Env: SELECT, ORDER BY, WHERE, HAVING, JOIN-ON, and searched-CASE WHEN conditions.
+func queryCalls(q *tds.Query, match func(*tds.ValueExpr) bool) bool {
 	for a := q; a != nil; a = a.Union {
 		for _, it := range a.Select {
-			if valueExprUsesCatalogFn(it.Expr) || valueExprUsesCatalogFn(it.ArgExpr) {
+			if valueExprCalls(it.Expr, match) || valueExprCalls(it.ArgExpr, match) {
 				return true
 			}
 		}
 		for _, oi := range a.OrderBy {
-			if valueExprUsesCatalogFn(oi.Expr) {
+			if valueExprCalls(oi.Expr, match) {
 				return true
 			}
 		}
-		if exprUsesCatalogFn(a.Where) || exprUsesCatalogFn(a.Having) {
+		if exprCalls(a.Where, match) || exprCalls(a.Having, match) {
 			return true
 		}
 		for _, j := range a.Joins {
-			if exprUsesCatalogFn(j.On) {
+			if exprCalls(j.On, match) {
 				return true
 			}
 		}
@@ -938,61 +943,73 @@ func queryUsesCatalogFn(q *tds.Query) bool {
 	return false
 }
 
-// exprUsesCatalogFn walks a predicate tree for catalog-scalar calls in its value expressions.
-func exprUsesCatalogFn(e *tds.Expr) bool {
+// exprCalls walks a predicate tree for calls match accepts in its value expressions.
+func exprCalls(e *tds.Expr, match func(*tds.ValueExpr) bool) bool {
 	if e == nil {
 		return false
 	}
 	if p := e.Pred; p != nil {
-		if valueExprUsesCatalogFn(p.LeftExpr) {
+		if valueExprCalls(p.LeftExpr, match) {
 			return true
 		}
-		if ve, ok := p.Value.(*tds.ValueExpr); ok && valueExprUsesCatalogFn(ve) {
+		if ve, ok := p.Value.(*tds.ValueExpr); ok && valueExprCalls(ve, match) {
 			return true
 		}
 	}
 	for _, c := range e.And {
-		if exprUsesCatalogFn(c) {
+		if exprCalls(c, match) {
 			return true
 		}
 	}
 	for _, c := range e.Or {
-		if exprUsesCatalogFn(c) {
+		if exprCalls(c, match) {
 			return true
 		}
 	}
-	return exprUsesCatalogFn(e.Not)
+	return exprCalls(e.Not, match)
 }
 
-func valueExprUsesCatalogFn(ve *tds.ValueExpr) bool {
+func valueExprCalls(ve *tds.ValueExpr, match func(*tds.ValueExpr) bool) bool {
 	if ve == nil {
 		return false
 	}
-	if ve.Kind == tds.ValFunc {
-		switch ve.Func {
-		case "OBJECT_ID", "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
-			return true
-		case "DB_NAME":
-			if len(ve.Args) > 0 {
-				return true
-			}
-		}
+	if match(ve) {
+		return true
 	}
 	for _, a := range ve.Args {
-		if valueExprUsesCatalogFn(a) {
+		if valueExprCalls(a, match) {
 			return true
 		}
 	}
 	for i := range ve.Whens {
-		if valueExprUsesCatalogFn(ve.Whens[i].Match) || valueExprUsesCatalogFn(ve.Whens[i].Result) {
+		if valueExprCalls(ve.Whens[i].Match, match) || valueExprCalls(ve.Whens[i].Result, match) {
 			return true
 		}
-		if exprUsesCatalogFn(ve.Whens[i].Cond) {
+		if exprCalls(ve.Whens[i].Cond, match) {
 			return true
 		}
 	}
-	return valueExprUsesCatalogFn(ve.Left) || valueExprUsesCatalogFn(ve.Right) ||
-		valueExprUsesCatalogFn(ve.Operand) || valueExprUsesCatalogFn(ve.Else)
+	return valueExprCalls(ve.Left, match) || valueExprCalls(ve.Right, match) ||
+		valueExprCalls(ve.Operand, match) || valueExprCalls(ve.Else, match)
+}
+
+// isCatalogCall is a call of a catalog scalar (OBJECT_NAME / COL_* / *PROPERTY, or DB_NAME with an argument).
+func isCatalogCall(ve *tds.ValueExpr) bool {
+	if ve.Kind != tds.ValFunc {
+		return false
+	}
+	switch ve.Func {
+	case "OBJECT_ID", "OBJECT_NAME", "COL_NAME", "COL_LENGTH", "COLUMNPROPERTY", "OBJECTPROPERTY", "OBJECTPROPERTYEX", "OBJECT_DEFINITION", "INDEXPROPERTY", "INDEXKEY_PROPERTY":
+		return true
+	case "DB_NAME":
+		return len(ve.Args) > 0
+	}
+	return false
+}
+
+// isDatabasePropertyCall is a call of DATABASEPROPERTYEX.
+func isDatabasePropertyCall(ve *tds.ValueExpr) bool {
+	return ve.Kind == tds.ValFunc && ve.Func == "DATABASEPROPERTYEX"
 }
 
 // makeSubFn runs a correlated subquery for one row of q; joined says q's rows name columns alias.col.
@@ -2160,6 +2177,49 @@ func databaseNames(ctx context.Context, b tds.Backend) ([]string, error) {
 		return d.Databases(ctx)
 	}
 	return nil, nil
+}
+
+// readOnlyDatabases is the databases a backend keeps read-only, by lower-cased name; nil for a backend that names none.
+func readOnlyDatabases(ctx context.Context, b tds.Backend) (map[string]bool, error) {
+	r, ok := b.(tds.ReadOnlyDatabaser)
+	if !ok {
+		return nil, nil
+	}
+	names, err := r.ReadOnlyDatabases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[strings.ToLower(n)] = true
+	}
+	return set, nil
+}
+
+// databaseModes answers whether a database is read-only and whether the backend has it, for DATABASEPROPERTYEX; nil for a backend that does not say which of its databases are read-only, which leaves the answer to the function's own table.
+func databaseModes(ctx context.Context, b tds.Backend) func(string) (bool, bool) {
+	if _, ok := b.(tds.ReadOnlyDatabaser); !ok {
+		return nil
+	}
+	dbs, err := databaseNames(ctx, b)
+	if err != nil {
+		return func(string) (bool, bool) { return false, false }
+	}
+	ro, err := readOnlyDatabases(ctx, b)
+	if err != nil {
+		return func(string) (bool, bool) { return false, false }
+	}
+	return func(name string) (bool, bool) {
+		if isSystemDB(name) {
+			return false, true
+		}
+		for _, d := range dbs {
+			if strings.EqualFold(d, name) {
+				return ro[strings.ToLower(d)], true
+			}
+		}
+		return false, false
+	}
 }
 
 func introspectSchemaUncached(ctx context.Context, b tds.Backend, q *tds.Query) (catalog.Schema, []string, error) {

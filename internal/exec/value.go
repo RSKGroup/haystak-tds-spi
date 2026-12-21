@@ -857,12 +857,32 @@ func evalFunc(name string, a []any, env *Env) any {
 	if name == "OBJECT_ID" && env != nil && env.ObjectID != nil {
 		return objectIDOf(a, env.ObjectID)
 	}
+	if name == "DATABASEPROPERTYEX" && env != nil && env.DBReadOnly != nil && len(a) >= 2 {
+		return databasePropertyOf(a, env.DBReadOnly)
+	}
 	// Everything else (string / numeric / date / logical / catalog scalars) lives in its family file
 	// under catalog/funcs and resolves through the registry — see that package's *.go.
 	if v, ok := functions.Eval(name, a); ok {
 		return v
 	}
 	return nil
+}
+
+// databasePropertyOf is DATABASEPROPERTYEX(database, property) for a backend that says which of its databases are read-only: NULL for a NULL database and for a database the backend does not have, the Updateability of a database that is there, and the function's own answer for any other property.
+func databasePropertyOf(a []any, mode func(string) (bool, bool)) any {
+	name, _ := a[0].(string)
+	readOnly, ok := mode(strings.TrimRight(name, " "))
+	if !ok {
+		return nil
+	}
+	if prop, _ := a[1].(string); strings.EqualFold(strings.TrimRight(prop, " "), "Updateability") {
+		if readOnly {
+			return "READ_ONLY"
+		}
+		return "READ_WRITE"
+	}
+	v, _ := functions.Eval("DATABASEPROPERTYEX", a)
+	return v
 }
 
 // objectIDOf is OBJECT_ID(name [, type]): NULL for a NULL argument, a name that names no object and a type the object is not.

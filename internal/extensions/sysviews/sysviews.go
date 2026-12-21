@@ -27,9 +27,9 @@ var dbCreateDate = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 type viewBuilder func() ([]catalog.Column, [][]any)
 
 // viewBuilders is the sys.* dispatch table; its keys are the wired set SupportedViews reports.
-func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, vc ViewColumns) map[string]viewBuilder {
+func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, readOnly map[string]bool, p tds.Principal, sess []tds.SessionInfo, vc ViewColumns) map[string]viewBuilder {
 	return map[string]viewBuilder{
-		"databases":                           func() ([]catalog.Column, [][]any) { return databasesRows(dbs) },
+		"databases":                           func() ([]catalog.Column, [][]any) { return databasesRows(dbs, readOnly) },
 		"configurations":                      configurationsRows,
 		"schemas":                             schemasRows,
 		"tables":                              func() ([]catalog.Column, [][]any) { return tablesRows(schema) },
@@ -112,7 +112,7 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 
 // SupportedViews returns every wired sys.* view name, lower-cased and sorted.
 func SupportedViews() []string {
-	builders := viewBuilders(catalog.Schema{}, nil, nil, tds.Principal{}, nil, nil)
+	builders := viewBuilders(catalog.Schema{}, nil, nil, nil, tds.Principal{}, nil, nil)
 	names := make([]string, 0, len(builders))
 	for name := range builders {
 		names = append(names, name)
@@ -137,10 +137,15 @@ type ViewColumns func(name string) []catalog.Column
 
 // ResolveViews is ResolveWith whose sys.columns and sys.all_columns list the columns vc answers for each stored view.
 func ResolveViews(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query, base *exec.Env, vc ViewColumns) (tds.Rows, bool, error) {
+	return ResolveModes(schema, rts, dbs, nil, p, sess, spid, q, base, vc)
+}
+
+// ResolveModes is ResolveViews whose sys.databases reports the databases named in readOnly (lower-cased) as read-only.
+func ResolveModes(schema catalog.Schema, rts []*tds.Routine, dbs []string, readOnly map[string]bool, p tds.Principal, sess []tds.SessionInfo, spid int, q *tds.Query, base *exec.Env, vc ViewColumns) (tds.Rows, bool, error) {
 	if !strings.EqualFold(q.Schema, "sys") {
 		return nil, false, nil
 	}
-	build, ok := viewBuilders(schema, rts, dbs, p, sess, vc)[strings.ToLower(q.Table)]
+	build, ok := viewBuilders(schema, rts, dbs, readOnly, p, sess, vc)[strings.ToLower(q.Table)]
 	if !ok {
 		return nil, true, fmt.Errorf("sysviews: sys.%s not supported", q.Table)
 	}
@@ -153,12 +158,13 @@ func ResolveViews(schema catalog.Schema, rts []*tds.Routine, dbs []string, p tds
 	env.DBUserID = func(name string) (int64, bool) { return PrincipalID(p, name) }
 	if base != nil {
 		env.Sub, env.SubType, env.ObjectID = base.Sub, base.SubType, base.ObjectID
+		env.DBReadOnly = base.DBReadOnly
 	}
 	r, err := exec.ApplyWith(cols, data, q, env)
 	return r, true, err
 }
 
-func databasesRows(dbs []string) ([]catalog.Column, [][]any) {
+func databasesRows(dbs []string, readOnly map[string]bool) ([]catalog.Column, [][]any) {
 	cols := []catalog.Column{
 		sname("name"), int32c("database_id"), nint32c("source_database_id"), tinyc("state"), sname("state_desc"),
 		bitc("is_read_only"), sname("collation_name"), tinyc("compatibility_level"),
@@ -170,7 +176,7 @@ func databasesRows(dbs []string) ([]catalog.Column, [][]any) {
 	}
 	mk := func(name string, id int64) []any {
 		return []any{name, id, nil, int64(0), "ONLINE",
-			false, "SQL_Latin1_General_CP1_CI_AS", int64(160),
+			readOnly[strings.ToLower(name)], "SQL_Latin1_General_CP1_CI_AS", int64(160),
 			int64(0), int64(1), int64(0),
 			false, false,
 			false, false, false, false,

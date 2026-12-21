@@ -730,13 +730,21 @@ func spHelpdb(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, boo
 	if err != nil {
 		return nil, true, err
 	}
+	ro, err := readOnlyDatabases(ctx, b)
+	if err != nil {
+		return nil, true, err
+	}
 	cols := []catalog.Column{
 		sn("name"), str32("db_size"), sn("owner"), in16("dbid"), nstr("created"), nstr("status"), in16("compatibility_level"),
 	}
 	id := int64(0)
 	row := func(name string) []any {
 		id++
-		return []any{name, "       16.00 MB", "sa", id, nil, "Status=ONLINE", int64(160)}
+		mode := "READ_WRITE"
+		if ro[strings.ToLower(name)] {
+			mode = "READ_ONLY"
+		}
+		return []any{name, "       16.00 MB", "sa", id, nil, "Status=ONLINE, Updateability=" + mode, int64(160)}
 	}
 	data := [][]any{row("master"), row("tempdb"), row("model"), row("msdb")}
 	for _, db := range dbs {
