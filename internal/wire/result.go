@@ -197,7 +197,39 @@ func colMetadata(cols []catalog.Column) []byte {
 	return out
 }
 
+// fixedType is the TDS type SQL Server sends a NOT NULL float, real, money, smallmoney, datetime or smalldatetime as, with the bytes of a value: a client reads the nullable form of these with a flag that says NOT NULL as a fixed one, and Microsoft.Data.SqlClient ends the connection at the first row; 0 for any other type.
+func fixedType(t types.Type) (code byte, width int) {
+	if !t.NonNull {
+		return 0, 0
+	}
+	switch t.Kind {
+	case types.Float64:
+		if strings.EqualFold(t.Name, "real") {
+			return typeREAL, 4
+		}
+		return typeFLOAT, 8
+	case types.Decimal:
+		switch moneyWidth(t) {
+		case 8:
+			return typeMONEY, 8
+		case 4:
+			return typeSMALLMONEY, 4
+		}
+	case types.Time:
+		switch shape, _ := timeShapeOf(t); shape {
+		case shapeDatetime:
+			return typeDATETIME, 8
+		case shapeSmalldatetime:
+			return typeSMALLDATETIME, 4
+		}
+	}
+	return 0, 0
+}
+
 func typeInfo(t types.Type) []byte {
+	if code, _ := fixedType(t); code != 0 {
+		return []byte{code}
+	}
 	switch t.Kind {
 	case types.Int64:
 		return []byte{typeINTN, 8}
@@ -261,6 +293,13 @@ func nvarcharIsMax(t types.Type) bool {
 }
 
 func encodeValue(t types.Type, v any) []byte {
+	if code, width := fixedType(t); code != 0 {
+		t.NonNull = false
+		if b := encodeValue(t, v); len(b) == width+1 {
+			return b[1:]
+		}
+		return make([]byte, width)
+	}
 	switch t.Kind {
 	case types.Int64:
 		return encodeIntN(v, 8)
