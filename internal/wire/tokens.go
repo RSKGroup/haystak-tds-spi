@@ -10,6 +10,12 @@ import (
 )
 
 const (
+	tokenReturnValue  = 0xAC
+	tokenReturnStatus = 0x79
+	cmdExecute        = 224
+)
+
+const (
 	tokenError      = 0xAA
 	tokenInfo       = 0xAB
 	tokenLoginAck   = 0xAD
@@ -91,6 +97,48 @@ func done(status, curCmd uint16, rowCount uint64) []byte {
 	binary.LittleEndian.PutUint16(out[3:5], curCmd)
 	binary.LittleEndian.PutUint64(out[5:13], rowCount)
 	return out
+}
+
+// ReturnStatus is the RETURNSTATUS token, the integer a procedure returns.
+func ReturnStatus(n int32) []byte {
+	return binary.LittleEndian.AppendUint32([]byte{tokenReturnStatus}, uint32(n))
+}
+
+// ReturnIntValue is the RETURNVALUE token of an int output parameter, NULL when v is nil.
+func ReturnIntValue(name string, v *int32) []byte {
+	out := binary.LittleEndian.AppendUint16([]byte{tokenReturnValue}, 0) // ordinal
+	out = append(out, bVarchar(name)...)
+	out = append(out, 0x01)             // the parameter is an output
+	out = append(out, 0, 0, 0, 0, 0, 0) // user type, flags
+	out = append(out, typeINTN, 4)      // type and width
+	if v == nil {
+		return append(out, 0)
+	}
+	out = append(out, 4)
+	return binary.LittleEndian.AppendUint32(out, uint32(*v))
+}
+
+// DoneProc is the DONEPROC token that ends a call of a procedure.
+func DoneProc(status uint16) []byte {
+	out := done(status, cmdExecute, 0)
+	out[0] = tokenDoneProc
+	return out
+}
+
+// InRPCBatch marks the DONEPROC that ends resp as one of an RPC batch that goes on, as SQL Server does for each call but the last.
+func InRPCBatch(resp []byte) []byte {
+	if len(resp) >= 13 && resp[len(resp)-13] == tokenDoneProc {
+		resp[len(resp)-12] |= 0x81
+	}
+	return resp
+}
+
+// EndInProc makes the DONE that ends resp the DONEINPROC of a statement inside a procedure; a response that does not end with a DONE is as it was.
+func EndInProc(resp []byte) []byte {
+	if len(resp) >= 13 && resp[len(resp)-13] == tokenDone {
+		resp[len(resp)-13] = tokenDoneInProc
+	}
+	return resp
 }
 
 // EmptyDone is a standalone DONE(final) response for a command with no result set.

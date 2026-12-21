@@ -12,11 +12,11 @@ import (
 // A parameter of sp_executesql is replaced by its value as a variable of a batch is, and in an ORDER BY list the value is written between the markers the lexer reads.
 func TestAnExecuteSQLParameterIsExpandedLikeAVariable(t *testing.T) {
 	o, c := batch.VarOpen, batch.VarClose
-	named := []rpcParam{{name: "@p1", val: int64(1)}, {name: "@p10", val: "x'y"}}
-	unnamed := []rpcParam{{val: int64(7)}, {val: nil}}
+	named := []RPCParam{{Name: "@p1", Value: int64(1)}, {Name: "@p10", Value: "x'y"}}
+	unnamed := []RPCParam{{Value: int64(7)}, {Value: nil}}
 	for _, k := range []struct {
 		name, stmt, decls string
-		values            []rpcParam
+		values            []RPCParam
 		want              string
 	}{
 		{"a value in an ORDER BY list", "SELECT id FROM W ORDER BY @p1 + 1", "@p1 int", named[:1], "SELECT id FROM W ORDER BY " + o + "1" + c + " + 1"},
@@ -26,7 +26,7 @@ func TestAnExecuteSQLParameterIsExpandedLikeAVariable(t *testing.T) {
 		{"a name in a string", "SELECT '@p1', @p1", "@p1 int", named[:1], "SELECT '@p1', 1"},
 		{"names from the declaration", "SELECT @a, @b", "@a int, @b int", unnamed, "SELECT 7, NULL"},
 		{"a name the call does not give", "SELECT @zz", "@p1 int", named[:1], "SELECT @zz"},
-		{"a name written without its at sign", "SELECT @p1", "@p1 int", []rpcParam{{name: "p1", val: int64(3)}}, "SELECT 3"},
+		{"a name written without its at sign", "SELECT @p1", "@p1 int", []RPCParam{{Name: "p1", Value: int64(3)}}, "SELECT 3"},
 	} {
 		if got := expandParams(k.stmt, k.decls, k.values); got != k.want {
 			t.Errorf("%s\n  got  %q\n  want %q", k.name, got, k.want)

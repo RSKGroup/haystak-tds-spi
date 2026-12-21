@@ -15,14 +15,43 @@ import (
 
 const procIDExecuteSQL = 10
 
-type rpcParam struct {
-	name string
-	val  any
+// RPC procedure ids a request names instead of a procedure name.
+const (
+	ProcPrepare   = 11
+	ProcExecute   = 12
+	ProcPrepExec  = 13
+	ProcUnprepare = 15
+)
+
+// specialProcs are the names of the procedure ids a request can send in place of a name.
+var specialProcs = map[uint16]string{1: "sp_cursor", 2: "sp_cursoropen", 3: "sp_cursorprepare", 4: "sp_cursorexecute", 5: "sp_cursorprepexec", 6: "sp_cursorunprepare", 7: "sp_cursorfetch", 8: "sp_cursoroption", 9: "sp_cursorclose", 10: "sp_executesql", 11: "sp_prepare", 12: "sp_execute", 13: "sp_prepexec", 14: "sp_prepexecrpc", 15: "sp_unprepare"}
+
+// RPCParam is one parameter of an RPC request: its name, its value (nil for NULL) and whether the client wants it back as an output.
+type RPCParam struct {
+	Name   string
+	Value  any
+	Output bool
 }
 
-// DecodeRPC parses an RPC request and, for sp_executesql, returns the parameter-expanded SQL
-// (values substituted as literals). Returns ok=false for any RPC form we don't expand.
-func DecodeRPC(payload []byte) (string, bool) {
+// RPCCall is a decoded RPC request: the procedure it names, by id or by name, and its parameters; Err says why the parameters stop where they do.
+type RPCCall struct {
+	ProcID uint16
+	Proc   string
+	Params []RPCParam
+	Err    string
+}
+
+// ParseRPC reads the first call of an RPC request; ok is false when the header does not read.
+func ParseRPC(payload []byte) (call RPCCall, ok bool) {
+	calls, ok := ParseRPCs(payload)
+	if !ok {
+		return call, false
+	}
+	return calls[0], true
+}
+
+// ParseRPCs reads every call of an RPC request: a driver sends the calls of a batch in one message, each after a flag byte (0x80 or 0xFF).
+func ParseRPCs(payload []byte) (calls []RPCCall, ok bool) {
 	body := payload
 	if len(payload) >= 4 {
 		total := int(binary.LittleEndian.Uint32(payload[0:4]))
@@ -31,55 +60,90 @@ func DecodeRPC(payload []byte) (string, bool) {
 		}
 	}
 	r := &cur{b: body}
+	for {
+		call, ok := r.call()
+		if !ok {
+			return calls, len(calls) > 0
+		}
+		calls = append(calls, call)
+		if call.Err != "" || r.remaining() == 0 {
+			return calls, true
+		}
+		r.pos++ // the flag byte that comes before the next call
+	}
+}
+
+func isBatchFlag(b byte) bool { return b == 0x80 || b == 0xFF }
+
+// call reads one call: the procedure, the option flags and the parameters up to the end of the message or the flag of the next call.
+func (r *cur) call() (call RPCCall, ok bool) {
 	nameLen, ok := r.u16()
 	if !ok {
-		return "", false
+		return call, false
 	}
-	proc := ""
 	if nameLen == 0xFFFF {
 		pid, ok := r.u16()
 		if !ok {
-			return "", false
+			return call, false
 		}
-		if pid == procIDExecuteSQL {
-			proc = "sp_executesql"
+		call.ProcID, call.Proc = pid, specialProcs[pid]
+		if call.Proc == "" {
+			call.Proc = fmt.Sprintf("procedure %d", pid)
 		}
 	} else {
-		proc = r.ucs2n(int(nameLen))
+		call.Proc = r.ucs2n(int(nameLen))
 	}
-	if proc == "" {
-		return "", false
+	if call.Proc == "" {
+		return call, false
 	}
 	if _, ok := r.u16(); !ok { // OptionFlags
-		return "", false
+		return call, false
 	}
-	var params []rpcParam
-	for r.remaining() > 0 {
-		p, ok := r.param()
-		if !ok {
+	for r.remaining() > 0 && !isBatchFlag(r.b[r.pos]) {
+		p, why := r.param(len(call.Params) + 1)
+		if why != "" {
+			call.Err = why
 			break
 		}
-		params = append(params, p)
+		call.Params = append(call.Params, p)
 	}
-	if strings.EqualFold(proc, "sp_executesql") {
-		if len(params) == 0 {
+	return call, true
+}
+
+// DecodeRPC parses an RPC request and, for sp_executesql, returns the parameter-expanded SQL
+// (values substituted as literals). Returns ok=false for any RPC form we don't expand.
+func DecodeRPC(payload []byte) (string, bool) {
+	call, ok := ParseRPC(payload)
+	if !ok {
+		return "", false
+	}
+	return call.SQL()
+}
+
+// SQL is the batch the engine runs for an sp_executesql call, with its values written into the statement, or for a call of a procedure by name the EXEC of it; ok is false for a call of neither kind.
+func (c RPCCall) SQL() (string, bool) {
+	if c.ProcID != 0 && c.ProcID != procIDExecuteSQL {
+		return "", false
+	}
+	if c.ProcID == procIDExecuteSQL || strings.EqualFold(c.Proc, "sp_executesql") {
+		if len(c.Params) == 0 {
 			return "", false
 		}
-		stmt, _ := params[0].val.(string)
+		stmt, _ := c.Params[0].Value.(string)
 		if stmt == "" {
 			return "", false
 		}
 		decls := ""
-		if len(params) >= 2 {
-			decls, _ = params[1].val.(string)
+		if len(c.Params) >= 2 {
+			decls, _ = c.Params[1].Value.(string)
 		}
-		return expandParams(stmt, decls, params[2:]), true
+		return expandParams(stmt, decls, c.Params[2:]), true
 	}
-	return rebuildExec(proc, params), true
+	return rebuildExec(c.Proc, c.Params), true
 }
 
 // rebuildExec turns a named-proc RPC into the equivalent `EXEC proc args` batch for the engine.
-func rebuildExec(proc string, params []rpcParam) string {
+func rebuildExec(proc string, params []RPCParam) string {
 	var sb strings.Builder
 	sb.WriteString("EXEC ")
 	sb.WriteString(proc)
@@ -89,11 +153,11 @@ func rebuildExec(proc string, params []rpcParam) string {
 		} else {
 			sb.WriteString(", ")
 		}
-		if p.name != "" {
-			sb.WriteString(p.name)
+		if p.Name != "" {
+			sb.WriteString(p.Name)
 			sb.WriteString(" = ")
 		}
-		sb.WriteString(sqlLiteral(p.val))
+		sb.WriteString(sqlLiteral(p.Value))
 	}
 	return sb.String()
 }
@@ -140,20 +204,26 @@ func (c *cur) ucs2n(chars int) string {
 	return ucs2(b)
 }
 
-func (c *cur) param() (rpcParam, bool) {
+// param reads one parameter, the nth of its request; a non-empty reason says why it cannot be read.
+func (c *cur) param(n int) (RPCParam, string) {
 	nlen, ok := c.byte()
 	if !ok {
-		return rpcParam{}, false
+		return RPCParam{}, "the request ends inside a parameter"
 	}
 	name := c.ucs2n(int(nlen))
-	if _, ok := c.byte(); !ok { // status flags
-		return rpcParam{}, false
+	status, ok := c.byte()
+	if !ok {
+		return RPCParam{}, "the request ends inside a parameter"
+	}
+	tok := byte(0)
+	if c.pos < len(c.b) {
+		tok = c.b[c.pos]
 	}
 	val, ok := c.typeValue()
 	if !ok {
-		return rpcParam{}, false
+		return RPCParam{}, fmt.Sprintf("Parameter %d (\"%s\"): Data type 0x%02X is not supported or its value does not read.", n, name, tok)
 	}
-	return rpcParam{name: name, val: val}, true
+	return RPCParam{Name: name, Value: val, Output: status&1 != 0}, ""
 }
 
 // typeValue reads a TYPE_INFO + value, returning a Go value (nil for NULL).
@@ -192,7 +262,7 @@ func (c *cur) typeValue() (any, bool) {
 			return float64(math.Float32frombits(binary.LittleEndian.Uint32(raw))), true
 		}
 		return nil, true
-	case typeNVARCHAR:
+	case typeNVARCHAR, typeNCHAR:
 		maxlen, ok := c.u16()
 		if !ok {
 			return nil, false
@@ -238,7 +308,8 @@ func (c *cur) typeValue() (any, bool) {
 		}
 		return string(raw), true
 	}
-	return nil, false
+	v, known, ok := c.moreValue(tok)
+	return v, known && ok
 }
 
 func (c *cur) u32() (uint32, bool) {
@@ -260,6 +331,9 @@ func (c *cur) varInt() (any, bool) {
 	}
 	if raw == nil {
 		return nil, true
+	}
+	if len(raw) == 1 {
+		return int64(raw[0]), true // a one-byte integer is a tinyint, which has no sign
 	}
 	return leInt(raw), true
 }
@@ -315,28 +389,88 @@ func leInt(b []byte) int64 {
 	return int64(u)
 }
 
-func expandParams(stmt, decls string, values []rpcParam) string {
+func expandParams(stmt, decls string, values []RPCParam) string {
+	vars, _, _ := bindVars(decls, values)
+	return batch.Substitute(stmt, vars)
+}
+
+// bindVars gives each value the declared parameter it is for, by its name or by its place; given is the names that got a value and extra says a value had no parameter to go to.
+func bindVars(decls string, values []RPCParam) (vars map[string]string, given map[string]bool, extra bool) {
 	names := declaredNames(decls)
-	vars := map[string]string{}
+	vars, given = map[string]string{}, map[string]bool{}
 	for i, p := range values {
-		key := p.name
+		key := p.Name
 		if key == "" && i < len(names) {
 			key = names[i]
 		}
-		if key != "" {
-			vars[strings.ToLower(strings.TrimPrefix(key, "@"))] = sqlLiteral(p.val)
+		if key == "" {
+			extra = true
+			continue
+		}
+		key = strings.ToLower(strings.TrimPrefix(key, "@"))
+		vars[key] = sqlLiteral(p.Value)
+		given[key] = true
+	}
+	return vars, given, extra
+}
+
+// BindParams writes values into stmt for the parameters decls declares; missing is the first declared parameter that has no value and no default, and extra says a value had no parameter to go to.
+func BindParams(stmt, decls string, values []RPCParam) (sql, missing string, extra bool) {
+	vars, given, extra := bindVars(decls, values)
+	for _, d := range declaredParams(decls) {
+		if !given[strings.ToLower(strings.TrimPrefix(d.name, "@"))] && !d.hasDefault {
+			missing = d.name
+			break
 		}
 	}
-	return batch.Substitute(stmt, vars)
+	return batch.Substitute(stmt, vars), missing, extra
+}
+
+// NullValues is one NULL for each parameter decls declares, to read the columns of a statement before it has values.
+func NullValues(decls string) []RPCParam {
+	var out []RPCParam
+	for _, n := range declaredNames(decls) {
+		out = append(out, RPCParam{Name: n})
+	}
+	return out
+}
+
+type declParam struct {
+	name       string
+	hasDefault bool
+}
+
+// declaredParams reads the names of a parameter list such as "@a int, @b numeric(10,2) = 5", and which of them have a default.
+func declaredParams(decls string) []declParam {
+	var out []declParam
+	depth, start := 0, 0
+	add := func(part string) {
+		fields := strings.Fields(strings.TrimSpace(part))
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "@") {
+			out = append(out, declParam{name: fields[0], hasDefault: strings.Contains(part, "=")})
+		}
+	}
+	for i, r := range decls {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				add(decls[start:i])
+				start = i + 1
+			}
+		}
+	}
+	add(decls[start:])
+	return out
 }
 
 func declaredNames(decls string) []string {
 	var names []string
-	for _, part := range strings.Split(decls, ",") {
-		fields := strings.Fields(strings.TrimSpace(part))
-		if len(fields) > 0 && strings.HasPrefix(fields[0], "@") {
-			names = append(names, fields[0])
-		}
+	for _, d := range declaredParams(decls) {
+		names = append(names, d.name)
 	}
 	return names
 }
@@ -347,6 +481,8 @@ func sqlLiteral(v any) string {
 		return "NULL"
 	case string:
 		return "'" + strings.ReplaceAll(x, "'", "''") + "'"
+	case sqlLit:
+		return string(x)
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:

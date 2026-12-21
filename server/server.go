@@ -259,6 +259,7 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 	sess.ShareTempGlobals(s.tempTables())
 	sess.StreamRows()
 	defer sess.Close()
+	prep := newPrepared()
 	for {
 		msg, err := wire.ReadMessage(conn)
 		if err != nil {
@@ -267,14 +268,14 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 			}
 			return
 		}
-		if !s.handleMessage(conn, sess, ctx, info, seeAll, msg) {
+		if !s.handleMessage(conn, sess, prep, ctx, info, seeAll, msg) {
 			return
 		}
 	}
 }
 
 // handleMessage processes one client message (false ⇒ close the connection); a panic is recovered and returned as a SQL error.
-func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.Context, info tds.SessionInfo, seeAll bool, msg wire.Message) (keepGoing bool) {
+func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, prep *prepared, ctx context.Context, info tds.SessionInfo, seeAll bool, msg wire.Message) (keepGoing bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.logf("PANIC handling message: %v\n%s", r, debug.Stack())
@@ -286,6 +287,7 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	answer := func(p []byte) []byte { return p }
 	if msg.Reset && (msg.Type == wire.PacketSQLBatch || msg.Type == wire.PacketRPC) {
 		sess.Reset()
+		prep.reset()
 		answer = func(p []byte) []byte { return append(wire.EnvChangeResetAck(), p...) } // the token that says the reset was done leads the answer
 	}
 	var sql string
@@ -293,10 +295,18 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 	case wire.PacketSQLBatch:
 		sql = wire.DecodeSQLBatch(msg.Payload)
 	case wire.PacketRPC:
-		expanded, ok := wire.DecodeRPC(msg.Payload)
+		calls, ok := wire.ParseRPCs(msg.Payload)
 		if !ok {
 			s.logf("rpc decode declined: %s", wire.RPCDiag(msg.Payload))
-			return s.send(conn, answer(wire.EmptyDone())) == nil
+			return s.send(conn, answer(procRefused("The incoming tabular data stream (TDS) remote procedure call (RPC) protocol stream is incorrect."))) == nil
+		}
+		if len(calls) > 1 || calls[0].Err != "" || preparedProc(calls[0]) {
+			return s.send(conn, answer(s.rpcCalls(ctx, sess, prep, info, seeAll, calls))) == nil
+		}
+		expanded, ok := calls[0].SQL()
+		if !ok {
+			s.logf("rpc declined: %s", wire.RPCDiag(msg.Payload))
+			return s.send(conn, answer(procRefused(notSupportedRPC(calls[0])))) == nil
 		}
 		sql = expanded
 	case wire.PacketAttention:
@@ -308,12 +318,7 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 		return true
 	}
 	s.logf("stmt: %q", sql)
-	visible := s.registry().snapshot()
-	if !seeAll {
-		visible = ownSession(info, visible)
-	}
-	qctx := tds.WithSessions(ctx, visible)
-	results, envDB, err := sess.ExecBatch(qctx, sql)
+	results, envDB, err := s.execBatch(ctx, sess, info, seeAll, sql)
 	if err != nil {
 		s.logf("query error: %v", err)
 	}
@@ -324,6 +329,15 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, ctx context.
 		return true
 	}
 	return s.send(conn, answer(resp)) == nil
+}
+
+// execBatch runs one batch for a client, which sees the sessions of its own login or all of them as the host allows.
+func (s *Server) execBatch(ctx context.Context, sess *engine.Session, info tds.SessionInfo, seeAll bool, sql string) ([]engine.Result, string, error) {
+	visible := s.registry().snapshot()
+	if !seeAll {
+		visible = ownSession(info, visible)
+	}
+	return sess.ExecBatch(tds.WithSessions(ctx, visible), sql)
 }
 
 // transactionResponse answers a transaction manager request, which a driver sends in place of a batch to begin, commit or roll back a transaction or to save a point in it.
@@ -378,66 +392,81 @@ func buildResponse(results []engine.Result, envDB string) ([]byte, error) {
 
 // buildBatchResponse is buildResponse for a batch an error ended: it follows the result sets before it, and the error of a statement the batch went on after takes its place among them; a set that fails as it is read comes back as the error with the bytes before it.
 func buildBatchResponse(results []engine.Result, envDB string, final error) ([]byte, error) {
+	return buildTokens(results, envDB, final, false)
+}
+
+// buildProcResponse is buildBatchResponse for the statement inside a procedure a client calls by RPC: each statement ends in DONEINPROC, and the DONEPROC that ends the call follows.
+func buildProcResponse(results []engine.Result, envDB string, final error) ([]byte, error) {
+	return buildTokens(results, envDB, final, true)
+}
+
+func buildTokens(results []engine.Result, envDB string, final error, inProc bool) ([]byte, error) {
 	var out []byte
 	if envDB != "" {
 		out = wire.EnvChangeDatabase(envDB)
 	}
 	if len(results) == 0 && final == nil {
+		if inProc {
+			return out, nil
+		}
 		return append(out, wire.EmptyDone()...), nil
 	}
 	endsInMessage := false
 	for i, r := range results {
-		more := i < len(results)-1 || final != nil
+		more := i < len(results)-1 || final != nil || inProc
 		endsInMessage = r.Info != nil && r.Info.Command == 0
+		start := len(out)
+		endsInDone := true
 		if r.Info != nil {
 			out = append(out, wire.BuildInfo(wire.InfoToken{Number: uint32(r.Info.Number), Msg: r.Info.Message, Class: r.Info.Class, State: r.Info.State})...)
 			if r.Info.Command != 0 { // a PRINT or a RAISERROR is a statement of its own, which its DONE closes
 				out = append(out, wire.DoneCommand(r.Info.Command, more)...)
+			} else {
+				endsInDone = false
 			}
-			continue
-		}
-		if r.Err != nil {
+		} else if r.Err != nil {
 			out = append(out, wire.BuildErrorsMore(errorTokens(r.Err), more)...)
-			continue
-		}
-		if r.Tx != nil {
+		} else if r.Tx != nil {
 			out = append(out, txEnvChange(*r.Tx)...)
 			out = append(out, wire.DoneCommand(txCommand(r.Tx.Kind), more)...)
-			continue
-		}
-		if r.Rows == nil {
+		} else if r.Rows == nil {
 			n := uint64(0)
 			if r.Affected > 0 {
 				n = uint64(r.Affected)
 			}
 			out = append(out, wire.DoneRows(n, more)...)
-			continue
-		}
-		cols := r.Rows.Columns()
-		var data [][]any
-		for r.Rows.Next() {
-			v, err := r.Rows.Values()
-			if err != nil {
-				r.Rows.Close()
-				return out, err
+		} else {
+			cols := r.Rows.Columns()
+			var data [][]any
+			for r.Rows.Next() {
+				v, err := r.Rows.Values()
+				if err != nil {
+					r.Rows.Close()
+					return out, err
+				}
+				data = append(data, v)
 			}
-			data = append(data, v)
+			err := r.Rows.Err()
+			r.Rows.Close()
+			if err != nil && exec.IsAfterRows(err) {
+				out = append(out, rolledBefore(wire.BuildRowsThenErrorsMore(cols, data, errorTokens(err), more), r.Rolled)...)
+			} else if err != nil {
+				return out, engine.MarkRolledBack(err, r.Rolled)
+			} else {
+				out = append(out, wire.BuildResultSetCount(cols, data, more, !r.NoCount)...)
+			}
 		}
-		err := r.Rows.Err()
-		r.Rows.Close()
-		if err != nil && exec.IsAfterRows(err) {
-			out = append(out, rolledBefore(wire.BuildRowsThenErrorsMore(cols, data, errorTokens(err), more), r.Rolled)...)
-			continue
+		if inProc && endsInDone {
+			wire.EndInProc(out[start:])
 		}
-		if err != nil {
-			return out, engine.MarkRolledBack(err, r.Rolled)
-		}
-		out = append(out, wire.BuildResultSetCount(cols, data, more, !r.NoCount)...)
 	}
 	if final != nil {
+		if inProc {
+			return append(out, wire.EndInProc(rolledBefore(wire.BuildErrorsMore(errorTokens(final), true), engine.RolledBack(final)))...), nil
+		}
 		return append(out, errorResponse(final)...), nil
 	}
-	if endsInMessage {
+	if endsInMessage && !inProc {
 		out = append(out, wire.EmptyDone()...) // the DONE that closes the batch follows a message
 	}
 	return out, nil
@@ -493,7 +522,12 @@ func errorToken(err error) wire.ErrorToken {
 	msg := err.Error()
 	if errors.As(err, &numbered) && numbered.SQLNumber() > 0 {
 		class, state := sqlerr.ClassState(err, numbered.SQLNumber(), msg)
-		return wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: msg, Class: class, State: state}
+		tok := wire.ErrorToken{Number: uint32(numbered.SQLNumber()), Msg: msg, Class: class, State: state}
+		var named interface{ SQLProc() string }
+		if errors.As(err, &named) {
+			tok.Proc = named.SQLProc()
+		}
+		return tok
 	}
 	return wire.ErrorToken{Msg: msg}
 }

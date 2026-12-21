@@ -106,6 +106,7 @@ type ErrorToken struct {
 	Msg    string
 	Class  uint8
 	State  uint8
+	Proc   string
 }
 
 // BuildRowsThenErrors is a result set whose rows SQL Server sent before it raised the errors: COLMETADATA, the ROWs, an ERROR token for each error, and a DONE(error) that counts the rows.
@@ -139,8 +140,8 @@ func BuildErrorsMore(errs []ErrorToken, more bool) []byte {
 		data = append(data, class)
 		data = append(data, usVarchar(e.Msg)...)
 		data = append(data, bVarchar("haystak")...) // server name
-		data = append(data, bVarchar("")...)        // proc name
-		data = append(data, 0, 0, 0, 0)             // line number
+		data = append(data, bVarchar(e.Proc)...)
+		data = append(data, 0, 0, 0, 0) // line number
 		out = append(out, mkToken(tokenError, data)...)
 	}
 	return append(out, done(doneStatus(more)|0x0002, 0, 0)...)
