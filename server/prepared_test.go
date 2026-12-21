@@ -110,7 +110,7 @@ func procTokens(t *testing.T, p []byte) []string {
 					at += 2
 				case 0x6A, 0x6C:
 					at += 3
-				case 0x28:
+				case 0x28, 0x30, 0x32, 0x34, 0x38, 0x7F:
 				default:
 					t.Fatalf("column type %#x in the answer", kind)
 				}
@@ -137,6 +137,13 @@ func procTokens(t *testing.T, p []byte) []string {
 						vals = append(vals, fmt.Sprint(v))
 					}
 					at += 1 + n
+				case 0x30, 0x32, 0x34, 0x38, 0x7F:
+					var v int64
+					for i := fixedWidthOfType[kind] - 1; i >= 0; i-- {
+						v = v<<8 | int64(p[at+i])
+					}
+					vals = append(vals, fmt.Sprint(v))
+					at += fixedWidthOfType[kind]
 				case 0xE7:
 					n := int(binary.LittleEndian.Uint16(p[at:]))
 					if n == 0xFFFF {

@@ -84,17 +84,24 @@ func decodeAnswer(p []byte) (acked bool, number uint32, value int64, rows int) {
 		return acked, 0, 0, 0
 	}
 	at := 3 + 4 + 2 + 2 // the token, the count, the user type, the flags, the type and its width
+	fixed := fixedWidthOfType[p[3+4+2]]
+	if fixed != 0 {
+		at-- // a fixed type has no width after it
+	}
 	at += 1 + 2*int(p[at])
 	for ; at < len(p) && p[at] == 0xD1; rows++ {
-		n := int(p[at+1])
+		start, n := at+2, int(p[at+1])
+		if fixed != 0 {
+			start, n = at+1, fixed
+		}
 		var v int64
 		for i := n - 1; i >= 0; i-- {
-			v = v<<8 | int64(p[at+2+i])
+			v = v<<8 | int64(p[start+i])
 		}
 		if rows == 0 {
 			value = v
 		}
-		at += 2 + n
+		at = start + n
 	}
 	return acked, 0, value, rows
 }
