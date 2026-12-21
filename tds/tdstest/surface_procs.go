@@ -18,6 +18,8 @@ var procCases = []Case{
 	{Element: "proc:sp_fkeys", SQL: "EXEC sp_fkeys @fktable_name = 'zzz_surface_none'", Check: checks(wantCols("FKTABLE_NAME", "PKTABLE_NAME", "FK_NAME"), exactRows(0))},
 	{Element: "proc:sp_statistics", SQL: "EXEC sp_statistics 'zzz_surface_none'", Check: checks(wantCols("TABLE_NAME", "INDEX_NAME", "COLUMN_NAME"), exactRows(0))},
 	{Element: "proc:sp_special_columns", SQL: "EXEC sp_special_columns 'zzz_surface_none'", Check: checks(wantCols("COLUMN_NAME", "DATA_TYPE"), exactRows(0))},
+	{Element: "proc:sp_statistics_100", SQL: "EXEC sp_statistics_100 'zzz_surface_none'", Check: checks(wantCols("TABLE_NAME", "INDEX_NAME", "COLUMN_NAME"), exactRows(0))},
+	{Element: "proc:sp_special_columns_100", SQL: "EXEC sp_special_columns_100 'zzz_surface_none'", Check: checks(wantCols("COLUMN_NAME", "DATA_TYPE"), exactRows(0))},
 	{Element: "proc:sp_stored_procedures", SQL: "EXEC sp_stored_procedures", Check: wantCols("PROCEDURE_NAME", "PROCEDURE_TYPE")},
 	{Element: "proc:sp_sproc_columns", SQL: "EXEC sp_sproc_columns 'zzz_surface_none'", Check: checks(wantCols("PROCEDURE_NAME", "COLUMN_NAME"), exactRows(0))},
 	{Element: "proc:sp_helpindex", SQL: "EXEC sp_helpindex 'zzz_surface_none'", Check: checks(wantCols("index_name", "index_keys"), exactRows(0))},

@@ -63,10 +63,12 @@ func init() {
 	procDispatch["sp_helpconstraint"] = spHelpconstraint
 	procDispatch["sp_columns"] = spColumns
 	procDispatch["sp_statistics"] = spStatistics
+	procDispatch["sp_statistics_100"] = spStatistics100
 	procDispatch["sp_columns_90"] = spColumns90
 	procDispatch["sp_columns_100"] = spColumns100
 	procDispatch["sp_describe_first_result_set"] = spDescribeFirstResultSet
 	procDispatch["sp_special_columns"] = spSpecialColumns
+	procDispatch["sp_special_columns_100"] = spSpecialColumns100
 	procDispatch["sp_databases"] = spDatabases
 	procDispatch["sp_stored_procedures"] = spStoredProcedures
 	procDispatch["sp_sproc_columns"] = spSprocColumns

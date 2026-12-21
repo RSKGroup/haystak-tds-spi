@@ -231,7 +231,7 @@ func runOdbcCases(t *testing.T, cases []discoveryCase) {
 	for _, c := range cases {
 		var rows [][]any
 		rs, err := engine.Query(ctx, b, c.sql)
-		if err == nil {
+		if err == nil && rs != nil {
 			for rs.Next() {
 				v, verr := rs.Values()
 				if verr != nil {

@@ -15,7 +15,10 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-var sigStatistics = procSig{name: "sp_statistics", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@index_name", "@is_unique", "@accuracy"}, required: "@table_name"}
+var (
+	sigStatistics    = procSig{name: "sp_statistics", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@index_name", "@is_unique", "@accuracy"}, required: "@table_name"}
+	sigStatistics100 = procSig{name: "sp_statistics_100", params: sigStatistics.params, required: "@table_name"}
+)
 
 // firstUpper is the first character of a text, in upper case, or "" for an empty one.
 func firstUpper(s string) string {
@@ -27,7 +30,16 @@ func firstUpper(s string) string {
 
 // spStatistics is the getIndexInfo backing proc: a row for the table with its row and page counts, then a row per column of each index, the unique ones first.
 func spStatistics(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	a, err := bindProcArgs(sigStatistics, args)
+	return statisticsProc(ctx, b, args, sigStatistics)
+}
+
+// spStatistics100 is sp_statistics_100, which answers what sp_statistics answers and names itself in its errors.
+func spStatistics100(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
+	return statisticsProc(ctx, b, args, sigStatistics100)
+}
+
+func statisticsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig) (tds.Rows, bool, error) {
+	a, err := bindProcArgs(sig, args)
 	if err != nil {
 		return nil, true, err
 	}
