@@ -76,13 +76,13 @@ func ParseRPCs(payload []byte) (calls []RPCCall, ok bool) {
 func isBatchFlag(b byte) bool { return b == 0x80 || b == 0xFF }
 
 // call reads one call: the procedure, the option flags and the parameters up to the end of the message or the flag of the next call.
-func (r *cur) call() (call RPCCall, ok bool) {
-	nameLen, ok := r.u16()
+func (c *cur) call() (call RPCCall, ok bool) {
+	nameLen, ok := c.u16()
 	if !ok {
 		return call, false
 	}
 	if nameLen == 0xFFFF {
-		pid, ok := r.u16()
+		pid, ok := c.u16()
 		if !ok {
 			return call, false
 		}
@@ -91,16 +91,16 @@ func (r *cur) call() (call RPCCall, ok bool) {
 			call.Proc = fmt.Sprintf("procedure %d", pid)
 		}
 	} else {
-		call.Proc = r.ucs2n(int(nameLen))
+		call.Proc = c.ucs2n(int(nameLen))
 	}
 	if call.Proc == "" {
 		return call, false
 	}
-	if _, ok := r.u16(); !ok { // OptionFlags
+	if _, ok := c.u16(); !ok { // OptionFlags
 		return call, false
 	}
-	for r.remaining() > 0 && !isBatchFlag(r.b[r.pos]) {
-		p, why := r.param(len(call.Params) + 1)
+	for c.remaining() > 0 && !isBatchFlag(c.b[c.pos]) {
+		p, why := c.param(len(call.Params) + 1)
 		if why != "" {
 			call.Err = why
 			break

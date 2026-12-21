@@ -236,7 +236,7 @@ func (s *Server) prepare(ctx context.Context, sess *engine.Session, prep *prepar
 		results, envDB, err = s.execBatch(ctx, sess, info, seeAll, sql)
 	case len(call.Params) > 3 && optionsReturnMetadata(call.Params[3]):
 		if _, _, err = s.execBatch(ctx, sess, info, seeAll, "SET FMTONLY ON"); err == nil {
-			defer s.execBatch(ctx, sess, info, seeAll, "SET FMTONLY OFF")
+			defer func() { _, _, _ = s.execBatch(ctx, sess, info, seeAll, "SET FMTONLY OFF") }()
 			cols, _, _ := wire.BindParams(text, decls, wire.NullValues(decls))
 			results, envDB, err = s.execBatch(ctx, sess, info, seeAll, cols)
 		}

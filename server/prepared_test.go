@@ -277,7 +277,7 @@ func TestAPrepareWithTheMetadataOptionAnswersTheColumnsAndNoRow(t *testing.T) {
 // The errors of a prepared call are the ones SQL Server answers, with its numbers, states and texts: a missing value (8178), too many values (8144), a missing statement (214), the parameters of the call left out (201) and a statement that does not compile (its error, then 8180 and no handle).
 func TestAPreparedCallThatFailsAnswersWhatSQLServerAnswers(t *testing.T) {
 	c := prepSession(t)
-	missing := fmt.Sprintf("ERROR 8178 state 1 proc \"\": The parameterized query '(@p int)select @p as x' expects the parameter '@p', which was not supplied.")
+	missing := "ERROR 8178 state 1 proc \"\": The parameterized query '(@p int)select @p as x' expects the parameter '@p', which was not supplied."
 	check(t, "a value left out", sendRPC(t, c, 13, false, pIntNull("", true), pNVar("", "@p int"), pNVar("", "select @p as x")),
 		[]string{missing, "RETURNSTATUS 8178", `RETURNVALUE "" NULL`, "DONEPROC 0x0002 rows 0"})
 	check(t, "sp_execute with a value left out", append(sendRPC(t, c, 11, false, pIntNull("", true), pNVar("", "@p int"), pNVar("", "select @p as x"), pInt("", 0)), sendRPC(t, c, 12, false, pInt("", 1))...),
