@@ -14,6 +14,7 @@ import (
 func tokenKinds(t *testing.T, p []byte) []string {
 	t.Helper()
 	var out []string
+	fixed := 0 // the bytes of a value of the column, where it is a fixed type
 	for len(p) > 0 {
 		switch p[0] {
 		case 0xAA, 0xAB, 0xE3:
@@ -28,10 +29,18 @@ func tokenKinds(t *testing.T, p []byte) []string {
 			p = p[13:]
 		case 0x81:
 			out = append(out, "COLMETADATA")
-			p = p[3+4+2+2+1+2*int(p[3+4+2+2]):]
+			typeLen := 2
+			if fixed = fixedWidthOfType[p[3+4+2]]; fixed != 0 {
+				typeLen = 1
+			}
+			p = p[3+4+2+typeLen+1+2*int(p[3+4+2+typeLen]):]
 		case 0xD1:
 			out = append(out, "ROW")
-			p = p[2+int(p[1]):]
+			if fixed != 0 {
+				p = p[1+fixed:]
+			} else {
+				p = p[2+int(p[1]):]
+			}
 		default:
 			t.Fatalf("token %#x in the response", p[0])
 		}
