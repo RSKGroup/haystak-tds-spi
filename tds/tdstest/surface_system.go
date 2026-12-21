@@ -7,6 +7,8 @@ package tdstest
 var systemCases = []Case{
 	{Element: "func:SERVERPROPERTY", Name: "SERVERPROPERTY/Edition", SQL: "SELECT SERVERPROPERTY('Edition')", Want: []any{"Developer Edition (64-bit)"}},
 	{Element: "func:SERVERPROPERTY", Name: "SERVERPROPERTY/ProductVersion", SQL: "SELECT SERVERPROPERTY('ProductVersion')", Want: []any{"16.0.1000.6"}},
+	{Element: "func:ASSEMBLYPROPERTY", Name: "ASSEMBLYPROPERTY/the system assembly", SQL: "SELECT ASSEMBLYPROPERTY('Microsoft.SqlServer.Types', 'VersionMajor'), ASSEMBLYPROPERTY('microsoft.sqlserver.types ', 'SimpleName'), ASSEMBLYPROPERTY('Microsoft.SqlServer.Types', 'CultureInfo')", Want: []any{16, "Microsoft.SqlServer.Types", P(isNull)}},
+	{Element: "func:ASSEMBLYPROPERTY", Name: "ASSEMBLYPROPERTY/an assembly or a property it does not know is NULL", SQL: "SELECT ASSEMBLYPROPERTY('nope', 'VersionMajor'), ASSEMBLYPROPERTY('Microsoft.SqlServer.Types', 'nope'), ASSEMBLYPROPERTY(NULL, 'VersionMajor')", Want: []any{P(isNull), P(isNull), P(isNull)}},
 	{Element: "func:DATABASEPROPERTYEX", Name: "DATABASEPROPERTYEX/Status", SQL: "SELECT DATABASEPROPERTYEX('master','Status')", Want: []any{"ONLINE"}},
 	{Element: "func:DATABASEPROPERTYEX", Name: "DATABASEPROPERTYEX/Updateability", SQL: "SELECT DATABASEPROPERTYEX('master','Updateability')", Want: []any{"READ_WRITE"}},
 	{Element: "func:DATABASEPROPERTYEX", Name: "DATABASEPROPERTYEX/Recovery", SQL: "SELECT DATABASEPROPERTYEX('master','Recovery')", Want: []any{"SIMPLE"}},

@@ -601,7 +601,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 	}
 
 	if strings.EqualFold(q.Schema, "sys") && len(q.Joins) == 0 {
-		if q.Database == "" && !strings.EqualFold(q.Table, "databases") {
+		if q.Database == "" && !isDatabaseList(q.Table) {
 			q.Database = currentDB(ctx)
 		}
 		var schema catalog.Schema
@@ -609,7 +609,7 @@ func runBlock(ctx context.Context, b tds.Backend, q *tds.Query) (tds.Rows, error
 		var ro map[string]bool
 		var rts []*tds.Routine
 		switch {
-		case strings.EqualFold(q.Table, "databases"): // needs only db names, never per-db structure
+		case isDatabaseList(q.Table): // needs only db names, never per-db structure
 			var err error
 			if dbs, err = databaseNames(ctx, b); err != nil {
 				return nil, err
@@ -2177,6 +2177,11 @@ func databaseNames(ctx context.Context, b tds.Backend) ([]string, error) {
 		return d.Databases(ctx)
 	}
 	return nil, nil
+}
+
+// isDatabaseList is whether the sys view of the name lists the databases, which needs their names and modes and no structure.
+func isDatabaseList(table string) bool {
+	return strings.EqualFold(table, "databases") || strings.EqualFold(table, "sysdatabases")
 }
 
 // readOnlyDatabases is the databases a backend keeps read-only, by lower-cased name; nil for a backend that names none.

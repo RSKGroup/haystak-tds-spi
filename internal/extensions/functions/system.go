@@ -16,6 +16,7 @@ func init() {
 	register("FULLTEXTSERVICEPROPERTY", func([]any) any { return int64(0) })
 	register("DATABASEPROPERTYEX", func(a []any) any { return databaseProperty(argStr(a, 1)) })
 	register("NEWID", func([]any) any { return newID() })
+	register("ASSEMBLYPROPERTY", func(a []any) any { return assemblyProperty(a) })
 	// no identity tracking: NULL outside scope. The ERROR_* family is env-resolved (it reads the caught
 	// error from the request context inside a CATCH block) -- see internal/exec/value.go.
 	register("SCOPE_IDENTITY", nilFn)
@@ -155,6 +156,40 @@ func databaseProperty(name string) any {
 		"ISNULLCONCAT", "ISNUMERICROUNDABORTENABLED", "ISQUOTEDIDENTIFIERSENABLED",
 		"ISRECURSIVETRIGGERSENABLED":
 		return int64(0)
+	}
+	return nil
+}
+
+const (
+	// AssemblyName is the one assembly SQL Server keeps in every database, the one that holds hierarchyid, geometry and geography.
+	AssemblyName = "Microsoft.SqlServer.Types"
+	// AssemblyCLRName is the name the catalog gives that assembly to the CLR.
+	AssemblyCLRName = "microsoft.sqlserver.types, version=16.0.0.0, culture=neutral, publickeytoken=89845dcd8080cc91, processorarchitecture=msil"
+)
+
+// assemblyProperty answers ASSEMBLYPROPERTY(assembly, property) for the system assembly; the assembly and the property are read in any case with the spaces after them ignored, and a name or a property it does not know, and a NULL, give NULL.
+func assemblyProperty(a []any) any {
+	if len(a) != 2 {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimRight(toStr(a[0]), " "), AssemblyName) {
+		return nil
+	}
+	switch strings.ToUpper(strings.TrimRight(toStr(a[1]), " ")) {
+	case "VERSIONMAJOR":
+		return int64(16)
+	case "VERSIONMINOR", "VERSIONBUILD", "VERSIONREVISION":
+		return int64(0)
+	case "PUBLICKEY":
+		return []byte{0x89, 0x84, 0x5d, 0xcd, 0x80, 0x80, 0xcc, 0x91}
+	case "CLRNAME":
+		return AssemblyCLRName
+	case "SIMPLENAME":
+		return AssemblyName
+	case "ARCHITECTURE":
+		return "msil"
+	case "MVID":
+		return "DB3C8DDE-5516-4782-8DC2-D90FD30E7EEB"
 	}
 	return nil
 }

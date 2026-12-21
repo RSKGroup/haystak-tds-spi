@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/functions"
 	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -691,4 +693,58 @@ func sysusersRows(p tds.Principal) ([]catalog.Column, [][]any) {
 		})
 	}
 	return cols, rows
+}
+
+// sysdatabasesRows is sys.sysdatabases: the databases as SQL Server 2000 listed them, a read-only database with the two status bits SQL Server sets for it.
+func sysdatabasesRows(dbs []string, readOnly map[string]bool) ([]catalog.Column, [][]any) {
+	cols := []catalog.Column{
+		lsysname("name", false), lcol("dbid", types.Int16, true), lbytes("sid", 85, false, true), lcol("mode", types.Int16, true),
+		lcol("status", types.Int32, true), lcol("status2", types.Int32, true), ldatetime("crdate", false), ldatetime("reserved", true),
+		lcol("category", types.Int32, true), lcol("cmptlevel", types.Int8, false), ltext("filename", 260, true), lcol("version", types.Int16, true),
+	}
+	system := map[string][2]int64{"master": {65544, 1090520064}, "tempdb": {65544, 1090520064}, "model": {65536, 1090519040}, "msdb": {65544, 1627390976}}
+	var rows [][]any
+	for _, d := range listedDatabases(dbs) {
+		status, status2 := int64(65536), int64(1627389952)
+		file := d.name + ".mdf"
+		if s, ok := system[d.name]; ok {
+			status, status2 = s[0], s[1]
+		}
+		if d.name == "msdb" {
+			file = "MSDBData.mdf"
+		}
+		if readOnly[strings.ToLower(d.name)] {
+			status |= 1073742848
+		}
+		rows = append(rows, []any{d.name, d.id, []byte{1}, int64(0), status, status2, dbCreateDate, time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), int64(0), int64(160), file, int64(957)})
+	}
+	return cols, rows
+}
+
+// assembliesRows is sys.assemblies: the one assembly every database holds.
+func assembliesRows() ([]catalog.Column, [][]any) {
+	cols := []catalog.Column{
+		lsysname("name", false), lcol("principal_id", types.Int32, true), lcol("assembly_id", types.Int32, false), ltext("clr_name", 4000, true),
+		lcol("permission_set", types.Int8, true), ltext("permission_set_desc", 60, true), lcol("is_visible", types.Bool, false),
+		ldatetime("create_date", false), ldatetime("modify_date", false), lcol("is_user_defined", types.Bool, true),
+	}
+	return cols, [][]any{{functions.AssemblyName, int64(4), int64(1), functions.AssemblyCLRName, int64(3), "UNSAFE_ACCESS", true, dbCreateDate, dbCreateDate, false}}
+}
+
+// assemblyTypesRows is sys.assembly_types: the three types that assembly holds.
+func assemblyTypesRows() ([]catalog.Column, [][]any) {
+	cols := []catalog.Column{
+		lsysname("name", false), lcol("system_type_id", types.Int8, false), lcol("user_type_id", types.Int32, false), lcol("schema_id", types.Int32, false),
+		lcol("principal_id", types.Int32, true), lcol("max_length", types.Int16, false), lcol("precision", types.Int8, false), lcol("scale", types.Int8, false),
+		lsysname("collation_name", true), lcol("is_nullable", types.Bool, true), lcol("is_user_defined", types.Bool, false), lcol("is_assembly_type", types.Bool, false),
+		lcol("default_object_id", types.Int32, false), lcol("rule_object_id", types.Int32, false), lcol("assembly_id", types.Int32, false),
+		lsysname("assembly_class", true), lcol("is_binary_ordered", types.Bool, true), lcol("is_fixed_length", types.Bool, true),
+		ltext("prog_id", 40, true), ltext("assembly_qualified_name", 4000, true), lcol("is_table_type", types.Bool, false),
+	}
+	row := func(name, class string, id, maxLen int64, binaryOrdered bool) []any {
+		class = functions.AssemblyName + "." + class
+		return []any{name, int64(240), id, int64(4), nil, maxLen, int64(0), int64(0), nil, true, false, true, int64(0), int64(0), int64(1),
+			class, binaryOrdered, false, nil, class + ", " + functions.AssemblyName + ", Version=11.0.0.0, Culture=neutral, PublicKeyToken=89845dcd8080cc91", false}
+	}
+	return cols, [][]any{row("hierarchyid", "SqlHierarchyId", 128, 892, true), row("geometry", "SqlGeometry", 129, -1, false), row("geography", "SqlGeography", 130, -1, false)}
 }

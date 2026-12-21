@@ -1273,6 +1273,8 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 			return types.Type{Kind: types.String, MaxLen: 300, Name: "nvarchar"}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
 			return types.Type{Kind: types.Int32}
+		case "ASSEMBLYPROPERTY":
+			return assemblyPropertyType(ve.Args)
 		case "SERVERPROPERTY":
 			if serverPropertyArg(ve.Args) == "ISFULLTEXTINSTALLED" {
 				return types.Type{Kind: types.Bool} // SMO reads Database.IsFullTextEnabled as bit
@@ -1613,6 +1615,22 @@ func serverPropertyArg(args []*tds.ValueExpr) string {
 		return ""
 	}
 	return strings.ToUpper(strings.TrimRight(s, " "))
+}
+
+// assemblyPropertyType is the type of ASSEMBLYPROPERTY for the property a call names: the version parts are int, the key varbinary, the module version id a uniqueidentifier and the rest nvarchar; a property that is not a literal is read at run time and has no such type.
+func assemblyPropertyType(args []*tds.ValueExpr) types.Type {
+	if len(args) == 2 && args[1].Kind == tds.ValLit {
+		s, _ := args[1].Lit.(string)
+		switch strings.ToUpper(strings.TrimRight(s, " ")) {
+		case "VERSIONMAJOR", "VERSIONMINOR", "VERSIONBUILD", "VERSIONREVISION":
+			return types.Type{Kind: types.Int32}
+		case "PUBLICKEY":
+			return binaryOf("varbinary", maxBinary)
+		case "MVID":
+			return types.Type{Kind: types.UUID}
+		}
+	}
+	return nationalText255
 }
 
 // serverPropertyInt says whether the property a call names is one the registry answers as a number, so the column is an int where SQL Server's sql_variant holds one; a name that is not a literal is read at run time and has no such type.

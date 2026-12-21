@@ -31,6 +31,7 @@ var funcRules = map[string]funcRule{
 	"APP_NAME":                {0x0001, callError{}, callError{174, "The app_name function requires 0 argument(s)."}},
 	"ASCII":                   {0x0002, callError{174, "The ascii function requires 1 argument(s)."}, callError{174, "The ascii function requires 1 argument(s)."}},
 	"ASIN":                    {0x0002, callError{174, "The asin function requires 1 argument(s)."}, callError{174, "The asin function requires 1 argument(s)."}},
+	"ASSEMBLYPROPERTY":        {0x0004, callError{174, "The assemblyproperty function requires 2 argument(s)."}, callError{174, "The assemblyproperty function requires 2 argument(s)."}},
 	"ATAN":                    {0x0002, callError{174, "The atan function requires 1 argument(s)."}, callError{174, "The atan function requires 1 argument(s)."}},
 	"ATN2":                    {0x0004, callError{174, "The atn2 function requires 2 argument(s)."}, callError{174, "The atn2 function requires 2 argument(s)."}},
 	"AVG":                     {0x0002, callError{174, "The AVG function requires 1 argument(s)."}, callError{174, "The AVG function requires 1 argument(s)."}},
@@ -218,7 +219,7 @@ var funcRules = map[string]funcRule{
 var knownFuncs = func() map[string]bool {
 	m := map[string]bool{}
 	for _, n := range strings.Fields(`
-		ABS ACOS ADD ALL ALTER ANY APPLOCK_MODE APPLOCK_TEST APPROX_COUNT_DISTINCT APP_NAME ASCII ASIN ATAN ATN2
+		ABS ACOS ADD ALL ALTER ANY APPLOCK_MODE APPLOCK_TEST APPROX_COUNT_DISTINCT APP_NAME ASCII ASIN ASSEMBLYPROPERTY ATAN ATN2
 		AVG BETWEEN BINARY_CHECKSUM BIT_COUNT CASE CAST CEILING CERTENCODED CHAR CHARINDEX CHECKSUM CHECKSUM_AGG
 		CHOOSE COALESCE COLLATE COLLATIONPROPERTY COLUMNPROPERTY COL_LENGTH COL_NAME COMPRESS CONCAT CONCAT_WS
 		CONNECTIONPROPERTY CONTEXT_INFO CONVERT COS COT COUNT COUNT_BIG CREATE CROSS CUME_DIST CURRENT CURRENT_DATE

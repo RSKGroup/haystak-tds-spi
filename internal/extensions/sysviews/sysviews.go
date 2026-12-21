@@ -67,6 +67,9 @@ func viewBuilders(schema catalog.Schema, rts []*tds.Routine, dbs []string, readO
 		"server_principals":                   func() ([]catalog.Column, [][]any) { return serverPrincipalsRows(p) },
 		"database_role_members":               func() ([]catalog.Column, [][]any) { return databaseRoleMembersRows(p) },
 		"sysusers":                            func() ([]catalog.Column, [][]any) { return sysusersRows(p) },
+		"sysdatabases":                        func() ([]catalog.Column, [][]any) { return sysdatabasesRows(dbs, readOnly) },
+		"assemblies":                          assembliesRows,
+		"assembly_types":                      assemblyTypesRows,
 		"sysindexes":                          func() ([]catalog.Column, [][]any) { return sysindexesRows(schema) },
 		"database_permissions":                databasePermissionsRows,
 		"server_permissions":                  serverPermissionsRows,
@@ -183,14 +186,29 @@ func databasesRows(dbs []string, readOnly map[string]bool) ([]catalog.Column, []
 			int64(0), false, dbCreateDate,
 			nil}
 	}
-	if len(dbs) == 0 { // single-database backend: keep reporting the default catalog
-		dbs = []string{dbName}
-	}
-	rows := [][]any{mk("master", 1), mk("tempdb", 2), mk("model", 3), mk("msdb", 4)}
-	for _, db := range dbs {
-		rows = append(rows, mk(db, functions.DBIDForList(db, dbs)))
+	rows := make([][]any, 0, len(dbs)+4)
+	for _, d := range listedDatabases(dbs) {
+		rows = append(rows, mk(d.name, d.id))
 	}
 	return cols, rows
+}
+
+// listedDatabase is a database the catalog views list, with its id.
+type listedDatabase struct {
+	name string
+	id   int64
+}
+
+// listedDatabases are the four system databases and then the backend's own, a single-database backend reporting the default catalog.
+func listedDatabases(dbs []string) []listedDatabase {
+	if len(dbs) == 0 {
+		dbs = []string{dbName}
+	}
+	out := []listedDatabase{{"master", 1}, {"tempdb", 2}, {"model", 3}, {"msdb", 4}}
+	for _, db := range dbs {
+		out = append(out, listedDatabase{db, functions.DBIDForList(db, dbs)})
+	}
+	return out
 }
 
 func schemasRows() ([]catalog.Column, [][]any) {
