@@ -2333,6 +2333,9 @@ func probe(sql, db string, spid int, rd probeReaders) (tds.Rows, bool, error) {
 	case time.Time:
 		t = types.Type{Kind: types.Time}
 	}
+	if e == "@@VERSION" {
+		t = types.Type{Kind: types.String, MaxLen: 300, Name: "nvarchar"}
+	}
 	rs, err := scalarRows(name, t, val)
 	return rs, true, err
 }

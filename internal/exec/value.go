@@ -1269,6 +1269,8 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 			return nationalText255
 		case "DATALEN":
 			return types.Type{Kind: types.Int64}
+		case "@@VERSION":
+			return types.Type{Kind: types.String, MaxLen: 300, Name: "nvarchar"}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
 			return types.Type{Kind: types.Int32}
 		case "SERVERPROPERTY":

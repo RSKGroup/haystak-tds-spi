@@ -56,6 +56,14 @@ func newID() string {
 // productVersion is the version the gateway answers as ProductVersion (SQL Server 2022 RTM); the major version, the minor version and the build are read from it, so the four answers cannot differ.
 const productVersion = "16.0.1000.6"
 
+const (
+	productLevel   = "RTM"
+	productEdition = "Developer Edition (64-bit)"
+)
+
+// serverBanner is the text of @@VERSION in the layout SQL Server gives it (product, level, version, build date, copyright, edition and host); the version, the level and the edition are the ones SERVERPROPERTY answers.
+const serverBanner = "Microsoft SQL Server 2022 (" + productLevel + ") - " + productVersion + " (X64) \n\tOct  8 2022 05:58:25 \n\tCopyright (C) 2022 Microsoft Corporation\n\t" + productEdition + " on Windows 10.0 <X64>"
+
 // serverProperty answers SERVERPROPERTY(name) with the values native GUIs read on connect. The name is read in any case and with the spaces after it ignored, as SQL Server reads it; a name it does not know (and no name) is NULL, as it is there, and so is the name of the default instance. The properties that name a thing the gateway does not have (the default data, log and backup paths, a Filestream share, a license count, a build type, an update level) are NULL too.
 func serverProperty(name string) any {
 	switch strings.ToUpper(strings.TrimRight(name, " ")) {
@@ -68,9 +76,9 @@ func serverProperty(name string) any {
 	case "PRODUCTBUILD":
 		return strings.Split(productVersion, ".")[2]
 	case "PRODUCTLEVEL":
-		return "RTM"
+		return productLevel
 	case "EDITION":
-		return "Developer Edition (64-bit)"
+		return productEdition
 	case "EDITIONID":
 		return int64(-2117995310) // the id of the Developer edition
 	case "ENGINEEDITION":
