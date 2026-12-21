@@ -69,6 +69,9 @@ func init() {
 	procDispatch["sp_describe_first_result_set"] = spDescribeFirstResultSet
 	procDispatch["sp_special_columns"] = spSpecialColumns
 	procDispatch["sp_special_columns_100"] = spSpecialColumns100
+	procDispatch["sp_columns_managed"] = spColumnsManaged
+	procDispatch["sp_indexes_managed"] = spIndexesManaged
+	procDispatch["sp_indexcolumns_managed"] = spIndexColumnsManaged
 	procDispatch["sp_databases"] = spDatabases
 	procDispatch["sp_stored_procedures"] = spStoredProcedures
 	procDispatch["sp_sproc_columns"] = spSprocColumns

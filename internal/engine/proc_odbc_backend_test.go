@@ -179,6 +179,12 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 		{Name: "tix", Columns: []catalog.Column{intCol("id", false), varcharCol("a", 10), varcharCol("b", 10)}, Indexes: []catalog.Index{
 			{Name: "IX_zz", Columns: []string{"a"}}, {Name: "IX_aa", Columns: []string{"b"}},
 		}},
+		{Name: "ub", Columns: []catalog.Column{intCol("id", false), varcharCol("k", 5)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
+			{Name: "PK_ub", Columns: []string{"id"}, Primary: true, Clustered: true}, {Name: "IX_u", Columns: []string{"k"}},
+		}},
+		{Name: "ua", Columns: []catalog.Column{intCol("id", false), intCol("v", true)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
+			{Name: "PK_ua", Columns: []string{"id"}, Primary: true, Clustered: true}, {Name: "IX_u", Columns: []string{"v"}},
+		}},
 	}
 	for i := range tables {
 		if err := b.CreateTable(ctx, &tables[i]); err != nil {

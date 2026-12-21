@@ -1,0 +1,711 @@
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'sa', NULL
+testdb|dbo|IX_sa_nm|testdb|dbo|sa|IX_sa_nm|NONCLUSTERED ; testdb|dbo|PK_sa|testdb|dbo|sa|PK_sa|CLUSTERED ; testdb|dbo|UQ_sa_nm|testdb|dbo|sa|UQ_sa_nm|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'sa', NULL, NULL
+testdb|dbo|IX_sa_nm|testdb|dbo|sa|nm|1|167|IX_sa_nm ; testdb|dbo|PK_sa|testdb|dbo|sa|id|1|56|PK_sa ; testdb|dbo|UQ_sa_nm|testdb|dbo|sa|nm|1|167|UQ_sa_nm
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sb', NULL, 0
+testdb|dbo|sb|a|1|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sb|b|2|NULL|YES|varchar|20|20|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'sb', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'sb', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sc', NULL, 0
+testdb|dbo|sc|a|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|b|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|c|3|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'sc', NULL
+testdb|dbo|PK_sc|testdb|dbo|sc|PK_sc|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'sc', NULL, NULL
+testdb|dbo|PK_sc|testdb|dbo|sc|a|1|56|PK_sc ; testdb|dbo|PK_sc|testdb|dbo|sc|b|2|56|PK_sc
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, 0
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'sd', NULL
+testdb|dbo|PK_sd|testdb|dbo|sd|PK_sd|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'sd', NULL, NULL
+testdb|dbo|PK_sd|testdb|dbo|sd|id|1|56|PK_sd
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'se', NULL, 0
+testdb|dbo|se|a|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|se|b|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'se', NULL
+testdb|dbo|CX_se|testdb|dbo|se|CX_se|CLUSTERED ; testdb|dbo|PK_se|testdb|dbo|se|PK_se|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'se', NULL, NULL
+testdb|dbo|CX_se|testdb|dbo|se|b|1|56|CX_se ; testdb|dbo|PK_se|testdb|dbo|se|a|1|56|PK_se
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tsv', NULL, 0
+testdb|dbo|tsv|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsv|ver|2|NULL|NO|timestamp|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsv|nm|3|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tsv', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsv', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tsk', NULL, 0
+testdb|dbo|tsk|c_int|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_big|2|NULL|NO|bigint|NULL|NULL|19|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_small|3|NULL|NO|smallint|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_tiny|4|NULL|NO|tinyint|NULL|NULL|3|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_bit|5|NULL|NO|bit|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_real|6|NULL|NO|real|NULL|NULL|24|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_f53|7|NULL|NO|float|NULL|NULL|53|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_mon|8|NULL|NO|money|NULL|NULL|19|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_smon|9|NULL|NO|smallmoney|NULL|NULL|10|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_sdt|10|NULL|NO|smalldatetime|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dt|11|NULL|NO|datetime|NULL|NULL|NULL|NULL|NULL|3|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_date|12|NULL|NO|date|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_time|13|NULL|NO|time|NULL|NULL|NULL|NULL|NULL|5|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dt2|14|NULL|NO|datetime2|NULL|NULL|NULL|NULL|NULL|1|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dtoff|15|NULL|NO|datetimeoffset|NULL|NULL|NULL|NULL|NULL|2|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dec|16|NULL|NO|decimal|NULL|NULL|10|10|3|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_num|17|NULL|NO|numeric|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_uid|18|NULL|NO|uniqueidentifier|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_char|19|NULL|NO|char|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk|c_nchar|20|NULL|NO|nchar|7|14|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_vc|21|NULL|NO|varchar|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk|c_nvc|22|NULL|NO|nvarchar|9|18|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_bin|23|NULL|NO|binary|4|4|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_vbin|24|NULL|NO|varbinary|9|9|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_sn|25|NULL|NO|nvarchar|128|256|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_ts|26|NULL|NO|timestamp|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tsk', NULL
+testdb|dbo|PK_tsk|testdb|dbo|tsk|PK_tsk|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, NULL
+testdb|dbo|PK_tsk|testdb|dbo|tsk|c_big|2|127|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_bin|23|173|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_bit|5|104|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_char|19|175|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_date|12|40|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_dec|16|106|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_dt|11|61|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_dt2|14|42|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_dtoff|15|43|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_f53|7|62|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_int|1|56|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_mon|8|60|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_nchar|20|239|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_num|17|108|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_nvc|22|231|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_real|6|59|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_sdt|10|58|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_small|3|52|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_smon|9|122|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_sn|25|231|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_time|13|41|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_tiny|4|48|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_uid|18|36|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_vbin|24|165|PK_tsk ; testdb|dbo|PK_tsk|testdb|dbo|tsk|c_vc|21|167|PK_tsk
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tsk2', NULL, 0
+testdb|dbo|tsk2|c_int|1|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_big|2|NULL|YES|bigint|NULL|NULL|19|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_small|3|NULL|YES|smallint|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_tiny|4|NULL|YES|tinyint|NULL|NULL|3|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_bit|5|NULL|YES|bit|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_real|6|NULL|YES|real|NULL|NULL|24|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_f53|7|NULL|YES|float|NULL|NULL|53|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_mon|8|NULL|YES|money|NULL|NULL|19|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_smon|9|NULL|YES|smallmoney|NULL|NULL|10|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_sdt|10|NULL|YES|smalldatetime|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_dt|11|NULL|YES|datetime|NULL|NULL|NULL|NULL|NULL|3|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_date|12|NULL|YES|date|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_time|13|NULL|YES|time|NULL|NULL|NULL|NULL|NULL|5|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_dt2|14|NULL|YES|datetime2|NULL|NULL|NULL|NULL|NULL|1|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_dtoff|15|NULL|YES|datetimeoffset|NULL|NULL|NULL|NULL|NULL|2|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_dec|16|NULL|YES|decimal|NULL|NULL|10|10|3|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_num|17|NULL|YES|numeric|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_uid|18|NULL|YES|uniqueidentifier|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_char|19|NULL|YES|char|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk2|c_nchar|20|NULL|YES|nchar|7|14|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk2|c_vc|21|NULL|YES|varchar|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk2|c_nvc|22|NULL|YES|nvarchar|9|18|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk2|c_bin|23|NULL|YES|binary|4|4|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_vbin|24|NULL|YES|varbinary|9|9|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk2|c_sn|25|NULL|YES|nvarchar|128|256|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tsk2', NULL
+testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|UQ_tsk2|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk2', NULL, NULL
+testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_big|2|127|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_bin|23|173|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_bit|5|104|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_char|19|175|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_date|12|40|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_dec|16|106|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_dt|11|61|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_dt2|14|42|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_dtoff|15|43|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_f53|7|62|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_int|1|56|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_mon|8|60|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_nchar|20|239|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_num|17|108|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_nvc|22|231|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_real|6|59|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_sdt|10|58|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_small|3|52|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_smon|9|122|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_sn|25|231|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_time|13|41|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_tiny|4|48|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_uid|18|36|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_vbin|24|165|UQ_tsk2 ; testdb|dbo|UQ_tsk2|testdb|dbo|tsk2|c_vc|21|167|UQ_tsk2
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tpu', NULL, 0
+testdb|dbo|tpu|a|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tpu|c|3|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tpu|b|2|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tpu|d|4|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tpu', NULL
+testdb|dbo|CX_tpu|testdb|dbo|tpu|CX_tpu|CLUSTERED ; testdb|dbo|IX_tpu_d|testdb|dbo|tpu|IX_tpu_d|NONCLUSTERED ; testdb|dbo|PK_tpu|testdb|dbo|tpu|PK_tpu|NONCLUSTERED ; testdb|dbo|UQ_tpu_c|testdb|dbo|tpu|UQ_tpu_c|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tpu', NULL, NULL
+testdb|dbo|CX_tpu|testdb|dbo|tpu|b|1|56|CX_tpu ; testdb|dbo|IX_tpu_d|testdb|dbo|tpu|d|1|56|IX_tpu_d ; testdb|dbo|PK_tpu|testdb|dbo|tpu|a|1|56|PK_tpu ; testdb|dbo|UQ_tpu_c|testdb|dbo|tpu|c|1|56|UQ_tpu_c
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tpi', NULL, 0
+testdb|dbo|tpi|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tpi|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tpi', NULL
+testdb|dbo|PK_tpi|testdb|dbo|tpi|PK_tpi|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tpi', NULL, NULL
+testdb|dbo|PK_tpi|testdb|dbo|tpi|id|1|56|PK_tpi
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tix', NULL, 0
+testdb|dbo|tix|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tix|a|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tix|b|3|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tix', NULL, NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|b|1|167|IX_aa ; testdb|dbo|IX_zz|testdb|dbo|tix|a|1|167|IX_zz
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tk', NULL, 0
+testdb|dbo|tk|b|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tk|a|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tk', NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|PK_tk|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'ua', NULL, 0
+testdb|dbo|ua|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|ua|v|2|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'ua', NULL
+testdb|dbo|IX_u|testdb|dbo|ua|IX_u|NONCLUSTERED ; testdb|dbo|PK_ua|testdb|dbo|ua|PK_ua|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'ua', NULL, NULL
+testdb|dbo|IX_u|testdb|dbo|ua|v|1|56|IX_u ; testdb|dbo|PK_ua|testdb|dbo|ua|id|1|56|PK_ua
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'ub', NULL, 0
+testdb|dbo|ub|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|ub|k|2|NULL|YES|varchar|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'ub', NULL
+testdb|dbo|IX_u|testdb|dbo|ub|IX_u|NONCLUSTERED ; testdb|dbo|PK_ub|testdb|dbo|ub|PK_ub|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'ub', NULL, NULL
+testdb|dbo|IX_u|testdb|dbo|ub|k|1|167|IX_u ; testdb|dbo|PK_ub|testdb|dbo|ub|id|1|56|PK_ub
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'vs', NULL, 0
+testdb|dbo|vs|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|vs|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'vs', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'vs', NULL, NULL
+
+<<<
+>>> EXEC sp_columns_managed NULL, NULL, N'sa'
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC [sys].[sp_columns_managed] NULL, NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed @Table = N'sa', @Catalog = NULL, @SchemaType = 1
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed @Column = N'nm', @Table = N'sa'
+testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N's[abcd]', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|sb|a|1|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sb|b|2|NULL|YES|varchar|20|20|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|sc|a|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|b|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|c|3|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'SA', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'ts[vk]', NULL, 0
+testdb|dbo|tsk|c_int|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_big|2|NULL|NO|bigint|NULL|NULL|19|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_small|3|NULL|NO|smallint|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_tiny|4|NULL|NO|tinyint|NULL|NULL|3|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_bit|5|NULL|NO|bit|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_real|6|NULL|NO|real|NULL|NULL|24|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_f53|7|NULL|NO|float|NULL|NULL|53|2|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_mon|8|NULL|NO|money|NULL|NULL|19|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_smon|9|NULL|NO|smallmoney|NULL|NULL|10|10|4|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_sdt|10|NULL|NO|smalldatetime|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dt|11|NULL|NO|datetime|NULL|NULL|NULL|NULL|NULL|3|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_date|12|NULL|NO|date|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_time|13|NULL|NO|time|NULL|NULL|NULL|NULL|NULL|5|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dt2|14|NULL|NO|datetime2|NULL|NULL|NULL|NULL|NULL|1|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dtoff|15|NULL|NO|datetimeoffset|NULL|NULL|NULL|NULL|NULL|2|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dec|16|NULL|NO|decimal|NULL|NULL|10|10|3|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_num|17|NULL|NO|numeric|NULL|NULL|5|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_uid|18|NULL|NO|uniqueidentifier|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_char|19|NULL|NO|char|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk|c_nchar|20|NULL|NO|nchar|7|14|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_vc|21|NULL|NO|varchar|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tsk|c_nvc|22|NULL|NO|nvarchar|9|18|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_bin|23|NULL|NO|binary|4|4|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_vbin|24|NULL|NO|varbinary|9|9|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_sn|25|NULL|NO|nvarchar|128|256|NULL|NULL|NULL|NULL|NULL|NULL|UNICODE|NULL|0|0|0 ; testdb|dbo|tsk|c_ts|26|NULL|NO|timestamp|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsv|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsv|ver|2|NULL|NO|timestamp|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsv|nm|3|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N't_x', NULL, 0
+testdb|dbo|tix|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tix|a|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0 ; testdb|dbo|tix|b|3|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'u[ab]', NULL, 0
+testdb|dbo|ua|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|ua|v|2|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|ub|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|ub|k|2|NULL|YES|varchar|5|5|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa ', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N' sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'x%', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'id', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'ID', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'%m', 0
+testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'_d', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'[in]%', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'n%', 0
+testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'x%', 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'id ', 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'', 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', N'%', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sc', N'[a-b]', 0
+testdb|dbo|sc|a|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|b|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sc', N'[^a]', 0
+testdb|dbo|sc|b|2|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sc|c|3|NULL|YES|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'tsk', N'c_d%', 0
+testdb|dbo|tsk|c_dt|11|NULL|NO|datetime|NULL|NULL|NULL|NULL|NULL|3|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_date|12|NULL|NO|date|NULL|NULL|NULL|NULL|NULL|0|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dt2|14|NULL|NO|datetime2|NULL|NULL|NULL|NULL|NULL|1|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dtoff|15|NULL|NO|datetimeoffset|NULL|NULL|NULL|NULL|NULL|2|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|tsk|c_dec|16|NULL|NO|decimal|NULL|NULL|10|10|3|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'testdb', NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'TESTDB', NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'te%', NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'tes_db', NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'%db', NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed N'other', NULL, N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed N'testdb ', NULL, N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed N'', NULL, N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed N'master', NULL, N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'dbo', N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'DBO', N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'd_o', N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'%', N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'sys', N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'dbo ', N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'', N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, N'guest', N'sa', NULL, 0
+
+<<<
+>>> EXEC sys.sp_columns_managed N'testdb', N'dbo', N'sa', N'id', 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 0
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 1
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 2
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 3
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, -1
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'0'
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'1'
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N' 1 '
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'2'
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'x'
+error: 245 Conversion failed when converting the nvarchar value 'x' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'1.5'
+error: 245 Conversion failed when converting the nvarchar value '1.5' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 1.5
+error: 245 Conversion failed when converting the nvarchar value '1.5' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N''
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'1x'
+error: 245 Conversion failed when converting the nvarchar value '1x' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 4000000000
+error: 248 The conversion of the nvarchar value '4000000000' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'4000000000'
+error: 248 The conversion of the nvarchar value '4000000000' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'0x1'
+error: 245 Conversion failed when converting the nvarchar value '0x1' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, N'+1'
+testdb|dbo|sa|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sa|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'+'
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'-'
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'-0'
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'00001'
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'2147483647'
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'2147483648'
+error: 248 The conversion of the nvarchar value '2147483648' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'-2147483648'
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'-2147483649'
+error: 248 The conversion of the nvarchar value '-2147483649' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N' 4000000000 '
+error: 248 The conversion of the nvarchar value ' 4000000000 ' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'1e3'
+error: 245 Conversion failed when converting the nvarchar value '1e3' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'$1'
+error: 245 Conversion failed when converting the nvarchar value '$1' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'1,000'
+error: 245 Conversion failed when converting the nvarchar value '1,000' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N' '
+testdb|dbo|sd|id|1|NULL|NO|int|NULL|NULL|10|10|0|NULL|NULL|NULL|NULL|NULL|0|0|0 ; testdb|dbo|sd|nm|2|NULL|YES|varchar|10|10|NULL|NULL|NULL|NULL|NULL|NULL|iso_1|NULL|0|0|0
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'1 1'
+error: 245 Conversion failed when converting the nvarchar value '1 1' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'1.'
+error: 245 Conversion failed when converting the nvarchar value '1.' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'.0'
+error: 245 Conversion failed when converting the nvarchar value '.0' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'99999999999999999999'
+error: 248 The conversion of the nvarchar value '99999999999999999999' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, 99999999999999999999
+error: 248 The conversion of the nvarchar value '99999999999999999999' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, -2147483649
+error: 248 The conversion of the nvarchar value '-2147483649' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, 2147483648
+error: 248 The conversion of the nvarchar value '2147483648' overflowed an int column.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, -1
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, N'-1'
+
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sd', NULL, 0.5
+error: 245 Conversion failed when converting the nvarchar value '0.5' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'nosuch', NULL, N'x'
+error: 245 Conversion failed when converting the nvarchar value 'x' to data type int.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', NULL, 0, 1
+error: 8144 Procedure or function sp_columns_managed has too many arguments specified.
+<<<
+>>> EXEC sys.sp_columns_managed NULL, NULL, N'sa', @nosuch = 1
+error: 8145 @nosuch is not a parameter for procedure sp_columns_managed.
+<<<
+>>> EXEC sys.sp_columns_managed @Table = N'sa', @Table = N'sb'
+error: 8143 Parameter '@Table' was supplied multiple times.
+<<<
+>>> EXEC sys.sp_columns_managed N'testdb', N'dbo', N'sa', NULL, 0, 1, 2
+error: 8144 Procedure or function sp_columns_managed has too many arguments specified.
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'SA', NULL
+testdb|dbo|IX_sa_nm|testdb|dbo|sa|IX_sa_nm|NONCLUSTERED ; testdb|dbo|PK_sa|testdb|dbo|sa|PK_sa|CLUSTERED ; testdb|dbo|UQ_sa_nm|testdb|dbo|sa|UQ_sa_nm|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'sa ', NULL
+testdb|dbo|IX_sa_nm|testdb|dbo|sa|IX_sa_nm|NONCLUSTERED ; testdb|dbo|PK_sa|testdb|dbo|sa|PK_sa|CLUSTERED ; testdb|dbo|UQ_sa_nm|testdb|dbo|sa|UQ_sa_nm|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N' sa', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N's_', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'%', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'S', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'PK_sa'
+testdb|dbo|PK_sa|testdb|dbo|sa|PK_sa|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'pk_sa'
+testdb|dbo|PK_sa|testdb|dbo|sa|PK_sa|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'IX_%'
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'IX_u'
+testdb|dbo|IX_u|testdb|dbo|ua|IX_u|NONCLUSTERED ; testdb|dbo|IX_u|testdb|dbo|ub|IX_u|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'IX_zz'
+testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'IX_zz '
+testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'IX_AA'
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'CX_se'
+testdb|dbo|CX_se|testdb|dbo|se|CX_se|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'UQ_tpu_c'
+testdb|dbo|UQ_tpu_c|testdb|dbo|tpu|UQ_tpu_c|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'PK_tk'
+testdb|dbo|PK_tk|testdb|dbo|tk|PK_tk|CLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N'nosuch'
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, NULL, N''
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'testdb', NULL, N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed N'TESTDB', NULL, N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed N'te%', NULL, N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'tes_db', NULL, N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'%db', NULL, N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'other', NULL, N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'testdb ', NULL, N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed N'', NULL, N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'dbo', N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'DBO', N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'd_o', N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'sys', N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'dbo ', N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, N'', N'tix', NULL
+
+<<<
+>>> EXEC sys.sp_indexes_managed N'testdb', N'dbo', N'tix', N'IX_aa'
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed @Name = N'IX_u'
+testdb|dbo|IX_u|testdb|dbo|ua|IX_u|NONCLUSTERED ; testdb|dbo|IX_u|testdb|dbo|ub|IX_u|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed @Table = N'tpu', @Name = N'CX_tpu'
+testdb|dbo|CX_tpu|testdb|dbo|tpu|CX_tpu|CLUSTERED
+<<<
+>>> EXEC sp_indexes_managed NULL, NULL, N'tix', NULL
+testdb|dbo|IX_aa|testdb|dbo|tix|IX_aa|NONCLUSTERED ; testdb|dbo|IX_zz|testdb|dbo|tix|IX_zz|NONCLUSTERED
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tix', NULL, 1
+error: 8144 Procedure or function sp_indexes_managed has too many arguments specified.
+<<<
+>>> EXEC sys.sp_indexes_managed NULL, NULL, N'tix', @nosuch = 1
+error: 8145 @nosuch is not a parameter for procedure sp_indexes_managed.
+<<<
+>>> EXEC sys.sp_indexes_managed @Name = N'a', @Name = N'b'
+error: 8143 Parameter '@Name' was supplied multiple times.
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'IX_u', NULL
+testdb|dbo|IX_u|testdb|dbo|ua|v|1|56|IX_u ; testdb|dbo|IX_u|testdb|dbo|ub|k|1|167|IX_u
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'ix_u', NULL
+testdb|dbo|IX_u|testdb|dbo|ua|v|1|56|IX_u ; testdb|dbo|IX_u|testdb|dbo|ub|k|1|167|IX_u
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'IX_zz', NULL
+testdb|dbo|IX_zz|testdb|dbo|tix|a|1|167|IX_zz
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'PK_tk', NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'PK_sa', NULL
+testdb|dbo|PK_sa|testdb|dbo|sa|id|1|56|PK_sa
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'UQ_sa_nm', NULL
+testdb|dbo|UQ_sa_nm|testdb|dbo|sa|nm|1|167|UQ_sa_nm
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'IX_%', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'PK_tk ', NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'nosuch', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'', NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'a'
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'a'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'A'
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'A'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'a '
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'a '
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'a%'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'a%'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'b'
+testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'b'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'v'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'v'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'k'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'k'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'id'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'id'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'c_int'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'c_int'
+testdb|dbo|PK_tsk|testdb|dbo|tsk|c_int|1|56|PK_tsk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'c_nvc'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'c_nvc'
+testdb|dbo|PK_tsk|testdb|dbo|tsk|c_nvc|22|231|PK_tsk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N''
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N''
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, N'nosuch'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tsk', NULL, N'nosuch'
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, N'IX_u', N'k'
+testdb|dbo|IX_u|testdb|dbo|ub|k|1|167|IX_u
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, NULL, NULL, N'v'
+testdb|dbo|IX_u|testdb|dbo|ua|v|1|56|IX_u
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'TK', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk ', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N' tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N't_', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'%', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'testdb', NULL, N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'TESTDB', NULL, N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'te%', NULL, N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'tes_db', NULL, N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'%db', NULL, N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'other', NULL, N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'testdb ', NULL, N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'', NULL, N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'dbo', N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'DBO', N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'd_o', N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'sys', N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'dbo ', N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, N'', N'tk', NULL, NULL
+
+<<<
+>>> EXEC sys.sp_indexcolumns_managed N'testdb', N'dbo', N'tk', N'PK_tk', N'a'
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed @ConstraintName = N'PK_tk', @Column = N'b'
+testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sp_indexcolumns_managed NULL, NULL, N'tk', NULL, NULL
+testdb|dbo|PK_tk|testdb|dbo|tk|a|2|56|PK_tk ; testdb|dbo|PK_tk|testdb|dbo|tk|b|1|56|PK_tk
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', NULL, NULL, 1
+error: 8144 Procedure or function sp_indexcolumns_managed has too many arguments specified.
+<<<
+>>> EXEC sys.sp_indexcolumns_managed NULL, NULL, N'tk', @nosuch = 1
+error: 8145 @nosuch is not a parameter for procedure sp_indexcolumns_managed.
+<<<
+>>> EXEC sys.sp_indexcolumns_managed @Column = N'a', @Column = N'b'
+error: 8143 Parameter '@Column' was supplied multiple times.
+<<<
