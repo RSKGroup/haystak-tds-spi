@@ -103,8 +103,8 @@ func TestSpDatatypeInfo(t *testing.T) {
 
 func TestSpDatatypeInfoByCode(t *testing.T) {
 	rows := qry(t, "EXEC sp_datatype_info 4")
-	if len(rows) != 1 || cell(rows[0][0]) != "int" {
-		t.Fatalf("sp_datatype_info 4 = %v, want single int row", rows)
+	if len(rows) != 2 || cell(rows[0][0]) != "int" || cell(rows[1][0]) != "int identity" {
+		t.Fatalf("sp_datatype_info 4 = %v, want the int and int identity rows SQL Server answers", rows)
 	}
 }
 
