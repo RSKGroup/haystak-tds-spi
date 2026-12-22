@@ -108,6 +108,30 @@ func TestADateParameterOfASelectAnswersItsDeclaredType(t *testing.T) {
 	}
 }
 
+// A date parameter that is given a name, with or without AS, and the first one after TOP are read back as the type they are declared as too (2102); SELECT ? asof is the statement the JDBC driver sends for a prepared statement of that text.
+func TestADateParameterWithANameOrAfterTopAnswersItsDeclaredType(t *testing.T) {
+	c := signIn(t, startGateway(t), "ada", "pw")
+	defer c.Close()
+	since1 := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := uint64((time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC).Unix() - since1.Unix()) / 86400)
+	m := tdsParam("", []byte{0x2A, 7}, []byte{8}, le(36672*1e7+3456789, 5), le(day, 3))
+	for _, sql := range []string{
+		"SELECT @P1 asof",
+		"SELECT @P1 [asof]",
+		"SELECT @P1 'asof'",
+		"SELECT asof = @P1",
+		"SELECT TOP 1 @P1",
+		"SELECT TOP (1) @P1",
+		"SELECT TOP 1 @P1 asof",
+		"SELECT @P1 asof, 1 AS a",
+		"SELECT @P1 AS asof",
+	} {
+		if typ, next := firstColumn(t, callWith(t, c, sql, "@P1 datetime2(7)", m)); typ != 0x2A || next != 7 {
+			t.Errorf("%s answers the type %#x %d, want 0x2a 7", sql, typ, next)
+		}
+	}
+}
+
 // The columns a driver asks sp_prepare for, and those sp_prepexec and sp_execute answer, carry the declared type of a date parameter too.
 func TestThePreparedColumnsOfADateParameterHaveItsType(t *testing.T) {
 	c := signIn(t, startGateway(t), "ada", "pw")
