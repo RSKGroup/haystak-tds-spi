@@ -434,7 +434,7 @@ func buildTokens(results []engine.Result, envDB string, final error, inProc bool
 			if r.Affected > 0 {
 				n = uint64(r.Affected)
 			}
-			out = append(out, wire.DoneRows(n, more)...)
+			out = append(out, wire.DoneRows(n, r.Command, more)...)
 		} else {
 			cols := r.Rows.Columns()
 			var data [][]any

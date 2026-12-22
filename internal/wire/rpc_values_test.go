@@ -179,7 +179,7 @@ func TestTheTokensThatEndACallOfAProcedure(t *testing.T) {
 		{"done of the call with an error", fmt.Sprintf("%x", DoneProc(2)), "fe0200e0000000000000000000"},
 		{"a call of a batch that goes on", fmt.Sprintf("%x", InRPCBatch(DoneProc(0))), "fe8100e0000000000000000000"},
 		{"a call that fails in a batch", fmt.Sprintf("%x", InRPCBatch(DoneProc(2))), "fe8300e0000000000000000000"},
-		{"a DONE made a DONEINPROC", fmt.Sprintf("%x", EndInProc(DoneRows(3, true))), "ff110000000300000000000000"},
+		{"a DONE made a DONEINPROC", fmt.Sprintf("%x", EndInProc(DoneRows(3, 0, true))), "ff110000000300000000000000"},
 	} {
 		if k.got != k.want {
 			t.Errorf("%s\n got %s\nwant %s", k.name, k.got, k.want)

@@ -95,8 +95,9 @@ func buildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) 
 	return append(out, done(status, 0, uint64(len(rows)))...)
 }
 
-func DoneRows(n uint64, more bool) []byte {
-	return done(doneStatus(more)|DoneCount, 0, n)
+// DoneRows is the DONE of a statement that wrote n rows, with the command SQL Server names it by (195 for an INSERT, 0 for none); a driver reads the count of an update only from a DONE that names one.
+func DoneRows(n uint64, cmd uint16, more bool) []byte {
+	return done(doneStatus(more)|DoneCount, cmd, n)
 }
 
 func doneStatus(more bool) uint16 {

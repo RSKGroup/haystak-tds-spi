@@ -137,6 +137,7 @@ func (s *Session) batchContext(ctx context.Context) (context.Context, bool) {
 type Result struct {
 	Rows     tds.Rows
 	Affected int64
+	Command  uint16   // the command the DONE of a statement that wrote rows names it by (195 for an INSERT); 0 for none
 	NoCount  bool     // the DONE of these rows carries no count (SET NOCOUNT ON)
 	Info     *Info    // a message the client reads between the result sets, with no rows of its own
 	Err      error    // the error of a statement that ended with the batch going on: the client reads it in its place among the result sets
@@ -334,7 +335,7 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 				break
 			}
 		} else if aff >= 0 && !noCountOn(ctx) {
-			res = append(res, Result{Affected: aff})
+			res = append(res, Result{Affected: aff, Command: doneCommand(stmt)})
 		}
 	}
 	if note(); sentAt == ran { // a statement that ran after the error and sent nothing has the batch go on
@@ -368,7 +369,7 @@ func (s *Session) sets(ctx context.Context, res []Result, rs tds.Rows) ([]Result
 			continue
 		}
 		if m, ok := set.(affectedRows); ok {
-			res = append(res, Result{Affected: m.n})
+			res = append(res, Result{Affected: m.n, Command: m.cmd})
 			continue
 		}
 		if m, ok := set.(txRows); ok {
@@ -407,7 +408,7 @@ func resultOf(r tds.Rows) Result {
 	case txRows:
 		return Result{Affected: -1, Tx: &m.ev}
 	case affectedRows:
-		return Result{Affected: m.n}
+		return Result{Affected: m.n, Command: m.cmd}
 	case countedRows:
 		return Result{Rows: m.Rows, Affected: -1, NoCount: m.noCount}
 	}
