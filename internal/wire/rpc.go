@@ -391,7 +391,21 @@ func leInt(b []byte) int64 {
 
 func expandParams(stmt, decls string, values []RPCParam) string {
 	vars, _, _ := bindVars(decls, values)
-	return batch.Substitute(stmt, vars)
+	return batch.Substitute(typedSelectItems(stmt, decls), vars)
+}
+
+// typedSelectItems writes a date or time parameter that stands by itself as an item of a select list as the type it is declared, so the column the statement answers has that type and a driver reads a date and not a text; a parameter anywhere else, and every parameter of a statement that writes or calls, stays the plain value, which keeps a date in a WHERE a literal a backend can push.
+func typedSelectItems(stmt, decls string) string {
+	types := map[string]string{}
+	for _, d := range declaredParams(decls) {
+		if temporalType(d.typ) {
+			types[strings.ToLower(strings.TrimPrefix(d.name, "@"))] = d.typ
+		}
+	}
+	if len(types) == 0 || !batch.ReadsOnly(stmt) {
+		return stmt
+	}
+	return batch.CastSelectItems(stmt, types)
 }
 
 // bindVars gives each value the declared parameter it is for, by its name or by its place; given is the names that got a value and extra says a value had no parameter to go to.
@@ -423,7 +437,7 @@ func BindParams(stmt, decls string, values []RPCParam) (sql, missing string, ext
 			break
 		}
 	}
-	return batch.Substitute(stmt, vars), missing, extra
+	return batch.Substitute(typedSelectItems(stmt, decls), vars), missing, extra
 }
 
 // NullValues is one NULL for each parameter decls declares, to read the columns of a statement before it has values.
@@ -437,7 +451,18 @@ func NullValues(decls string) []RPCParam {
 
 type declParam struct {
 	name       string
+	typ        string // the type as the list writes it: datetime2(3)
 	hasDefault bool
+}
+
+// temporalType is whether a declared type is one of the date and time types, which a text value does not carry.
+func temporalType(typ string) bool {
+	base, _, _ := strings.Cut(typ, "(")
+	switch strings.ToLower(strings.TrimSpace(base)) {
+	case "date", "time", "datetime", "smalldatetime", "datetime2", "datetimeoffset":
+		return true
+	}
+	return false
 }
 
 // declaredParams reads the names of a parameter list such as "@a int, @b numeric(10,2) = 5", and which of them have a default.
@@ -447,7 +472,7 @@ func declaredParams(decls string) []declParam {
 	add := func(part string) {
 		fields := strings.Fields(strings.TrimSpace(part))
 		if len(fields) > 0 && strings.HasPrefix(fields[0], "@") {
-			out = append(out, declParam{name: fields[0], hasDefault: strings.Contains(part, "=")})
+			out = append(out, declParam{name: fields[0], typ: declaredType(fields[1:]), hasDefault: strings.Contains(part, "=")})
 		}
 	}
 	for i, r := range decls {
@@ -465,6 +490,22 @@ func declaredParams(decls string) []declParam {
 	}
 	add(decls[start:])
 	return out
+}
+
+// declaredType is the type words of a parameter's declaration up to a default or OUTPUT: datetime2(3).
+func declaredType(words []string) string {
+	var typ []string
+	for _, w := range words {
+		if strings.HasPrefix(w, "=") || strings.EqualFold(w, "OUT") || strings.EqualFold(w, "OUTPUT") || strings.EqualFold(w, "READONLY") {
+			break
+		}
+		if i := strings.IndexByte(w, '='); i > 0 {
+			typ = append(typ, w[:i])
+			break
+		}
+		typ = append(typ, w)
+	}
+	return strings.Join(typ, " ")
 }
 
 func declaredNames(decls string) []string {
