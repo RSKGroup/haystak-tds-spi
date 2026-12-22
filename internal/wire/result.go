@@ -81,6 +81,7 @@ func buildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
 }
 
 func buildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) []byte {
+	cols = nullableWhereFixedCannotCarry(cols, rows)
 	out := colMetadata(cols)
 	for _, row := range rows {
 		out = append(out, tokenRow)
@@ -210,6 +211,43 @@ func colMetadata(cols []catalog.Column) []byte {
 	return out
 }
 
+// nullableWhereFixedCannotCarry describes as able to hold a NULL each never-NULL column of a fixed type that holds a value its fixed form cannot carry (the total row of a ROLLUP, an empty PIVOT cell), as SQL Server does; the columns of the caller are not written.
+func nullableWhereFixedCannotCarry(cols []catalog.Column, rows [][]any) []catalog.Column {
+	var out []catalog.Column
+	for i, c := range cols {
+		code, width := fixedType(c.Type)
+		if code == 0 || fixedCarriesEvery(c.Type, width, i, rows) {
+			continue
+		}
+		if out == nil {
+			out = append([]catalog.Column(nil), cols...)
+		}
+		out[i].Type.NonNull = false
+	}
+	if out == nil {
+		return cols
+	}
+	return out
+}
+
+func fixedCarriesEvery(t types.Type, width, col int, rows [][]any) bool {
+	onlyNil := false
+	switch t.Kind {
+	case types.Int8, types.Int16, types.Int32, types.Int64, types.Bool, types.Float64:
+		onlyNil = true
+	}
+	t.NonNull = false
+	for _, row := range rows {
+		if onlyNil && row[col] != nil {
+			continue
+		}
+		if len(encodeValue(t, row[col])) != width+1 {
+			return false
+		}
+	}
+	return true
+}
+
 // fixedType is the TDS type SQL Server sends a NOT NULL tinyint, smallint, int, bigint, bit, float, real, money, smallmoney, datetime or smalldatetime as, with the bytes of a value: a client reads the nullable form of these with a flag that says NOT NULL as a fixed one, and Microsoft.Data.SqlClient ends the connection at the first row; 0 for any other type.
 func fixedType(t types.Type) (code byte, width int) {
 	if !t.NonNull {
@@ -316,12 +354,9 @@ func nvarcharIsMax(t types.Type) bool {
 }
 
 func encodeValue(t types.Type, v any) []byte {
-	if code, width := fixedType(t); code != 0 {
+	if code, _ := fixedType(t); code != 0 {
 		t.NonNull = false
-		if b := encodeValue(t, v); len(b) == width+1 {
-			return b[1:]
-		}
-		return make([]byte, width)
+		return encodeValue(t, v)[1:]
 	}
 	switch t.Kind {
 	case types.Int64:
