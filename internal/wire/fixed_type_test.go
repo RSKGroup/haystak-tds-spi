@@ -67,27 +67,84 @@ func TestANullableNumberOrTimeKeepsItsNullableType(t *testing.T) {
 	}
 }
 
-// A fixed type has no NULL, so a value a NOT NULL column cannot hold is sent as the zero of its width.
-func TestAFixedTypeHasNoNull(t *testing.T) {
+// A fixed type has no NULL, so a column the engine describes as never NULL that holds a value its fixed form cannot carry (the total row of a ROLLUP, an empty PIVOT cell) is sent in its nullable form with the nullable flag, the way SQL Server sends it, and a client reads NULL.
+func TestANullInANotNullFixedColumnMakesTheColumnNullable(t *testing.T) {
+	when := time.Date(2026, 3, 6, 16, 25, 0, 0, time.UTC)
+	whenMs := time.Date(2026, 3, 6, 16, 25, 13, 123000000, time.UTC)
 	for _, c := range []struct {
-		typ   types.Type
-		value any
-		width int
+		typ      types.Type
+		carried  any
+		bad      []any
+		nullable []byte
+		value    string
 	}{
-		{types.Type{Kind: types.Float64, Name: "float", NonNull: true}, nil, 8},
-		{types.Type{Kind: types.Float64, Name: "real", NonNull: true}, nil, 4},
-		{types.Type{Kind: types.Decimal, Name: "money", NonNull: true}, nil, 8},
-		{types.Type{Kind: types.Decimal, Name: "smallmoney", NonNull: true}, nil, 4},
-		{types.Type{Kind: types.Time, Name: "datetime", NonNull: true}, nil, 8},
-		{types.Type{Kind: types.Time, Name: "smalldatetime", NonNull: true}, "x", 4},
-		{types.Type{Kind: types.Int8, Name: "tinyint", NonNull: true}, nil, 1},
-		{types.Type{Kind: types.Int16, Name: "smallint", NonNull: true}, nil, 2},
-		{types.Type{Kind: types.Int32, Name: "int", NonNull: true}, nil, 4},
-		{types.Type{Kind: types.Int64, Name: "bigint", NonNull: true}, "x", 8},
-		{types.Type{Kind: types.Bool, Name: "bit", NonNull: true}, nil, 1},
+		{types.Type{Kind: types.Int8, Name: "tinyint"}, int64(7), []any{nil}, []byte{0x26, 1}, "0107"},
+		{types.Type{Kind: types.Int16, Name: "smallint"}, int64(-2), []any{nil}, []byte{0x26, 2}, "02feff"},
+		{types.Type{Kind: types.Int32, Name: "int"}, int64(258), []any{nil}, []byte{0x26, 4}, "0402010000"},
+		{types.Type{Kind: types.Int64, Name: "bigint"}, int64(-3), []any{nil}, []byte{0x26, 8}, "08fdffffffffffffff"},
+		{types.Type{Kind: types.Bool, Name: "bit"}, true, []any{nil}, []byte{0x68, 1}, "0101"},
+		{types.Type{Kind: types.Float64, Name: "float"}, 1.5, []any{nil}, []byte{0x6D, 8}, "08000000000000f83f"},
+		{types.Type{Kind: types.Float64, Name: "real"}, 2.5, []any{nil}, []byte{0x6D, 4}, "0400002040"},
+		{types.Type{Kind: types.Decimal, Name: "money"}, 3.25, []any{nil, 1e19}, []byte{0x6E, 8}, "0800000000f47e0000"},
+		{types.Type{Kind: types.Decimal, Name: "smallmoney"}, 4.5, []any{nil, 1e9}, []byte{0x6E, 4}, "04c8af0000"},
+		{types.Type{Kind: types.Time, Name: "datetime"}, whenMs, []any{nil, "x"}, []byte{0x6F, 8}, "0805b4000031990e01"},
+		{types.Type{Kind: types.Time, Name: "smalldatetime"}, when, []any{nil, "x", time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}, []byte{0x6F, 4}, "0405b4d903"},
 	} {
-		if got := encodeValue(c.typ, c.value); !bytes.Equal(got, make([]byte, c.width)) {
-			t.Errorf("%s holding %v is %x, want %d zero bytes", c.typ.Name, c.value, got, c.width)
+		c.typ.NonNull = true
+		for _, bad := range c.bad {
+			cols := []catalog.Column{{Name: "a", Type: c.typ}, {Name: "n", Type: types.Type{Kind: types.Int32, Name: "int", NonNull: true}}}
+			rows := [][]any{{c.carried, int64(1)}, {bad, int64(2)}, {c.carried, int64(3)}}
+			out := BuildResultSet(cols, rows, false)
+			want := []byte{tokenColMetadata, 2, 0, 0, 0, 0, 0, 0x01, 0x00}
+			want = append(append(want, c.nullable...), bVarchar("a")...)
+			want = append(want, 0, 0, 0, 0, 0, 0, 0x38)
+			want = append(want, bVarchar("n")...)
+			carried, _ := hex.DecodeString(c.value)
+			for i, n := range []byte{1, 2, 3} {
+				want = append(want, tokenRow)
+				if i == 1 {
+					want = append(want, 0x00)
+				} else {
+					want = append(want, carried...)
+				}
+				want = append(want, n, 0, 0, 0)
+			}
+			if !bytes.HasPrefix(out, want) {
+				t.Errorf("%s with %v among its values is sent as\n%x\nwant it to start with\n%x", c.typ.Name, bad, out, want)
+			}
 		}
+	}
+}
+
+// A column with no value its fixed form cannot carry stays in the fixed form, a never-NULL column of a type that has no fixed form is left as it was, and the columns of the caller are not written.
+func TestAColumnWithNoNullKeepsItsFixedFormAndTheCallersColumnsAreNotWritten(t *testing.T) {
+	cols := []catalog.Column{
+		{Name: "a", Type: types.Type{Kind: types.Int32, Name: "int", NonNull: true}},
+		{Name: "b", Type: types.Type{Kind: types.Int32, Name: "int", NonNull: true}},
+		{Name: "d", Type: types.Type{Kind: types.Decimal, Name: "decimal", Precision: 10, Scale: 2, NonNull: true}},
+	}
+	out := BuildResultSet(cols, [][]any{{int64(1), int64(2), 1.5}, {int64(3), nil, 2.5}}, false)
+	want := []byte{tokenColMetadata, 3, 0, 0, 0, 0, 0, 0x00, 0x00, typeINT}
+	want = append(want, bVarchar("a")...)
+	want = append(want, 0, 0, 0, 0, 0x01, 0x00, 0x26, 4)
+	want = append(want, bVarchar("b")...)
+	want = append(want, 0, 0, 0, 0, 0x00, 0x00, 0x6A, 9, 10, 2)
+	want = append(want, bVarchar("d")...)
+	if !bytes.HasPrefix(out, want) {
+		t.Errorf("the columns are described as\n%x\nwant\n%x", out, want)
+	}
+	for _, c := range cols {
+		if !c.Type.NonNull {
+			t.Errorf("the caller's column %s was written", c.Name)
+		}
+	}
+}
+
+// A result with no row has nothing that a fixed form cannot carry, so its never-NULL columns stay fixed.
+func TestAnEmptyResultKeepsItsNotNullColumnsFixed(t *testing.T) {
+	out := BuildResultSet([]catalog.Column{{Name: "a", Type: types.Type{Kind: types.Int32, Name: "int", NonNull: true}}}, nil, false)
+	want := append([]byte{tokenColMetadata, 1, 0, 0, 0, 0, 0, 0x00, 0x00, typeINT}, bVarchar("a")...)
+	if !bytes.HasPrefix(out, want) {
+		t.Errorf("an empty result is\n%x\nwant it to start with\n%x", out, want)
 	}
 }
