@@ -134,10 +134,12 @@ func (c RPCCall) SQL() (string, bool) {
 			return "", false
 		}
 		decls := ""
+		var values []RPCParam
 		if len(c.Params) >= 2 {
 			decls, _ = c.Params[1].Value.(string)
+			values = c.Params[2:]
 		}
-		return expandParams(stmt, decls, c.Params[2:]), true
+		return expandParams(stmt, decls, values), true
 	}
 	return rebuildExec(c.Proc, c.Params), true
 }

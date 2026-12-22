@@ -33,3 +33,22 @@ func TestAnExecuteSQLParameterIsExpandedLikeAVariable(t *testing.T) {
 		}
 	}
 }
+
+// sp_executesql with the statement alone, as the JDBC driver sends a prepared statement that has no parameter, is that statement.
+func TestAnExecuteSQLCallOfTheStatementAloneIsTheStatement(t *testing.T) {
+	for _, k := range []struct {
+		name   string
+		params []RPCParam
+		want   string
+	}{
+		{"the statement alone", []RPCParam{{Value: "SELECT 1"}}, "SELECT 1"},
+		{"the statement and an empty list", []RPCParam{{Value: "SELECT 1"}, {Value: ""}}, "SELECT 1"},
+		{"the statement and its list, with no value", []RPCParam{{Value: "SELECT 1"}, {Value: "@p1 int"}}, "SELECT 1"},
+		{"a list that types a name the statement keeps", []RPCParam{{Value: "SELECT @p1"}, {Value: "@p1 date"}}, "SELECT CAST(@p1 AS date)"},
+	} {
+		got, ok := RPCCall{ProcID: procIDExecuteSQL, Params: k.params}.SQL()
+		if !ok || got != k.want {
+			t.Errorf("%s: got %q, %v; want %q", k.name, got, ok, k.want)
+		}
+	}
+}

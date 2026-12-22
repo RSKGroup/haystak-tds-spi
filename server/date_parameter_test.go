@@ -128,3 +128,13 @@ func TestThePreparedColumnsOfADateParameterHaveItsType(t *testing.T) {
 		t.Errorf("sp_execute answers the type %#x %d, want 0x2a 7", typ, next)
 	}
 }
+
+// A call of sp_executesql that gives the statement and nothing else, as the JDBC driver sends a prepared statement that has no parameter, runs the statement.
+func TestAnExecuteSQLCallOfTheStatementAloneRuns(t *testing.T) {
+	c := signIn(t, startGateway(t), "ada", "pw")
+	defer c.Close()
+	got := sendMessage(t, c, wire.PacketRPC, rpcByID(10, pNVar("", "SELECT 41 + 1")), false)
+	if _, n, v, rows := decodeAnswer(got); n != 0 || v != 42 || rows != 1 {
+		t.Errorf("Msg %d, value %d, %d rows; want 42 in 1 row (%x)", n, v, rows, got)
+	}
+}
