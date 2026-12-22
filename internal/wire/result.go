@@ -35,6 +35,20 @@ const (
 	typeBIGBINARY    = 0xAD
 )
 
+const (
+	typeTINYINT       = 0x30
+	typeBIT           = 0x32
+	typeSMALLINT      = 0x34
+	typeINT           = 0x38
+	typeSMALLDATETIME = 0x3A
+	typeREAL          = 0x3B
+	typeMONEY         = 0x3C
+	typeDATETIME      = 0x3D
+	typeFLOAT         = 0x3E
+	typeSMALLMONEY    = 0x7A
+	typeBIGINT        = 0x7F
+)
+
 // DecodeSQLBatch extracts the UCS-2 query text from a SQL_BATCH payload, skipping the
 // optional ALL_HEADERS block (TDS 7.2+).
 func DecodeSQLBatch(payload []byte) string {

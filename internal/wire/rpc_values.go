@@ -14,23 +14,12 @@ import (
 )
 
 const (
-	typeTINYINT       = 0x30
-	typeBIT           = 0x32
-	typeSMALLINT      = 0x34
-	typeINT           = 0x38
-	typeSMALLDATETIME = 0x3A
-	typeREAL          = 0x3B
-	typeMONEY         = 0x3C
-	typeDATETIME      = 0x3D
-	typeFLOAT         = 0x3E
-	typeSMALLMONEY    = 0x7A
-	typeBIGINT        = 0x7F
-	typeNUMERICN      = 0x6C
-	typeBIGVARCHAR    = 0xA7
-	typeBIGCHAR       = 0xAF
-	typeNCHAR         = 0xEF
-	typeIMAGE         = 0x22
-	typeXML           = 0xF1
+	typeNUMERICN   = 0x6C
+	typeBIGVARCHAR = 0xA7
+	typeBIGCHAR    = 0xAF
+	typeNCHAR      = 0xEF
+	typeIMAGE      = 0x22
+	typeXML        = 0xF1
 )
 
 // sqlLit is a value already written as the SQL literal the engine reads: a number that is not a Go integer or float, a date, a binary string or a GUID.
