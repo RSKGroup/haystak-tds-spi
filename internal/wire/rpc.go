@@ -70,10 +70,12 @@ func DecodeRPC(payload []byte) (string, bool) {
 			return "", false
 		}
 		decls := ""
+		var values []rpcParam
 		if len(params) >= 2 {
 			decls, _ = params[1].val.(string)
+			values = params[2:]
 		}
-		return expandParams(stmt, decls, params[2:]), true
+		return expandParams(stmt, decls, values), true
 	}
 	return rebuildExec(proc, params), true
 }
