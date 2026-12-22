@@ -27,6 +27,7 @@ func TestTheColumnsOfTheOdbcProceduresAreSqlServers(t *testing.T) {
 		{`EXEC sp_special_columns N'tp'`, "SCOPE:smallint:1,COLUMN_NAME:nvarchar:1,DATA_TYPE:smallint:1,TYPE_NAME:nvarchar:1,PRECISION:int:1,LENGTH:int:1,SCALE:smallint:1,PSEUDO_COLUMN:smallint:1"},
 		{`EXEC sp_stored_procedures @sp_name = N'pp'`, "PROCEDURE_QUALIFIER:nvarchar:1,PROCEDURE_OWNER:nvarchar:1,PROCEDURE_NAME:nvarchar:1,NUM_INPUT_PARAMS:int:1,NUM_OUTPUT_PARAMS:int:1,NUM_RESULT_SETS:int:1,REMARKS:varchar:1,PROCEDURE_TYPE:smallint:1"},
 		{`EXEC sp_sproc_columns @procedure_name = N'pp'`, "PROCEDURE_QUALIFIER:nvarchar:1,PROCEDURE_OWNER:nvarchar:1,PROCEDURE_NAME:nvarchar:1,COLUMN_NAME:nvarchar:1,COLUMN_TYPE:smallint:1,DATA_TYPE:smallint:1,TYPE_NAME:nvarchar:1,PRECISION:int:1,LENGTH:int:1,SCALE:smallint:1,RADIX:smallint:1,NULLABLE:smallint:1,REMARKS:varchar:1,COLUMN_DEF:nvarchar:1,SQL_DATA_TYPE:smallint:1,SQL_DATETIME_SUB:smallint:1,CHAR_OCTET_LENGTH:int:1,ORDINAL_POSITION:int:1,IS_NULLABLE:varchar:1,SS_DATA_TYPE:tinyint:1"},
+		{`EXEC sp_sproc_columns_100 @procedure_name = N'pp'`, "PROCEDURE_QUALIFIER:nvarchar:1,PROCEDURE_OWNER:nvarchar:1,PROCEDURE_NAME:nvarchar:1,COLUMN_NAME:nvarchar:1,COLUMN_TYPE:smallint:1,DATA_TYPE:smallint:1,TYPE_NAME:nvarchar:1,PRECISION:int:1,LENGTH:int:1,SCALE:smallint:1,RADIX:smallint:1,NULLABLE:smallint:1,REMARKS:varchar:1,COLUMN_DEF:nvarchar:1,SQL_DATA_TYPE:smallint:1,SQL_DATETIME_SUB:smallint:1,CHAR_OCTET_LENGTH:int:1,ORDINAL_POSITION:int:1,IS_NULLABLE:varchar:1,SS_TYPE_CATALOG_NAME:nvarchar:1,SS_TYPE_SCHEMA_NAME:nvarchar:1,SS_UDT_CATALOG_NAME:nvarchar:1,SS_UDT_SCHEMA_NAME:nvarchar:1,SS_UDT_ASSEMBLY_TYPE_NAME:nvarchar:1,SS_XML_SCHEMACOLLECTION_CATALOG_NAME:nvarchar:1,SS_XML_SCHEMACOLLECTION_SCHEMA_NAME:nvarchar:1,SS_XML_SCHEMACOLLECTION_NAME:nvarchar:1,SS_DATA_TYPE:tinyint:1"},
 		{`EXEC sp_table_privileges N'tp'`, "TABLE_QUALIFIER:nvarchar:1,TABLE_OWNER:nvarchar:1,TABLE_NAME:nvarchar:1,GRANTOR:nvarchar:1,GRANTEE:nvarchar:1,PRIVILEGE:varchar:1,IS_GRANTABLE:varchar:1"},
 		{`EXEC sp_column_privileges N'tp'`, "TABLE_QUALIFIER:nvarchar:1,TABLE_OWNER:nvarchar:1,TABLE_NAME:nvarchar:1,COLUMN_NAME:nvarchar:1,GRANTOR:nvarchar:1,GRANTEE:nvarchar:1,PRIVILEGE:varchar:1,IS_GRANTABLE:varchar:1"},
 		{`EXEC sp_databases`, "DATABASE_NAME:nvarchar:1,DATABASE_SIZE:int:1,REMARKS:varchar:1"},
@@ -35,6 +36,10 @@ func TestTheColumnsOfTheOdbcProceduresAreSqlServers(t *testing.T) {
 		rs, err := engine.Query(ctx, b, c.sql)
 		if err != nil {
 			t.Errorf("%s: %v", c.sql, err)
+			continue
+		}
+		if rs == nil {
+			t.Errorf("%s answered no result set", c.sql)
 			continue
 		}
 		var got, exp []string

@@ -232,7 +232,12 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 // runOdbcCases runs each statement as a session of the database testdb and compares its rows and error with what SQL Server 2022 answered over the same objects.
 func runOdbcCases(t *testing.T, cases []discoveryCase) {
 	t.Helper()
-	b := newOdbcBackend(t)
+	runOdbcCasesOn(t, newOdbcBackend(t), cases)
+}
+
+// runOdbcCasesOn runs the statements against a backend the caller made.
+func runOdbcCasesOn(t *testing.T, b odbcBackend, cases []discoveryCase) {
+	t.Helper()
 	ctx := engine.WithDatabase(context.Background(), "testdb")
 	for _, c := range cases {
 		var rows [][]any

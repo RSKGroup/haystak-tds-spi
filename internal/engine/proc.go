@@ -75,6 +75,7 @@ func init() {
 	procDispatch["sp_databases"] = spDatabases
 	procDispatch["sp_stored_procedures"] = spStoredProcedures
 	procDispatch["sp_sproc_columns"] = spSprocColumns
+	procDispatch["sp_sproc_columns_100"] = spSprocColumns100
 	procDispatch["sp_table_privileges"] = spTablePrivileges
 	procDispatch["sp_column_privileges"] = spColumnPrivileges
 	procDispatch["xp_msver"] = xpMsver

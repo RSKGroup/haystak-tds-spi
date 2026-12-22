@@ -248,6 +248,9 @@ func routineParamRows(r *tds.Routine) [][]any {
 	return rows
 }
 
+// ReturnType is the type a scalar function body declares after RETURNS, and false for a function that returns a table or has no RETURNS.
+func ReturnType(body string) (string, bool) { return returnType(body) }
+
 // returnType is the type a scalar function body declares after RETURNS ("decimal(10,2)"), and false for a function that returns a table or has no RETURNS.
 func returnType(body string) (string, bool) {
 	rest := strings.TrimSpace(body)

@@ -25,6 +25,7 @@ var procCases = []Case{
 	{Element: "proc:sp_indexcolumns_managed", SQL: "EXEC sys.sp_indexcolumns_managed NULL, NULL, 'zzz_surface_none', NULL, NULL", Check: checks(wantCols("column_name", "ordinal_position", "KeyType"), exactRows(0))},
 	{Element: "proc:sp_stored_procedures", SQL: "EXEC sp_stored_procedures", Check: wantCols("PROCEDURE_NAME", "PROCEDURE_TYPE")},
 	{Element: "proc:sp_sproc_columns", SQL: "EXEC sp_sproc_columns 'zzz_surface_none'", Check: checks(wantCols("PROCEDURE_NAME", "COLUMN_NAME"), exactRows(0))},
+	{Element: "proc:sp_sproc_columns_100", SQL: "EXEC sp_sproc_columns_100 'zzz_surface_none'", Check: checks(wantCols("PROCEDURE_NAME", "COLUMN_NAME", "SS_DATA_TYPE"), exactRows(0))},
 	{Element: "proc:sp_helpindex", SQL: "EXEC sp_helpindex 'zzz_surface_none'", Check: checks(wantCols("index_name", "index_keys"), exactRows(0))},
 	{Element: "proc:sp_helpconstraint", SQL: "EXEC sp_helpconstraint 'zzz_surface_none'", WantError: "The object 'zzz_surface_none' does not exist in database"},
 	{Element: "proc:sp_helpdb", SQL: "EXEC sp_helpdb", Check: checks(wantCols("name", "dbid"), atLeastRows(1))},
