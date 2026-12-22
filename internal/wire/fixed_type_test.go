@@ -148,3 +148,42 @@ func TestAnEmptyResultKeepsItsNotNullColumnsFixed(t *testing.T) {
 		t.Errorf("an empty result is\n%x\nwant it to start with\n%x", out, want)
 	}
 }
+
+// The type codes of the eleven fixed types and their widths are the bytes TDS defines (the values go-mssqldb v1.10.0 lists in types.go), written here as literals so that a constant that is off by one cannot agree with a test that names the same constant.
+func TestTheFixedTypesAreTheCodesAndWidthsTDSDefines(t *testing.T) {
+	when := time.Date(2026, 3, 6, 16, 25, 0, 0, time.UTC)
+	whenMs := time.Date(2026, 3, 6, 16, 25, 13, 123000000, time.UTC)
+	for _, c := range []struct {
+		typ   types.Type
+		value any
+		code  byte
+		width int
+		bytes string
+	}{
+		{types.Type{Kind: types.Int8, Name: "tinyint"}, int64(7), 0x30, 1, "07"},
+		{types.Type{Kind: types.Bool, Name: "bit"}, true, 0x32, 1, "01"},
+		{types.Type{Kind: types.Int16, Name: "smallint"}, int64(-2), 0x34, 2, "feff"},
+		{types.Type{Kind: types.Int32, Name: "int"}, int64(258), 0x38, 4, "02010000"},
+		{types.Type{Kind: types.Int64, Name: "bigint"}, int64(-3), 0x7F, 8, "fdffffffffffffff"},
+		{types.Type{Kind: types.Time, Name: "smalldatetime"}, when, 0x3A, 4, "05b4d903"},
+		{types.Type{Kind: types.Float64, Name: "real"}, 2.5, 0x3B, 4, "00002040"},
+		{types.Type{Kind: types.Decimal, Name: "money"}, 3.25, 0x3C, 8, "00000000f47e0000"},
+		{types.Type{Kind: types.Time, Name: "datetime"}, whenMs, 0x3D, 8, "05b4000031990e01"},
+		{types.Type{Kind: types.Float64, Name: "float"}, 1.5, 0x3E, 8, "000000000000f83f"},
+		{types.Type{Kind: types.Decimal, Name: "smallmoney"}, 4.5, 0x7A, 4, "c8af0000"},
+	} {
+		c.typ.NonNull = true
+		if code, width := fixedType(c.typ); code != c.code || width != c.width {
+			t.Errorf("%s is the fixed type %#x of width %d, want %#x of width %d", c.typ.Name, code, width, c.code, c.width)
+		}
+		if got := typeInfo(c.typ); !bytes.Equal(got, []byte{c.code}) {
+			t.Errorf("%s is described as %x, want %02x", c.typ.Name, got, c.code)
+		}
+		value, _ := hex.DecodeString(c.bytes)
+		want := append([]byte{0x81, 1, 0, 0, 0, 0, 0, 0, 0, c.code, 1, 'a', 0, 0xD1}, value...)
+		out := BuildResultSet([]catalog.Column{{Name: "a", Type: c.typ}}, [][]any{{c.value}}, false)
+		if !bytes.HasPrefix(out, want) || len(out) <= len(want) || out[len(want)] != 0xFD {
+			t.Errorf("%s is sent as\n%x\nwant it to start with\n%x and a DONE token", c.typ.Name, out, want)
+		}
+	}
+}
