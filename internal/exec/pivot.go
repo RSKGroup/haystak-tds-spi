@@ -159,7 +159,7 @@ func pivotColType(fn tds.AggFunc, cols []catalog.Column, valIdx int) types.Type 
 	case tds.AggMin, tds.AggMax:
 		if valIdx >= 0 {
 			t := cols[valIdx].Type
-			t.Nullable = true
+			t.NonNull, t.Nullable = false, true
 			return t
 		}
 	}

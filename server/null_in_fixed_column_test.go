@@ -28,6 +28,12 @@ func answerColumns(t *testing.T, p []byte) (cols []string, rows [][]string) {
 		if sized[typ] {
 			desc += "/" + hex.EncodeToString(p[:1])
 			p = p[1:]
+		} else if typ == 0xE7 {
+			p = p[7:]
+			widths = append(widths, -1)
+			cols = append(cols, desc)
+			p = p[1+2*int(p[0]):]
+			continue
 		} else if width == 0 {
 			t.Fatalf("a column of type %#x is not one this test reads", typ)
 		}
@@ -40,8 +46,14 @@ func answerColumns(t *testing.T, p []byte) (cols []string, rows [][]string) {
 		var row []string
 		for i := range cols {
 			take := widths[i]
-			if take == 0 {
+			switch {
+			case take == 0:
 				take = 1 + int(p[0])
+			case take < 0:
+				take = 2
+				if n := int(p[0]) | int(p[1])<<8; n != 0xFFFF {
+					take += n
+				}
 			}
 			row = append(row, hex.EncodeToString(p[:take]))
 			p = p[take:]
@@ -81,8 +93,8 @@ func TestARollupTotalAndAnEmptyPivotCellReadAsNull(t *testing.T) {
 		{
 			name: "PIVOT with an empty cell",
 			sql:  "SELECT * FROM (SELECT user_id, 1 AS one FROM orders) s PIVOT (MAX(one) FOR user_id IN ([1], [3])) p",
-			cols: []string{"0038", "0126/04"},
-			rows: [][]string{{"01000000", "00"}},
+			cols: []string{"0126/04", "0126/04"},
+			rows: [][]string{{"0401000000", "00"}},
 		},
 		{
 			name: "PIVOT with every cell empty",

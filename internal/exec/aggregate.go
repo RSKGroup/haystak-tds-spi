@@ -332,7 +332,7 @@ type aggregated struct {
 }
 
 func aggregate(cols []catalog.Column, idx map[string]int, rows [][]any, q *tds.Query, env *Env) (tds.Rows, error) {
-	outCols, err := aggOutCols(cols, idx, q.Select)
+	outCols, err := groupedOutCols(cols, idx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -738,6 +738,80 @@ func evalAggPred(origIdx map[string]int, group [][]any, outIdx map[string]int, o
 		}
 		return compareOperands(env, typed, p.Op, v, rhs)
 	}
+}
+
+// groupedOutCols is aggOutCols for a query that groups by ROLLUP, CUBE, GROUPING SETS, WITH ROLLUP or WITH CUBE, where SQL Server describes as able to hold a NULL a column or a GROUP BY expression that is an item of the select list, whether the data has a NULL or not (a single grouping set included), and any part of an expression that repeats one when there are two sets or more.
+func groupedOutCols(cols []catalog.Column, idx map[string]int, q *tds.Query) ([]catalog.Column, error) {
+	if len(q.GroupingSets) == 0 {
+		return aggOutCols(cols, idx, q.Select)
+	}
+	typed, sel := cols, q.Select
+	if len(q.GroupingSets) > 1 {
+		typed = append([]catalog.Column(nil), cols...)
+		for _, g := range q.GroupBy {
+			if i, ok := resolveCol(idx, g); ok {
+				typed[i].Type.NonNull, typed[i].Type.Nullable = false, true
+			}
+		}
+		sel = append([]tds.SelectItem(nil), q.Select...)
+		for i, it := range sel {
+			if it.Agg == tds.AggNone && it.Expr != nil {
+				sel[i].Expr = standGroupExprs(it.Expr, q.GroupExprs)
+			}
+		}
+	}
+	out, err := aggOutCols(typed, idx, sel)
+	if err != nil {
+		return nil, err
+	}
+	grouped := map[int]bool{}
+	for _, g := range q.GroupBy {
+		if i, ok := resolveCol(idx, g); ok {
+			grouped[i] = true
+		}
+	}
+	for i, it := range q.Select {
+		whole := false
+		if it.Expr == nil {
+			j, ok := resolveCol(idx, it.Column)
+			whole = ok && grouped[j]
+		} else {
+			for _, g := range q.GroupExprs {
+				whole = whole || sameExpr(g.Expr, it.Expr)
+			}
+		}
+		if whole {
+			out[i].Type.NonNull, out[i].Type.Nullable = false, true
+		}
+	}
+	return out, nil
+}
+
+// standGroupExprs is ve with each part that repeats a GROUP BY expression read as the column that stands for it, which a rolled-up row holds NULL in; only the operands, arguments and branches that decide an expression's nullability are walked.
+func standGroupExprs(ve *tds.ValueExpr, groups []tds.GroupExpr) *tds.ValueExpr {
+	if ve == nil {
+		return ve
+	}
+	for _, g := range groups {
+		if sameExpr(g.Expr, ve) {
+			return &tds.ValueExpr{Kind: tds.ValCol, Col: g.Name}
+		}
+	}
+	c := *ve
+	c.Left, c.Right, c.Else = standGroupExprs(ve.Left, groups), standGroupExprs(ve.Right, groups), standGroupExprs(ve.Else, groups)
+	if ve.Args != nil {
+		c.Args = make([]*tds.ValueExpr, len(ve.Args))
+		for i, a := range ve.Args {
+			c.Args[i] = standGroupExprs(a, groups)
+		}
+	}
+	if ve.Whens != nil {
+		c.Whens = make([]tds.CaseWhen, len(ve.Whens))
+		for i, w := range ve.Whens {
+			c.Whens[i] = tds.CaseWhen{Cond: w.Cond, Match: w.Match, Result: standGroupExprs(w.Result, groups)}
+		}
+	}
+	return &c
 }
 
 func aggOutCols(cols []catalog.Column, idx map[string]int, sel []tds.SelectItem) ([]catalog.Column, error) {
