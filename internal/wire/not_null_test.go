@@ -21,7 +21,7 @@ func TestAColumnThatIsNeverNullIsDescribedNotNullable(t *testing.T) {
 	if got := flags(3); got&0x01 != 0 {
 		t.Errorf("a NonNull column has flags %#x, want the nullable bit clear", got)
 	}
-	next := 3 + 4 + 2 + 2 + 1 + len("a")*2
+	next := 3 + 4 + 2 + len(typeInfo(cols[0].Type)) + 1 + len("a")*2
 	if got := flags(next); got&0x01 == 0 {
 		t.Errorf("a column from a table has flags %#x, want the nullable bit set", got)
 	}

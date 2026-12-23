@@ -35,6 +35,20 @@ const (
 	typeBIGBINARY    = 0xAD
 )
 
+const (
+	typeTINYINT       = 0x30
+	typeBIT           = 0x32
+	typeSMALLINT      = 0x34
+	typeINT           = 0x38
+	typeSMALLDATETIME = 0x3A
+	typeREAL          = 0x3B
+	typeMONEY         = 0x3C
+	typeDATETIME      = 0x3D
+	typeFLOAT         = 0x3E
+	typeSMALLMONEY    = 0x7A
+	typeBIGINT        = 0x7F
+)
+
 // DecodeSQLBatch extracts the UCS-2 query text from a SQL_BATCH payload, skipping the
 // optional ALL_HEADERS block (TDS 7.2+).
 func DecodeSQLBatch(payload []byte) string {
@@ -67,6 +81,7 @@ func buildResultSet(cols []catalog.Column, rows [][]any, more bool) []byte {
 }
 
 func buildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) []byte {
+	cols = nullableWhereFixedCannotCarry(cols, rows)
 	out := colMetadata(cols)
 	for _, row := range rows {
 		out = append(out, tokenRow)
@@ -196,7 +211,86 @@ func colMetadata(cols []catalog.Column) []byte {
 	return out
 }
 
+// nullableWhereFixedCannotCarry describes as able to hold a NULL each never-NULL column of a fixed type that holds a value its fixed form cannot carry (the total row of a ROLLUP, an empty PIVOT cell), as SQL Server does; the columns of the caller are not written.
+func nullableWhereFixedCannotCarry(cols []catalog.Column, rows [][]any) []catalog.Column {
+	var out []catalog.Column
+	for i, c := range cols {
+		code, width := fixedType(c.Type)
+		if code == 0 || fixedCarriesEvery(c.Type, width, i, rows) {
+			continue
+		}
+		if out == nil {
+			out = append([]catalog.Column(nil), cols...)
+		}
+		out[i].Type.NonNull = false
+	}
+	if out == nil {
+		return cols
+	}
+	return out
+}
+
+func fixedCarriesEvery(t types.Type, width, col int, rows [][]any) bool {
+	onlyNil := false
+	switch t.Kind {
+	case types.Int8, types.Int16, types.Int32, types.Int64, types.Bool, types.Float64:
+		onlyNil = true
+	}
+	t.NonNull = false
+	for _, row := range rows {
+		if onlyNil && row[col] != nil {
+			continue
+		}
+		if len(encodeValue(t, row[col])) != width+1 {
+			return false
+		}
+	}
+	return true
+}
+
+// fixedType is the TDS type SQL Server sends a NOT NULL tinyint, smallint, int, bigint, bit, float, real, money, smallmoney, datetime or smalldatetime as, with the bytes of a value: a client reads the nullable form of these with a flag that says NOT NULL as a fixed one, and Microsoft.Data.SqlClient ends the connection at the first row; 0 for any other type.
+func fixedType(t types.Type) (code byte, width int) {
+	if !t.NonNull {
+		return 0, 0
+	}
+	switch t.Kind {
+	case types.Int8:
+		return typeTINYINT, 1
+	case types.Int16:
+		return typeSMALLINT, 2
+	case types.Int32:
+		return typeINT, 4
+	case types.Int64:
+		return typeBIGINT, 8
+	case types.Bool:
+		return typeBIT, 1
+	case types.Float64:
+		if strings.EqualFold(t.Name, "real") {
+			return typeREAL, 4
+		}
+		return typeFLOAT, 8
+	case types.Decimal:
+		switch moneyWidth(t) {
+		case 8:
+			return typeMONEY, 8
+		case 4:
+			return typeSMALLMONEY, 4
+		}
+	case types.Time:
+		switch shape, _ := timeShapeOf(t); shape {
+		case shapeDatetime:
+			return typeDATETIME, 8
+		case shapeSmalldatetime:
+			return typeSMALLDATETIME, 4
+		}
+	}
+	return 0, 0
+}
+
 func typeInfo(t types.Type) []byte {
+	if code, _ := fixedType(t); code != 0 {
+		return []byte{code}
+	}
 	switch t.Kind {
 	case types.Int64:
 		return []byte{typeINTN, 8}
@@ -260,6 +354,10 @@ func nvarcharIsMax(t types.Type) bool {
 }
 
 func encodeValue(t types.Type, v any) []byte {
+	if code, _ := fixedType(t); code != 0 {
+		t.NonNull = false
+		return encodeValue(t, v)[1:]
+	}
 	switch t.Kind {
 	case types.Int64:
 		return encodeIntN(v, 8)
