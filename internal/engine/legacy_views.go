@@ -10,7 +10,7 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 )
 
-var legacyViews = map[string]bool{"sysobjects": true, "syscolumns": true, "sysindexes": true, "sysusers": true, "systypes": true}
+var legacyViews = map[string]bool{"sysobjects": true, "syscolumns": true, "sysindexes": true, "sysusers": true, "systypes": true, "sysdatabases": true}
 
 func legacyViewName(schema, table string) bool {
 	return (schema == "" || strings.EqualFold(schema, "dbo")) && legacyViews[strings.ToLower(table)]

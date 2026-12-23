@@ -15,7 +15,10 @@ import (
 	"github.com/RSKGroup/haystak-tds-spi/tds/types"
 )
 
-var sigSpecial = procSig{name: "sp_special_columns", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@col_type", "@scope", "@nullable", "@ODBCVer"}, required: "@table_name"}
+var (
+	sigSpecial    = procSig{name: "sp_special_columns", params: []string{"@table_name", "@table_owner", "@table_qualifier", "@col_type", "@scope", "@nullable", "@ODBCVer"}, required: "@table_name"}
+	sigSpecial100 = procSig{name: "sp_special_columns_100", params: sigSpecial.params, required: "@table_name"}
+)
 
 func specialColumnsShape() []catalog.Column {
 	return []catalog.Column{
@@ -32,7 +35,16 @@ func charParam(a boundArgs, name, def string) string {
 
 // spSpecialColumns is the getBestRowIdentifier and getVersionColumns backing proc: the key columns of a table's best unique index, or its timestamp columns.
 func spSpecialColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	a, err := bindProcArgs(sigSpecial, args)
+	return specialColumnsProc(ctx, b, args, sigSpecial)
+}
+
+// spSpecialColumns100 is sp_special_columns_100: the same columns, with the date and time types as the ODBC date and time structs they bind to, as sp_columns_100 answers them.
+func spSpecialColumns100(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
+	return specialColumnsProc(ctx, b, args, sigSpecial100)
+}
+
+func specialColumnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig) (tds.Rows, bool, error) {
+	a, err := bindProcArgs(sig, args)
 	if err != nil {
 		return nil, true, err
 	}
@@ -74,7 +86,7 @@ func spSpecialColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.R
 				if colType == "V" {
 					data = versionRows(t.Columns)
 				} else if ver == 2 || ver == 3 {
-					data = rowIDRows(t, nullable == "O", scope == "C", ver == 3)
+					data = rowIDRows(t, nullable == "O", scope == "C", ver == 3, sig.name == sigSpecial100.name)
 				}
 			}
 		}
@@ -102,7 +114,7 @@ func versionRows(cs []catalog.Column) [][]any {
 }
 
 // rowIDRows are the key columns of the unique index SQL Server picks as a table's best row identifier: the lowest numbered unique index, or, when no nullable column is wanted, the highest numbered unique index that has none.
-func rowIDRows(t catalog.Table, notNullOnly, current, v3 bool) [][]any {
+func rowIDRows(t catalog.Table, notNullOnly, current, v3, v100 bool) [][]any {
 	ixs := exec.TableIndexes(t)
 	ids := sysviews.IndexIDs(ixs)
 	chosen := -1
@@ -128,7 +140,7 @@ func rowIDRows(t catalog.Table, notNullOnly, current, v3 bool) [][]any {
 			continue
 		}
 		n := systypes.Name(cd.Type)
-		info := odbcColumn(cd.Type, n, v3, false, false)
+		info := odbcColumn(cd.Type, n, v3, false, v100)
 		typeName := info.typeName
 		if cd.Identity {
 			typeName += " identity"

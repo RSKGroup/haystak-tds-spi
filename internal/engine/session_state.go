@@ -60,7 +60,10 @@ type countedRows struct {
 }
 
 // affectedRows is the place of the count of a statement that wrote, among the result sets of a nested call (the text of an EXEC, a procedure, a statement of a control-flow batch); it has no columns and no rows.
-type affectedRows struct{ n int64 }
+type affectedRows struct {
+	n   int64
+	cmd uint16
+}
 
 func (affectedRows) Columns() []catalog.Column { return nil }
 func (affectedRows) Next() bool                { return false }

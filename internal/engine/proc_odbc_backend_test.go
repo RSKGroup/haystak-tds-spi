@@ -179,6 +179,12 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 		{Name: "tix", Columns: []catalog.Column{intCol("id", false), varcharCol("a", 10), varcharCol("b", 10)}, Indexes: []catalog.Index{
 			{Name: "IX_zz", Columns: []string{"a"}}, {Name: "IX_aa", Columns: []string{"b"}},
 		}},
+		{Name: "ub", Columns: []catalog.Column{intCol("id", false), varcharCol("k", 5)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
+			{Name: "PK_ub", Columns: []string{"id"}, Primary: true, Clustered: true}, {Name: "IX_u", Columns: []string{"k"}},
+		}},
+		{Name: "ua", Columns: []catalog.Column{intCol("id", false), intCol("v", true)}, PrimaryKey: []string{"id"}, Indexes: []catalog.Index{
+			{Name: "PK_ua", Columns: []string{"id"}, Primary: true, Clustered: true}, {Name: "IX_u", Columns: []string{"v"}},
+		}},
 	}
 	for i := range tables {
 		if err := b.CreateTable(ctx, &tables[i]); err != nil {
@@ -226,12 +232,17 @@ func newOdbcBackend(t *testing.T) odbcBackend {
 // runOdbcCases runs each statement as a session of the database testdb and compares its rows and error with what SQL Server 2022 answered over the same objects.
 func runOdbcCases(t *testing.T, cases []discoveryCase) {
 	t.Helper()
-	b := newOdbcBackend(t)
+	runOdbcCasesOn(t, newOdbcBackend(t), cases)
+}
+
+// runOdbcCasesOn runs the statements against a backend the caller made.
+func runOdbcCasesOn(t *testing.T, b odbcBackend, cases []discoveryCase) {
+	t.Helper()
 	ctx := engine.WithDatabase(context.Background(), "testdb")
 	for _, c := range cases {
 		var rows [][]any
 		rs, err := engine.Query(ctx, b, c.sql)
-		if err == nil {
+		if err == nil && rs != nil {
 			for rs.Next() {
 				v, verr := rs.Values()
 				if verr != nil {

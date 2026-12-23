@@ -209,6 +209,8 @@ func Substitute(s string, vars map[string]string) string {
 			switch v, ok := vars[strings.ToLower(s[i+1:j])]; {
 			case !ok:
 				b.WriteString(s[i:j]) // unknown @var — leave untouched
+			case namesArgument(s, i, j):
+				b.WriteString(s[i:j])
 			case len(lists) > 0:
 				b.WriteString(VarOpen + v + VarClose)
 			default:
@@ -251,6 +253,45 @@ func Substitute(s string, vars map[string]string) string {
 		}
 	}
 	return b.String()
+}
+
+// namesArgument says whether the @name at s[i:j] is the name of an argument of an EXEC (@name = value, after a comma or after the procedure's name), which names a parameter of the procedure and is no variable to read.
+func namesArgument(s string, i, j int) bool {
+	k := j
+	for k < len(s) && isSpace(s[k]) {
+		k++
+	}
+	if k >= len(s) || s[k] != '=' {
+		return false
+	}
+	m := i - 1
+	for m >= 0 && isSpace(s[m]) {
+		m--
+	}
+	if m >= 0 && s[m] == ',' {
+		return true
+	}
+	end := m + 1
+	for m >= 0 && (isNamePart(s[m]) || s[m] == '.' || s[m] == '[' || s[m] == ']') {
+		m--
+	}
+	if m+1 == end {
+		return false
+	}
+	for m >= 0 && isSpace(s[m]) {
+		m--
+	}
+	word := wordEndingAt(s, m)
+	return strings.EqualFold(word, "exec") || strings.EqualFold(word, "execute")
+}
+
+// wordEndingAt is the run of letters of s that ends at s[m].
+func wordEndingAt(s string, m int) string {
+	e := m + 1
+	for m >= 0 && isLetter(s[m]) {
+		m--
+	}
+	return s[m+1 : e]
 }
 
 // bindDeclare parses `DECLARE @a <type> [= <lit>] [, @b …]` and records each initialized variable.

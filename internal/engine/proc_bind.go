@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -143,6 +144,54 @@ func (a boundArgs) integer(name string, def int64) (int64, error) {
 		}
 	}
 	return 0, &procError{8114, 5, "Error converting data type nvarchar to int."}
+}
+
+// convertInt reads a parameter of the integer type typ (its range lo to hi) as SQL Server converts what a call passes: left out is def, NULL is NULL, a number or a text of one is that number (a decimal is cut toward zero), and a text that is no number or a number past the range is the conversion error of the type. The call's own type is guessed from its value: a whole number is an int when it fits one and a numeric when not, a text is a varchar.
+func (a boundArgs) convertInt(name string, def int64, typ string, lo, hi int64) (v int64, null bool, err error) {
+	raw, ok := a.val(name)
+	if !ok {
+		return def, false, nil
+	}
+	if raw == nil {
+		return 0, true, nil
+	}
+	fail := func(from string) (int64, bool, error) {
+		return 0, false, &procError{8114, 1, fmt.Sprintf("Error converting data type %s to %s.", from, typ)}
+	}
+	whole := func(n int64, from string) (int64, bool, error) {
+		if n < lo || n > hi {
+			if from == "int" && (n < math.MinInt32 || n > math.MaxInt32) {
+				from = "numeric"
+			}
+			return fail(from)
+		}
+		return n, false, nil
+	}
+	switch x := raw.(type) {
+	case int64:
+		return whole(x, "int")
+	case string:
+		text := strings.TrimSpace(x)
+		if n, perr := strconv.ParseInt(text, 10, 64); perr == nil {
+			return whole(n, "varchar")
+		}
+		if len(text) > 2 && (text[:2] == "0x" || text[:2] == "0X") {
+			if n, perr := strconv.ParseInt(text[2:], 16, 64); perr == nil {
+				return whole(n, "int")
+			}
+		}
+		if f, perr := strconv.ParseFloat(text, 64); perr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			from := "numeric"
+			if strings.ContainsAny(text, "eE") {
+				from = "float"
+			}
+			if f < float64(lo)-1 || f > float64(hi)+1 {
+				return fail(from)
+			}
+			return whole(int64(f), from)
+		}
+	}
+	return fail("varchar")
 }
 
 type qualifierKind int

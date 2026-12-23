@@ -96,8 +96,9 @@ func buildResultSetCount(cols []catalog.Column, rows [][]any, more, count bool) 
 	return append(out, done(status, 0, uint64(len(rows)))...)
 }
 
-func DoneRows(n uint64, more bool) []byte {
-	return done(doneStatus(more)|DoneCount, 0, n)
+// DoneRows is the DONE of a statement that wrote n rows, with the command SQL Server names it by (195 for an INSERT, 0 for none); a driver reads the count of an update only from a DONE that names one.
+func DoneRows(n uint64, cmd uint16, more bool) []byte {
+	return done(doneStatus(more)|DoneCount, cmd, n)
 }
 
 func doneStatus(more bool) uint16 {
@@ -121,6 +122,7 @@ type ErrorToken struct {
 	Msg    string
 	Class  uint8
 	State  uint8
+	Proc   string
 }
 
 // BuildRowsThenErrors is a result set whose rows SQL Server sent before it raised the errors: COLMETADATA, the ROWs, an ERROR token for each error, and a DONE(error) that counts the rows.
@@ -154,8 +156,8 @@ func BuildErrorsMore(errs []ErrorToken, more bool) []byte {
 		data = append(data, class)
 		data = append(data, usVarchar(e.Msg)...)
 		data = append(data, bVarchar("haystak")...) // server name
-		data = append(data, bVarchar("")...)        // proc name
-		data = append(data, 0, 0, 0, 0)             // line number
+		data = append(data, bVarchar(e.Proc)...)
+		data = append(data, 0, 0, 0, 0) // line number
 		out = append(out, mkToken(tokenError, data)...)
 	}
 	return append(out, done(doneStatus(more)|0x0002, 0, 0)...)

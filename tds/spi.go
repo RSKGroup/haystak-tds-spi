@@ -88,6 +88,11 @@ type Databaser interface {
 	DescribeDatabase(ctx context.Context, db string) (catalog.Schema, error)
 }
 
+// ReadOnlyDatabaser is implemented by a backend that keeps databases that take no writes beside others that do: ReadOnlyDatabases names those of the Databases list that are read-only. A backend that omits it reports every database read-write.
+type ReadOnlyDatabaser interface {
+	ReadOnlyDatabases(ctx context.Context) ([]string, error)
+}
+
 // RoutineKind distinguishes a stored view, procedure, function, or trigger.
 type RoutineKind int
 

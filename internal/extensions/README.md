@@ -222,6 +222,7 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | Element | File | Status |
 | --- | --- | --- |
 | `SERVERPROPERTY` | `internal/extensions/functions/system.go` | Y |
+| `ASSEMBLYPROPERTY` | `internal/extensions/functions/system.go` | Y |
 | `DATABASEPROPERTYEX` | `internal/extensions/functions/system.go` | Y |
 | `CONNECTIONPROPERTY` | `internal/extensions/functions/system.go` | Y |
 | `NEWID` | `internal/extensions/functions/system.go` | Y |
@@ -313,6 +314,8 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | --- | --- | --- |
 | `sys.columns` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.types` | `internal/extensions/sysviews/sysviews.go` | Y |
+| `sys.assemblies` | `internal/extensions/sysviews/legacy_views.go` | Y |
+| `sys.assembly_types` | `internal/extensions/sysviews/legacy_views.go` | Y |
 | `sys.identity_columns` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.computed_columns` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.all_columns` | `internal/extensions/sysviews/sysviews.go` | Y |
@@ -378,6 +381,7 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `sys.systypes` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.sysindexes` | `internal/extensions/sysviews/sysviews.go` | Y |
 | `sys.sysusers` | `internal/extensions/sysviews/sysviews.go` | Y |
+| `sys.sysdatabases` | `internal/extensions/sysviews/sysviews.go` | Y |
 
 ---
 
@@ -420,6 +424,7 @@ the design lives in [ARCHITECTURE.md](../../ARCHITECTURE.md) and [CONTRIBUTING.m
 | `sp_special_columns` | `internal/engine/proc_special.go` | Y |
 | `sp_stored_procedures` | `internal/engine/proc_routines.go` | Y |
 | `sp_sproc_columns` | `internal/engine/proc_routines.go` | Y |
+| `sp_sproc_columns_100` | `internal/engine/proc_routines.go` | Y |
 | `sp_server_info` | `internal/engine/proc.go` | Y |
 | `sp_datatype_info` | `internal/engine/proc.go` | Y |
 | `sp_table_privileges` | `internal/engine/proc_privileges.go` | Y |

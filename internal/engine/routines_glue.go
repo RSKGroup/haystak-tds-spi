@@ -113,7 +113,7 @@ func setsOfResults(res []Result) []tds.Rows {
 		case x.Info != nil:
 			sets = append(sets, infoRows{*x.Info})
 		case x.Affected >= 0:
-			sets = append(sets, affectedRows{x.Affected})
+			sets = append(sets, affectedRows{x.Affected, x.Command})
 		}
 	}
 	return sets

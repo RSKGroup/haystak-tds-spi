@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/RSKGroup/haystak-tds-spi/internal/exec"
+	"github.com/RSKGroup/haystak-tds-spi/internal/extensions/sysviews"
 	"github.com/RSKGroup/haystak-tds-spi/internal/systypes"
 	"github.com/RSKGroup/haystak-tds-spi/tds"
 	"github.com/RSKGroup/haystak-tds-spi/tds/catalog"
@@ -20,6 +21,7 @@ import (
 var (
 	sigStoredProcedures = procSig{name: "sp_stored_procedures", params: []string{"@sp_name", "@sp_owner", "@sp_qualifier", "@fUsePattern"}}
 	sigSprocColumns     = procSig{name: "sp_sproc_columns", params: []string{"@procedure_name", "@procedure_owner", "@procedure_qualifier", "@column_name", "@ODBCVer", "@fUsePattern"}}
+	sigSprocColumns100  = procSig{name: "sp_sproc_columns_100", params: sigSprocColumns.params}
 	sigDatabases        = procSig{name: "sp_databases"}
 )
 
@@ -148,15 +150,37 @@ func spStoredProcedures(ctx context.Context, b tds.Backend, args []procArg) (tds
 	return rs, true, err
 }
 
-func sprocColumnsColumns() []catalog.Column {
+func sprocColumnsColumns(v100 bool) []catalog.Column {
 	s, i, n := types.String, types.Int32, types.Int16
-	return []catalog.Column{
+	cols := []catalog.Column{
 		shapeCol("PROCEDURE_QUALIFIER", s, true), shapeCol("PROCEDURE_OWNER", s, true), shapeCol("PROCEDURE_NAME", s, true), shapeCol("COLUMN_NAME", s, true),
 		shapeCol("COLUMN_TYPE", n, true), shapeCol("DATA_TYPE", n, true), shapeCol("TYPE_NAME", s, true), shapeCol("PRECISION", i, true),
 		shapeCol("LENGTH", i, true), shapeCol("SCALE", n, true), shapeCol("RADIX", n, true), shapeCol("NULLABLE", n, true),
 		shapeCol("REMARKS", s, true), shapeCol("COLUMN_DEF", s, true), shapeCol("SQL_DATA_TYPE", n, true), shapeCol("SQL_DATETIME_SUB", n, true),
-		shapeCol("CHAR_OCTET_LENGTH", i, true), shapeCol("ORDINAL_POSITION", i, true), shapeCol("IS_NULLABLE", s, true), shapeCol("SS_DATA_TYPE", types.Int8, true),
+		shapeCol("CHAR_OCTET_LENGTH", i, true), shapeCol("ORDINAL_POSITION", i, true), shapeCol("IS_NULLABLE", s, true),
 	}
+	if v100 {
+		for _, c := range sprocColumns100Extra {
+			cols = append(cols, shapeCol(c, s, true))
+		}
+	}
+	return append(cols, shapeCol("SS_DATA_TYPE", types.Int8, true))
+}
+
+// sprocColumns100Extra are the columns sp_sproc_columns_100 holds between IS_NULLABLE and SS_DATA_TYPE; a parameter of a built-in type has no value in any of them.
+var sprocColumns100Extra = []string{
+	"SS_TYPE_CATALOG_NAME", "SS_TYPE_SCHEMA_NAME", "SS_UDT_CATALOG_NAME", "SS_UDT_SCHEMA_NAME", "SS_UDT_ASSEMBLY_TYPE_NAME",
+	"SS_XML_SCHEMACOLLECTION_CATALOG_NAME", "SS_XML_SCHEMACOLLECTION_SCHEMA_NAME", "SS_XML_SCHEMACOLLECTION_NAME",
+}
+
+// sprocRow is the row of one parameter or return value, with the columns sp_sproc_columns_100 adds when v100: the last column, SS_DATA_TYPE, follows them.
+func sprocRow(v100 bool, head []any, ss int64) []any {
+	if v100 {
+		for range sprocColumns100Extra {
+			head = append(head, nil)
+		}
+	}
+	return append(head, ss)
 }
 
 var groupNumber = regexp.MustCompile(`^ *([+-]?)([0-9]*) *$`)
@@ -179,11 +203,11 @@ func procedureGroup(text string) (int64, error) {
 	return n, nil
 }
 
-// sprocColumn is the answer for one parameter of a procedure: the ODBC type and sizes of its declared type, for the driver version of the call.
-func sprocColumn(q any, p procedureObject, param tds.RoutineParam, ordinal int64, v3 bool) []any {
+// sprocColumn is the answer for one parameter of a procedure: the ODBC type and sizes of its declared type, for the driver version of the call; sp_sproc_columns_100 gives the date and time types as the ODBC structs they bind to and a max type as itself with no size.
+func sprocColumn(q any, p procedureObject, param tds.RoutineParam, ordinal int64, v3, v100 bool) []any {
 	t := systypes.FromDeclared(param.Type)
 	n := systypes.Name(t)
-	info := odbcColumn(t, n, v3, false, false)
+	info := odbcColumn(t, n, v3, v100, v100)
 	switch n {
 	case "date", "time", "datetime2", "datetimeoffset":
 		_, scale := systypes.PrecScale(t)
@@ -194,24 +218,59 @@ func sprocColumn(q any, p procedureObject, param tds.RoutineParam, ordinal int64
 	if param.Output {
 		direction = 2
 	}
-	return []any{
+	return sprocRow(v100, []any{
 		q, "dbo", fmt.Sprintf("%s;%d", p.routine.Name, p.number), param.Name, direction,
 		info.dataType, info.typeName, info.precision, info.length, info.scale, info.radix, int64(1), nil,
-		nil, info.sqlType, info.sub, info.octets, ordinal, "YES", ssDataType(n, true),
-	}
+		nil, info.sqlType, info.sub, info.octets, ordinal, "YES",
+	}, ssDataType(n, true))
 }
 
-func returnValueRow(q any, p procedureObject) []any {
-	return []any{
+func returnValueRow(q any, p procedureObject, v100 bool) []any {
+	return sprocRow(v100, []any{
 		q, "dbo", fmt.Sprintf("%s;%d", p.routine.Name, p.number), "@RETURN_VALUE", int64(5),
 		int64(4), "int", int64(10), int64(4), int64(0), int64(10), int64(0), nil,
-		nil, int64(4), nil, nil, int64(0), "NO", int64(56),
-	}
+		nil, int64(4), nil, nil, int64(0), "NO",
+	}, 56)
 }
 
-// spSprocColumns is the getProcedureColumns backing proc: the return value and the parameters of the procedures the call names, as ODBC describes them for the driver version it asks for.
+var returnsTable = regexp.MustCompile(`(?i)^\s*RETURNS\s+(@\S+\s+)?TABLE`)
+
+// functionReturn is what a function returns: a scalar of the type its RETURNS names, or a table; ok is false for a function whose text names no return.
+func functionReturn(r *tds.Routine) (decl string, table, ok bool) {
+	if decl, ok := sysviews.ReturnType(r.Body); ok {
+		return decl, false, true
+	}
+	table = returnsTable.MatchString(r.Body)
+	return "", table, table
+}
+
+// functionReturnRow is the row of a function's return value: the value of a scalar function as a nullable parameter of its type in the direction 5, and for a function that returns a table the row that says so.
+func functionReturnRow(q any, p procedureObject, decl string, table, v3, v100 bool) []any {
+	if table {
+		return sprocRow(v100, []any{
+			q, "dbo", fmt.Sprintf("%s;%d", p.routine.Name, p.number), "@TABLE_RETURN_VALUE", int64(3),
+			nil, "table", int64(0), int64(0), int64(0), int64(0), int64(0), "Result table returned by table valued function",
+			nil, nil, nil, nil, int64(0), "NO",
+		}, 0)
+	}
+	row := sprocColumn(q, p, tds.RoutineParam{Name: "@RETURN_VALUE", Type: decl}, 0, v3, v100)
+	row[4] = int64(5)
+	return row
+}
+
 func spSprocColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
-	a, err := bindProcArgs(sigSprocColumns, args)
+	return sprocColumnsProc(ctx, b, args, sigSprocColumns)
+}
+
+// spSprocColumns100 is sp_sproc_columns_100, which the JDBC driver calls for getProcedureColumns and getFunctionColumns: the same rows, with the date and time types as the ODBC structs, a max type as itself, eight more columns before SS_DATA_TYPE, and the return value of a procedure or a table-valued function only for the column name it names whole.
+func spSprocColumns100(ctx context.Context, b tds.Backend, args []procArg) (tds.Rows, bool, error) {
+	return sprocColumnsProc(ctx, b, args, sigSprocColumns100)
+}
+
+// sprocColumnsProc is the getProcedureColumns backing proc: the return value and the parameters of the procedures and functions the call names, as ODBC describes them for the driver version it asks for.
+func sprocColumnsProc(ctx context.Context, b tds.Backend, args []procArg, sig procSig) (tds.Rows, bool, error) {
+	v100 := sig.name == sigSprocColumns100.name
+	a, err := bindProcArgs(sig, args)
 	if err != nil {
 		return nil, true, err
 	}
@@ -259,26 +318,42 @@ func spSprocColumns(ctx context.Context, b tds.Backend, args []procArg) (tds.Row
 		pickName = func(n string) bool { return sameName(n, name) && ownerMatches }
 		pickColumn = func(c string) bool { return colNull || sameName(c, col) }
 	}
-	wantReturn := colNull || pickColumn("@RETURN_VALUE") || sameName(col, "@TABLE_RETURN_VALUE")
+	scalarReturn := func() bool {
+		return colNull || (pattern && exec.Like("@RETURN_VALUE", col)) || (!pattern && sameName(col, "@RETURN_VALUE"))
+	}
+	named := func(whole string, match func(string) bool) bool {
+		return colNull || sameName(col, whole) || (!v100 && match(whole))
+	}
 	q := catOf(catalog.Table{}, db)
 	var data [][]any
 	for _, p := range procs {
 		if !pickName(p.routine.Name) || p.number < lower || p.number > upper {
 			continue
 		}
-		if p.number == 1 && wantReturn {
-			data = append(data, returnValueRow(q, p))
+		switch decl, table, ok := functionReturn(p.routine); {
+		case p.number == 1:
+			if named("@RETURN_VALUE", pickColumn) || sameName(col, "@TABLE_RETURN_VALUE") {
+				data = append(data, returnValueRow(q, p, v100))
+			}
+		case ok && table:
+			if named("@TABLE_RETURN_VALUE", pickColumn) || sameName(col, "@RETURN_VALUE") {
+				data = append(data, functionReturnRow(q, p, "", true, ver == 3, v100))
+			}
+		case ok:
+			if (ver == 2 || ver == 3) && scalarReturn() {
+				data = append(data, functionReturnRow(q, p, decl, false, ver == 3, v100))
+			}
 		}
 		if ver != 2 && ver != 3 {
 			continue
 		}
 		for i, param := range p.routine.Params {
 			if pickColumn(param.Name) {
-				data = append(data, sprocColumn(q, p, param, int64(i+1), ver == 3))
+				data = append(data, sprocColumn(q, p, param, int64(i+1), ver == 3, v100))
 			}
 		}
 	}
-	rs, err := exec.Apply(sprocColumnsColumns(), data, &tds.Query{OrderBy: []tds.OrderItem{{Column: "PROCEDURE_QUALIFIER"}, {Column: "PROCEDURE_OWNER"}, {Column: "PROCEDURE_NAME"}}})
+	rs, err := exec.Apply(sprocColumnsColumns(v100), data, &tds.Query{OrderBy: []tds.OrderItem{{Column: "PROCEDURE_QUALIFIER"}, {Column: "PROCEDURE_OWNER"}, {Column: "PROCEDURE_NAME"}}})
 	return rs, true, err
 }
 

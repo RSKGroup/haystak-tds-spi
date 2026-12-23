@@ -51,8 +51,8 @@ func TestSpStoredProceduresListsTheSystemProceduresOfThePatterns(t *testing.T) {
 	b := newOdbcBackend(t)
 	ctx := engine.WithDatabase(context.Background(), "testdb")
 	for _, c := range []struct{ sql, want string }{
-		{`EXEC sp_stored_procedures @sp_name = N'sp_col%'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
-		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'sys'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2"},
+		{`EXEC sp_stored_procedures @sp_name = N'sp_col%'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_managed;1|-1|-1|-1|NULL|2"},
+		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'sys'`, "testdb|sys|sp_column_privileges;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_100;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_90;1|-1|-1|-1|NULL|2 ; testdb|sys|sp_columns_managed;1|-1|-1|-1|NULL|2"},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'dbo'`, ""},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_columns', @sp_owner = N's%'`, "testdb|sys|sp_columns;1|-1|-1|-1|NULL|2"},
 		{`EXEC sp_stored_procedures @sp_name = N'sp_col%', @sp_owner = N'dbo', @fUsePattern = 0`, ""},
@@ -69,7 +69,7 @@ func TestSpStoredProceduresListsTheSystemProceduresOfThePatterns(t *testing.T) {
 	}
 }
 
-// sp_sproc_columns with no name lists the return value and the parameters of every stored procedure, and the parameters of every function, in order of name and of position.
+// sp_sproc_columns with no name lists the return value and the parameters of every stored procedure, and the return value and the parameters of every function whose text names what it returns, in order of name and of position.
 func TestSpSprocColumnsWithNoNameListsEveryProcedure(t *testing.T) {
 	b := newOdbcBackend(t)
 	ctx := engine.WithDatabase(context.Background(), "testdb")
@@ -82,7 +82,7 @@ func TestSpSprocColumnsWithNoNameListsEveryProcedure(t *testing.T) {
 		seen = append(seen, cell(r[2])+" "+cell(r[3]))
 	}
 	got := strings.Join(seen, ",")
-	for _, want := range []string{"uspAddOrder;1 @RETURN_VALUE,uspAddOrder;1 @user_id,uspAddOrder;1 @amount", "ufnPriceWithTax;0 @price", "pall;1 @RETURN_VALUE,pall;1 @p_int,pall;1 @p_big"} {
+	for _, want := range []string{"uspAddOrder;1 @RETURN_VALUE,uspAddOrder;1 @user_id,uspAddOrder;1 @amount", "ufnPriceWithTax;0 @RETURN_VALUE,ufnPriceWithTax;0 @price", "pall;1 @RETURN_VALUE,pall;1 @p_int,pall;1 @p_big"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in %s", want, got)
 		}
@@ -90,7 +90,7 @@ func TestSpSprocColumnsWithNoNameListsEveryProcedure(t *testing.T) {
 	if strings.Contains(got, "fn1") {
 		t.Errorf("fn1 holds no parameter, yet %s", got)
 	}
-	if want := 1 + 3 + 2 + 35 + 22 + 8 + 5 + 10 + 2 + 2 + 7 + 4 + 1; len(rows) != want {
+	if want := 1 + 3 + 2 + 35 + 22 + 8 + 5 + 10 + 2 + 2 + 7 + 4 + 1 + 1; len(rows) != want {
 		t.Errorf("%d rows, want %d", len(rows), want)
 	}
 }

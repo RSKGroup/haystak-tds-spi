@@ -224,6 +224,8 @@ Write statements are parsed over the wire and dispatched to the backend's `Write
 
 The write `WHERE` is the simple form (`col op value`, joined by `AND`), and `VALUES`/`SET` take literals; the rich expression tree from the read path doesn't apply here.
 
+The update count a JDBC driver reads for a DDL statement such as `CREATE TABLE` or `DROP TABLE` is -1, where SQL Server answers 0.
+
 ## docs/
 
 Pinned protocol specs: MS-TDS (the wire), MC-SQLR (instance resolution), and MS-BINXML (the `xml` type). See [docs/README.md](docs/README.md) for provenance and the licensing notice.

@@ -857,12 +857,32 @@ func evalFunc(name string, a []any, env *Env) any {
 	if name == "OBJECT_ID" && env != nil && env.ObjectID != nil {
 		return objectIDOf(a, env.ObjectID)
 	}
+	if name == "DATABASEPROPERTYEX" && env != nil && env.DBReadOnly != nil && len(a) >= 2 {
+		return databasePropertyOf(a, env.DBReadOnly)
+	}
 	// Everything else (string / numeric / date / logical / catalog scalars) lives in its family file
 	// under catalog/funcs and resolves through the registry — see that package's *.go.
 	if v, ok := functions.Eval(name, a); ok {
 		return v
 	}
 	return nil
+}
+
+// databasePropertyOf is DATABASEPROPERTYEX(database, property) for a backend that says which of its databases are read-only: NULL for a NULL database and for a database the backend does not have, the Updateability of a database that is there, and the function's own answer for any other property.
+func databasePropertyOf(a []any, mode func(string) (bool, bool)) any {
+	name, _ := a[0].(string)
+	readOnly, ok := mode(strings.TrimRight(name, " "))
+	if !ok {
+		return nil
+	}
+	if prop, _ := a[1].(string); strings.EqualFold(strings.TrimRight(prop, " "), "Updateability") {
+		if readOnly {
+			return "READ_ONLY"
+		}
+		return "READ_WRITE"
+	}
+	v, _ := functions.Eval("DATABASEPROPERTYEX", a)
+	return v
 }
 
 // objectIDOf is OBJECT_ID(name [, type]): NULL for a NULL argument, a name that names no object and a type the object is not.
@@ -1249,8 +1269,12 @@ func exprTypeOf(m *typeMemo, ve *tds.ValueExpr, cols []catalog.Column, idx map[s
 			return nationalText255
 		case "DATALEN":
 			return types.Type{Kind: types.Int64}
+		case "@@VERSION":
+			return types.Type{Kind: types.String, MaxLen: 300, Name: "nvarchar"}
 		case "@@MICROSOFTVERSION", "@@SPID", "@@ERROR", "@@ROWCOUNT", "@@TRANCOUNT", "@@FETCH_STATUS", "@@MAX_PRECISION", "COLLATIONPROPERTY":
 			return types.Type{Kind: types.Int32}
+		case "ASSEMBLYPROPERTY":
+			return assemblyPropertyType(ve.Args)
 		case "SERVERPROPERTY":
 			if serverPropertyArg(ve.Args) == "ISFULLTEXTINSTALLED" {
 				return types.Type{Kind: types.Bool} // SMO reads Database.IsFullTextEnabled as bit
@@ -1591,6 +1615,22 @@ func serverPropertyArg(args []*tds.ValueExpr) string {
 		return ""
 	}
 	return strings.ToUpper(strings.TrimRight(s, " "))
+}
+
+// assemblyPropertyType is the type of ASSEMBLYPROPERTY for the property a call names: the version parts are int, the key varbinary, the module version id a uniqueidentifier and the rest nvarchar; a property that is not a literal is read at run time and has no such type.
+func assemblyPropertyType(args []*tds.ValueExpr) types.Type {
+	if len(args) == 2 && args[1].Kind == tds.ValLit {
+		s, _ := args[1].Lit.(string)
+		switch strings.ToUpper(strings.TrimRight(s, " ")) {
+		case "VERSIONMAJOR", "VERSIONMINOR", "VERSIONBUILD", "VERSIONREVISION":
+			return types.Type{Kind: types.Int32}
+		case "PUBLICKEY":
+			return binaryOf("varbinary", maxBinary)
+		case "MVID":
+			return types.Type{Kind: types.UUID}
+		}
+	}
+	return nationalText255
 }
 
 // serverPropertyInt says whether the property a call names is one the registry answers as a number, so the column is an int where SQL Server's sql_variant holds one; a name that is not a literal is read at run time and has no such type.
