@@ -296,6 +296,13 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 			}
 			continue
 		}
+		if st := stateFrom(ctx); st != nil && !s.fmtOnly && st.implicit.Load() && opensImplicitly(stmt) {
+			if open, _ := st.tx.state(); open == 0 {
+				if ev, err := st.tx.begin(tempStoreFrom(ctx), ""); err == nil {
+					res = append(res, Result{Affected: -1, Tx: &ev})
+				}
+			}
+		}
 		if st := stateFrom(ctx); st != nil && !s.fmtOnly && writesTemp(stmt) {
 			if _, doomed := st.tx.state(); doomed { // a transaction that cannot be committed takes no write
 				err := errDoomed()
@@ -493,9 +500,27 @@ func (s *Session) setArith(ctx context.Context, sql string) bool {
 				st.abort.Store(on)
 			}
 			found = true
+		case "IMPLICIT_TRANSACTIONS":
+			if st := stateFrom(ctx); st != nil {
+				st.implicit.Store(on)
+			}
+			found = true
 		}
 	}
 	return found
+}
+
+// opensImplicitly is whether a statement begins the transaction SET IMPLICIT_TRANSACTIONS ON asks for: the writes of records.
+func opensImplicitly(stmt string) bool {
+	f := strings.Fields(stmt)
+	if len(f) == 0 {
+		return false
+	}
+	switch strings.ToUpper(f[0]) {
+	case "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE":
+		return true
+	}
+	return false
 }
 
 // parseRowcount returns n from a `SET ROWCOUNT n` statement.

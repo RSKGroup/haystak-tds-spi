@@ -16,10 +16,11 @@ import (
 
 // sessState is what a connection keeps between its statements and batches that a nested batch shares: the error of the last statement (@@ERROR) and SET XACT_ABORT. It rides in ctx as the temp store does.
 type sessState struct {
-	abort   atomic.Bool  // SET XACT_ABORT ON
-	lastErr atomic.Int64 // @@ERROR: the number of the last statement's error, 0 when it ran clean
-	noCount atomic.Bool  // SET NOCOUNT ON: no DONE sends the count of its rows
-	tx      txState      // the transaction of the connection
+	abort    atomic.Bool  // SET XACT_ABORT ON
+	lastErr  atomic.Int64 // @@ERROR: the number of the last statement's error, 0 when it ran clean
+	noCount  atomic.Bool  // SET NOCOUNT ON: no DONE sends the count of its rows
+	implicit atomic.Bool  // SET IMPLICIT_TRANSACTIONS ON: a write opens a transaction the client must end
+	tx       txState      // the transaction of the connection
 }
 
 type sessStateKey struct{}

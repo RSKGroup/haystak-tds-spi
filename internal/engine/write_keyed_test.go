@@ -496,3 +496,106 @@ func TestAWriteThatFailsBeforeChangingAnythingLeavesARollbackPlain(t *testing.T)
 		t.Errorf("a write that changed nothing left a rollback that says %v", err)
 	}
 }
+
+func trancount(t *testing.T, s *engine.Session) any {
+	t.Helper()
+	res, _, err := s.ExecBatch(context.Background(), "SELECT @@TRANCOUNT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return collectRows(t, res[len(res)-1].Rows)[0][0]
+}
+
+func TestAWriteUnderImplicitTransactionsOpensOneAndItsRollbackSaysTheChangesStay(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	if _, _, err := s.ExecBatch(ctx, "SET IMPLICIT_TRANSACTIONS ON"); err != nil {
+		t.Fatal(err)
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "0" {
+		t.Fatalf("a transaction was open before any write: %v", got)
+	}
+	res, _, err := s.ExecBatch(ctx, "UPDATE users SET name = 'x' WHERE id = 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var began bool
+	for _, r := range res {
+		began = began || (r.Tx != nil && r.Tx.Kind == engine.TxBegin && r.Tx.Edge)
+	}
+	if !began {
+		t.Error("the client was not told a transaction began")
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "1" {
+		t.Fatalf("@@TRANCOUNT = %v after a write, want 1", got)
+	}
+	res, _, err = s.ExecBatch(ctx, "IF @@TRANCOUNT > 0 ROLLBACK TRAN")
+	var rerr error
+	if err != nil {
+		rerr = err
+	}
+	for _, r := range res {
+		if r.Err != nil {
+			rerr = r.Err
+		}
+	}
+	if rerr == nil || !strings.Contains(rerr.Error(), "not undone: 1 record change.") {
+		t.Fatalf("the rollback said %v, want the one change that stays", rerr)
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "0" {
+		t.Errorf("@@TRANCOUNT = %v after the rollback", got)
+	}
+}
+
+func TestACommitUnderImplicitTransactionsEndsItAndSaysNothing(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	for _, sql := range []string{"SET IMPLICIT_TRANSACTIONS ON", "DELETE FROM users WHERE id = 1", "IF @@TRANCOUNT > 0 COMMIT TRAN"} {
+		res, _, err := s.ExecBatch(ctx, sql)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		for _, r := range res {
+			if r.Err != nil {
+				t.Fatalf("%s: %v", sql, r.Err)
+			}
+		}
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "0" {
+		t.Errorf("@@TRANCOUNT = %v after the commit", got)
+	}
+}
+
+func TestWithImplicitTransactionsOffAWriteOpensNoTransaction(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	for _, sql := range []string{"SET IMPLICIT_TRANSACTIONS ON", "SET IMPLICIT_TRANSACTIONS OFF", "DELETE FROM users WHERE id = 1"} {
+		if _, _, err := s.ExecBatch(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "0" {
+		t.Errorf("@@TRANCOUNT = %v with implicit transactions off", got)
+	}
+}
+
+func TestAWriteToASessionTableUnderImplicitTransactionsIsUndoneByTheRollback(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	for _, sql := range []string{"CREATE TABLE #t (a int)", "SET IMPLICIT_TRANSACTIONS ON", "INSERT INTO #t (a) VALUES (1)", "IF @@TRANCOUNT > 0 ROLLBACK TRAN"} {
+		if _, _, err := s.ExecBatch(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	res, _, err := s.ExecBatch(ctx, "SELECT COUNT(*) FROM #t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(collectRows(t, res[len(res)-1].Rows)); got != "[[0]]" {
+		t.Errorf("the session table holds %s after the rollback, want it empty", got)
+	}
+}
