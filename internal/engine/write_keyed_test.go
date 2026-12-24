@@ -31,6 +31,7 @@ type keyedBackend struct {
 	output   [][]any
 	outCols  []string
 	inserts  int
+	seenDB   []string
 }
 
 func (k *keyedBackend) Capabilities() tds.Caps {
@@ -39,7 +40,8 @@ func (k *keyedBackend) Capabilities() tds.Caps {
 	return c
 }
 
-func (k *keyedBackend) WriteKey(_ context.Context, _, _, table string) (string, error) {
+func (k *keyedBackend) WriteKey(_ context.Context, db, _, table string) (string, error) {
+	k.seenDB = append(k.seenDB, "key:"+db)
 	if k.keyErr != nil {
 		return "", k.keyErr
 	}
@@ -63,12 +65,14 @@ func keysOf(rs tds.Rows) ([]string, error) {
 }
 
 func (k *keyedBackend) UpdateKeys(_ context.Context, up *tds.Update, keys tds.Rows) (tds.Result, error) {
+	k.seenDB = append(k.seenDB, "update:"+up.Database)
 	got, err := keysOf(keys)
 	k.updated, k.assigned = got, up.Assignments
 	return tds.Result{RowsAffected: int64(len(got)), Notices: k.notices}, err
 }
 
-func (k *keyedBackend) DeleteKeys(_ context.Context, _ *tds.Delete, keys tds.Rows) (tds.Result, error) {
+func (k *keyedBackend) DeleteKeys(_ context.Context, del *tds.Delete, keys tds.Rows) (tds.Result, error) {
+	k.seenDB = append(k.seenDB, "delete:"+del.Database)
 	got, err := keysOf(keys)
 	k.deleted = got
 	return tds.Result{RowsAffected: int64(len(got))}, err
@@ -76,6 +80,7 @@ func (k *keyedBackend) DeleteKeys(_ context.Context, _ *tds.Delete, keys tds.Row
 
 func (k *keyedBackend) Insert(ctx context.Context, in *tds.Insert) (tds.Result, error) {
 	k.inserts++
+	k.seenDB = append(k.seenDB, "insert:"+in.Database)
 	res := tds.Result{RowsAffected: int64(len(in.Rows)), Notices: k.notices}
 	if len(in.Output) > 0 {
 		k.outCols = in.Output
@@ -436,5 +441,24 @@ func TestTheErrorOfARollbackThatLeavesChangesDoesNotEndTheBatch(t *testing.T) {
 	}
 	if !sawError || !sawSelect {
 		t.Errorf("error seen %v, the SELECT after it seen %v", sawError, sawSelect)
+	}
+}
+
+func TestAKeyedWriteNamesTheDatabaseTheSessionIsIn(t *testing.T) {
+	for sql, want := range map[string]string{
+		"INSERT INTO users (id) VALUES (9)":           "insert:appdb",
+		"UPDATE users SET name = 'x' WHERE id = 1":    "key:appdb update:appdb",
+		"DELETE FROM users WHERE id = 1":              "key:appdb delete:appdb",
+		"INSERT INTO other.dbo.users (id) VALUES (9)": "insert:other",
+		"DELETE FROM other.dbo.users WHERE id = 1":    "key:other delete:other",
+	} {
+		k := &keyedBackend{Backend: inmem.New()}
+		if _, _, err := engine.NewSession(k, "appdb").ExecBatch(context.Background(), sql); err != nil {
+			t.Errorf("%s: %v", sql, err)
+			continue
+		}
+		if got := strings.Join(k.seenDB, " "); got != want {
+			t.Errorf("%s: the backend saw %q, want %q", sql, got, want)
+		}
 	}
 }

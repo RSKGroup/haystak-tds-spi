@@ -125,6 +125,9 @@ func execWriteSets(ctx context.Context, b tds.Backend, sql string, sets *tds.Row
 			return n, true, err
 		}
 	}
+	if keyed != nil {
+		nameDatabase(ctx, stmt)
+	}
 	switch {
 	case stmt.Insert != nil:
 		w, ok := b.(tds.Writer)
@@ -192,6 +195,19 @@ func execWriteSets(ctx context.Context, b tds.Backend, sql string, sets *tds.Row
 		return ddlDone, true, d.DropDatabase(ctx, stmt.DropDB)
 	}
 	return 0, false, nil
+}
+
+// nameDatabase gives a write that names no database the one the session is in, for a backend that takes writes by key and has no session of its own to ask.
+func nameDatabase(ctx context.Context, stmt *tds.WriteStmt) {
+	db := currentDB(ctx)
+	switch {
+	case stmt.Insert != nil && stmt.Insert.Database == "":
+		stmt.Insert.Database = db
+	case stmt.Update != nil && stmt.Update.Database == "":
+		stmt.Update.Database = db
+	case stmt.Delete != nil && stmt.Delete.Database == "":
+		stmt.Delete.Database = db
+	}
 }
 
 func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
