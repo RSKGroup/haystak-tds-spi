@@ -120,8 +120,11 @@ func TestAnAttentionWhileAWriteRunsStopsTheWriteAndIsAnsweredAtOnce(t *testing.T
 	<-b.reached
 	sendOnly(t, c, wire.PacketAttention, nil)
 
+	if got := txTokens(t, readMessage(t, c).Payload); len(got) != 1 || got[0] != "DONE 0x0002 cmd 0" {
+		t.Fatalf("the answer was %v, want the statement ended with the error bit and no message, as SQL Server ends it", got)
+	}
 	if got := txTokens(t, readMessage(t, c).Payload); len(got) != 1 || got[0] != "DONE 0x0020 cmd 0" {
-		t.Fatalf("the answer was %v, want the acknowledgement of the cancel alone, as SQL Server answers it", got)
+		t.Fatalf("the next message was %v, want the acknowledgement of the cancel", got)
 	}
 	at := b.written.Load()
 	if at >= 100 || !b.sawStop.Load() {

@@ -494,6 +494,9 @@ func buildTokens(results []engine.Result, envDB string, final error, inProc bool
 // respond sends the answer to a message. A client that canceled while the statement ran is answered as SQL Server answers it, with the acknowledgement of the cancel alone: the statement's own result is discarded, and what the statement wrote is in its error, which the log keeps.
 func (s *Server) respond(conn net.Conn, ctx context.Context, payload []byte) error {
 	if w, ok := engine.WatcherFrom(ctx).(*connWatch); ok && w.canceled() {
+		if err := s.send(conn, wire.CancelDone()); err != nil {
+			return err
+		}
 		return s.send(conn, wire.AttentionAck())
 	}
 	return s.send(conn, payload)
