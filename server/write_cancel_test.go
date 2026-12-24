@@ -166,6 +166,36 @@ func TestAnUpdateAndADeleteAreStoppedByAnAttentionToo(t *testing.T) {
 	}
 }
 
+// plainSlow takes an UPDATE or a DELETE whole, as a backend with no keys of its own does.
+type plainSlow struct {
+	*inmem.Backend
+	slow *slowWriter
+	n    int
+}
+
+func (p plainSlow) Update(ctx context.Context, _ *tds.Update) (tds.Result, error) {
+	return p.slow.work(ctx, p.n)
+}
+
+func (p plainSlow) Delete(ctx context.Context, _ *tds.Delete) (tds.Result, error) {
+	return p.slow.work(ctx, p.n)
+}
+
+func TestAnUpdateAndADeleteOfABackendWithoutKeysAreStoppedByAnAttention(t *testing.T) {
+	for _, stmt := range []string{"UPDATE users SET name = 'x'", "DELETE FROM users"} {
+		b := newSlowWriter()
+		c := signIn(t, startSlowGateway(t, plainSlow{inmem.New(), b, 200}), "ada", "pw")
+		sendOnly(t, c, wire.PacketSQLBatch, batchBody(stmt))
+		<-b.reached
+		sendOnly(t, c, wire.PacketAttention, nil)
+		readMessage(t, c)
+		if !b.sawStop.Load() || b.written.Load() >= 200 {
+			t.Errorf("%s: %d of 200 records were written; the backend saw its context stopped: %v", stmt, b.written.Load(), b.sawStop.Load())
+		}
+		c.Close()
+	}
+}
+
 // keyedSlow hands an UPDATE or a DELETE a number of keys, whatever the table holds.
 type keyedSlow struct {
 	*slowWriter
