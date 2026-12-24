@@ -419,6 +419,9 @@ type parser struct {
 
 	offsets map[*tds.Query]bool // the SELECTs that wrote an OFFSET
 
+	keyedWhere bool       // an UPDATE or DELETE reads its whole WHERE as an expression
+	target     *tds.Query // the table an UPDATE or DELETE names, as the SELECT that finds its records starts
+
 	ctes     map[string]*tds.Query // the names the WITH clause gives, which a FROM may read
 	cteOrder []string              // the names in the order the WITH clause wrote them
 

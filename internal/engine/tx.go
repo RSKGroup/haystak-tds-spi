@@ -38,6 +38,7 @@ type txState struct {
 	mu     sync.Mutex
 	count  int
 	doomed bool       // an error left the transaction uncommittable: XACT_STATE() is -1
+	live   int64      // the records the transaction's writes to the backend changed, which no rollback gives back
 	seq    uint64     // the transactions the connection has begun
 	desc   uint64     // the number of the open one
 	name   string     // what the outermost BEGIN TRAN called it
@@ -48,6 +49,7 @@ type txState struct {
 
 type savePoint struct {
 	name string
+	live int64 // x.live when it was made
 	snap txSnapshot
 	g    map[string]globalCopy // the ## tables it had written when the savepoint was made, as they were then
 }
@@ -93,7 +95,7 @@ func (x *txState) commit(store *tempStore) (TxEvent, error) {
 	ev := TxEvent{Kind: TxCommit, Number: x.desc}
 	if x.count == 0 {
 		ev.Edge = true
-		x.base, x.saves = nil, nil
+		x.base, x.saves, x.live = nil, nil, 0
 		x.letGoOfGlobals(store)
 	}
 	return ev, nil
@@ -122,10 +124,48 @@ func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 		}
 		restoreTables(store, x.saves[at].snap)
 		x.restoreGlobalsTo(store, x.saves[at].g)
+		kept := x.saves[at].live
 		x.saves = x.saves[:at] // the savepoint goes with the ones after it
-		return TxEvent{Kind: TxRollback, Number: x.desc}, nil
+		ev := TxEvent{Kind: TxRollback, Number: x.desc}
+		if stay := x.live - kept; stay > 0 {
+			return ev, errChangesStay(stay)
+		}
+		return ev, nil
 	}
-	return x.undoAll(store), nil
+	stay := x.live
+	ev := x.undoAll(store)
+	if stay > 0 {
+		return ev, MarkRolledBack(errChangesStay(stay), ev.Number)
+	}
+	return ev, nil
+}
+
+// errChangesStay is what a ROLLBACK answers when the transaction wrote records of the backend, which a backend with no transactions of its own cannot give back: the transaction is over and the changes are not.
+func errChangesStay(n int64) error {
+	return &changesStay{txError(50000, "The transaction was rolled back, but what it wrote was already applied and is not undone: %d record %s.", n, plural(n, "change", "changes"))}
+}
+
+func plural(n int64, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// changesStay ends its statement and no more: the client's transaction is over either way.
+type changesStay struct{ error }
+
+func (e *changesStay) Unwrap() error { return e.error }
+
+func (*changesStay) SQLFate() sqlerr.Fate { return sqlerr.Statement }
+
+// noteLive counts n records the backend changed inside the open transaction.
+func (x *txState) noteLive(n int64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.count > 0 {
+		x.live += n
+	}
 }
 
 // undoAll ends the transaction, its tables back as they were; the caller holds the lock.
@@ -133,7 +173,7 @@ func (x *txState) undoAll(store *tempStore) TxEvent {
 	restoreTables(store, x.base)
 	x.restoreGlobalsTo(store, nil)
 	ev := TxEvent{Kind: TxRollback, Edge: true, Number: x.desc}
-	x.count, x.doomed, x.base, x.saves = 0, false, nil, nil
+	x.count, x.doomed, x.base, x.saves, x.live = 0, false, nil, nil, 0
 	x.letGoOfGlobals(store)
 	return ev
 }
@@ -147,7 +187,7 @@ func (x *txState) save(store *tempStore, name string) (TxEvent, error) {
 	if x.doomed {
 		return TxEvent{}, errDoomed()
 	}
-	x.saves = append(x.saves, savePoint{name: name, snap: snapshotTables(store), g: x.globalsNow(store)})
+	x.saves = append(x.saves, savePoint{name: name, live: x.live, snap: snapshotTables(store), g: x.globalsNow(store)})
 	return TxEvent{Kind: TxSave, Number: x.desc}, nil
 }
 

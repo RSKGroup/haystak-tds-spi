@@ -15,20 +15,49 @@ import (
 // ParseWrite parses INSERT/UPDATE/DELETE/CREATE/DROP. ok=false means it is not a write statement
 // (the caller should try the SELECT path); ok=true with a non-nil error means a malformed write.
 func ParseWrite(sql string) (*tds.WriteStmt, bool, error) {
+	st, ok, _, err := parseWrite(sql, false)
+	return st, ok, err
+}
+
+// ParseWriteKeyed is ParseWrite for a backend that takes the keys of the records a WHERE reaches: an UPDATE or DELETE carries its whole WHERE in Expr, with every operator a SELECT takes, where ParseWrite reads plain comparisons joined by AND only.
+func ParseWriteKeyed(sql string) (*tds.WriteStmt, bool, error) {
+	st, ok, _, err := parseWrite(sql, true)
+	return st, ok, err
+}
+
+// MatchQuery is the SELECT of key from the table an UPDATE or DELETE names under its WHERE, which finds the records the statement reaches; nil for a statement that is neither.
+func MatchQuery(sql, key string) (*tds.Query, error) {
+	st, ok, target, err := parseWrite(sql, true)
+	if !ok || err != nil || target == nil {
+		return nil, err
+	}
+	target.Select = []tds.SelectItem{{Column: key}}
+	switch {
+	case st.Update != nil:
+		target.Where = st.Update.Expr
+	case st.Delete != nil:
+		target.Where = st.Delete.Expr
+	default:
+		return nil, nil
+	}
+	return target, nil
+}
+
+func parseWrite(sql string, keyed bool) (*tds.WriteStmt, bool, *tds.Query, error) {
 	toks, tail := lex(sql)
-	p := &parser{toks: toks, tail: tail}
+	p := &parser{toks: toks, tail: tail, keyedWhere: keyed}
 	st, ok, perr := p.parseWrite()
 	if ok && perr == nil {
 		// The SELECT path has required this since it was written. Without it here, an unconsumed
 		// clause left the WHERE unparsed and the write silently widened to the whole table.
 		if t := p.peek(); t.kind != tEOF {
-			return nil, true, fmt.Errorf("tsql: unexpected %q after write statement; this form is not supported", t.text)
+			return nil, true, nil, fmt.Errorf("tsql: unexpected %q after write statement; this form is not supported", t.text)
 		}
 	}
 	if ok {
 		perr = withTail(perr, tail)
 	}
-	return st, ok, perr
+	return st, ok, p.target, perr
 }
 
 // DropTableList reads DROP TABLE name [, name ...] and answers the table part of each name; ok is false where the statement is not one.
@@ -131,6 +160,14 @@ func (p *parser) parseInsert() (*tds.Insert, error) {
 		}
 		p.next()
 	}
+	if p.peekIs("OUTPUT") {
+		p.next()
+		out, err := p.insertedList()
+		if err != nil {
+			return nil, err
+		}
+		ins.Output = out
+	}
 	if err := p.expectKeyword("VALUES"); err != nil {
 		return nil, err
 	}
@@ -163,12 +200,14 @@ func (p *parser) parseUpdate() (*tds.Update, error) {
 	if err != nil {
 		return nil, err
 	}
+	written := p.written
 	// Hints are no-ops but must be CONSUMED: leaving them made isKeyword("WHERE") false, so the
 	// predicate was dropped and the write widened to every row.
 	if err := p.tableHints(hintSource{write: true}); err != nil {
 		return nil, err
 	}
 	up := &tds.Update{Database: db, Schema: sch, Table: tbl}
+	p.target = &tds.Query{Database: db, Schema: sch, Table: tbl, Written: written}
 	if err := p.expectKeyword("SET"); err != nil {
 		return nil, err
 	}
@@ -194,6 +233,14 @@ func (p *parser) parseUpdate() (*tds.Update, error) {
 	}
 	if p.isKeyword("WHERE") {
 		p.next()
+		if p.keyedWhere {
+			e, err := p.orExpr()
+			if err != nil {
+				return nil, err
+			}
+			up.Expr = e
+			return up, nil
+		}
 		preds, err := p.simpleWhere()
 		if err != nil {
 			return nil, err
@@ -212,12 +259,22 @@ func (p *parser) parseDelete() (*tds.Delete, error) {
 	if err != nil {
 		return nil, err
 	}
+	written := p.written
 	if err := p.tableHints(hintSource{write: true}); err != nil {
 		return nil, err
 	}
 	del := &tds.Delete{Database: db, Schema: sch, Table: tbl}
+	p.target = &tds.Query{Database: db, Schema: sch, Table: tbl, Written: written}
 	if p.isKeyword("WHERE") {
 		p.next()
+		if p.keyedWhere {
+			e, err := p.orExpr()
+			if err != nil {
+				return nil, err
+			}
+			del.Expr = e
+			return del, nil
+		}
 		preds, err := p.simpleWhere()
 		if err != nil {
 			return nil, err
@@ -478,4 +535,33 @@ func sqlTypeToKind(t string) types.Type {
 		return types.Type{Kind: types.Bytes}
 	}
 	return types.Type{Kind: types.String, MaxLen: 255}
+}
+
+// insertedList reads the columns of an OUTPUT clause: inserted.name, [inserted].[name] or inserted.*, separated by commas.
+func (p *parser) insertedList() ([]string, error) {
+	var out []string
+	for {
+		if !p.peekIs("INSERTED") {
+			return nil, p.syntaxNear()
+		}
+		p.next()
+		if p.peek().kind != tDot {
+			return nil, p.syntaxNear()
+		}
+		p.next()
+		if p.peek().kind == tStar {
+			p.next()
+			out = append(out, "*")
+		} else {
+			if !p.identLike() {
+				return nil, p.syntaxNear()
+			}
+			out = append(out, p.peek().text)
+			p.next()
+		}
+		if p.peek().kind != tComma {
+			return out, nil
+		}
+		p.next()
+	}
 }

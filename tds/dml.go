@@ -12,6 +12,9 @@ type Insert struct {
 	Table    string
 	Columns  []string
 	Rows     [][]any
+
+	// Output holds the columns of an OUTPUT inserted.<column> clause, in the order written, "*" for inserted.*; empty where the statement has none. Only a backend that implements KeyedWriter is given a statement with one; the engine refuses it for any other, before anything is written.
+	Output []string
 }
 
 // Assignment is one SET column = Value pair in an Update.
@@ -27,6 +30,9 @@ type Update struct {
 	Table       string
 	Assignments []Assignment
 	Where       []Predicate
+
+	// Expr is the whole WHERE, read for a backend that implements KeyedWriter and nil for any other, which gets plain comparisons joined by AND in Where.
+	Expr *Expr
 }
 
 // Delete is a parsed DELETE: remove the rows matching Where (all rows when Where is empty).
@@ -35,6 +41,9 @@ type Delete struct {
 	Schema   string
 	Table    string
 	Where    []Predicate
+
+	// Expr is the whole WHERE, read for a backend that implements KeyedWriter and nil for any other.
+	Expr *Expr
 }
 
 // AlterTable is a parsed ALTER TABLE: add and/or drop columns.

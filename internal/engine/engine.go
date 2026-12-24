@@ -68,10 +68,20 @@ func dropEach(ctx context.Context, b tds.Backend, names []string) (int64, bool, 
 }
 
 func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, error) {
+	return execWriteSets(ctx, b, sql, nil)
+}
+
+// execWriteSets is execWrite that also hands back through sets the result sets a write sends: the messages of a backend that has something to say, and the rows of an OUTPUT clause.
+func execWriteSets(ctx context.Context, b tds.Backend, sql string, sets *tds.Rows) (int64, bool, error) {
 	if names, ok := tsql.DropTableList(sql); ok && len(names) > 1 {
 		return dropEach(ctx, b, names)
 	}
-	stmt, isWrite, err := tsql.ParseWrite(sql)
+	keyed, _ := b.(tds.KeyedWriter)
+	parse := tsql.ParseWrite
+	if keyed != nil {
+		parse = tsql.ParseWriteKeyed
+	}
+	stmt, isWrite, err := parse(sql)
 	if !isWrite {
 		return 0, false, nil
 	}
@@ -115,28 +125,44 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 			return n, true, err
 		}
 	}
+	if keyed != nil {
+		nameDatabase(ctx, stmt)
+	}
 	switch {
 	case stmt.Insert != nil:
 		w, ok := b.(tds.Writer)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
+		if len(stmt.Insert.Output) > 0 && keyed == nil {
+			return 0, true, fmt.Errorf("OUTPUT is not supported by this backend: %w", tds.ErrUnsupported)
+		}
 		res, err := w.Insert(ctx, stmt.Insert)
-		return res.RowsAffected, true, err
+		return answerWrite(ctx, b, sql, res, err, sets)
+	case stmt.Update != nil && keyed != nil:
+		res, err := keyedWrite(ctx, b, keyed, sql, stmt.Update.Database, stmt.Update.Schema, stmt.Update.Table, func(keys tds.Rows) (tds.Result, error) {
+			return keyed.UpdateKeys(ctx, stmt.Update, keys)
+		})
+		return answerWrite(ctx, b, sql, res, err, sets)
+	case stmt.Delete != nil && keyed != nil:
+		res, err := keyedWrite(ctx, b, keyed, sql, stmt.Delete.Database, stmt.Delete.Schema, stmt.Delete.Table, func(keys tds.Rows) (tds.Result, error) {
+			return keyed.DeleteKeys(ctx, stmt.Delete, keys)
+		})
+		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Update != nil:
 		w, ok := b.(tds.Writer)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
 		res, err := w.Update(ctx, stmt.Update)
-		return res.RowsAffected, true, err
+		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Delete != nil:
 		w, ok := b.(tds.Writer)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
 		res, err := w.Delete(ctx, stmt.Delete)
-		return res.RowsAffected, true, err
+		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.CreateTable != nil:
 		d, ok := b.(tds.DDL)
 		if !ok {
@@ -169,6 +195,19 @@ func execWrite(ctx context.Context, b tds.Backend, sql string) (int64, bool, err
 		return ddlDone, true, d.DropDatabase(ctx, stmt.DropDB)
 	}
 	return 0, false, nil
+}
+
+// nameDatabase gives a write that names no database the one the session is in, for a backend that takes writes by key and has no session of its own to ask.
+func nameDatabase(ctx context.Context, stmt *tds.WriteStmt) {
+	db := currentDB(ctx)
+	switch {
+	case stmt.Insert != nil && stmt.Insert.Database == "":
+		stmt.Insert.Database = db
+	case stmt.Update != nil && stmt.Update.Database == "":
+		stmt.Update.Database = db
+	case stmt.Delete != nil && stmt.Delete.Database == "":
+		stmt.Delete.Database = db
+	}
 }
 
 func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, error) {
@@ -209,8 +248,9 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 		}
 		return nil, affected, err
 	}
-	if affected, isWrite, err := execWrite(ctx, b, sql); isWrite {
-		return nil, affected, err
+	var sets tds.Rows
+	if affected, isWrite, err := execWriteSets(ctx, b, sql, &sets); isWrite {
+		return sets, affected, err
 	}
 	rs, err := selectQuery(ctx, b, sql)
 	return rs, -1, err
@@ -218,11 +258,22 @@ func queryOne(ctx context.Context, b tds.Backend, sql string) (tds.Rows, int64, 
 
 // selectQuery runs a SELECT as the parser reads it: the part of a statement that is a query and nothing else.
 func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, error) {
-	db := currentDB(ctx)
 	q, err := tsql.Parse(sql)
 	if err != nil {
 		return nil, err
 	}
+	return runMatch(ctx, b, q, func() *tds.Query {
+		again, perr := tsql.Parse(sql)
+		if perr != nil {
+			return nil
+		}
+		return again
+	})
+}
+
+// runMatch runs a parsed query as the session's SELECT; again parses the same text afresh for the errors that name every name a statement lacks.
+func runMatch(ctx context.Context, b tds.Backend, q *tds.Query, again func() *tds.Query) (tds.Rows, error) {
+	db := currentDB(ctx)
 	named := databaseSlot(ctx, b)
 	prepareQuery(q, db, named)
 	if describing(ctx) {
@@ -235,12 +286,12 @@ func selectQuery(ctx context.Context, b tds.Backend, sql string) (tds.Rows, erro
 	}
 	ctx = withSchemaCache(ctx) // per-statement memo: repeated catalog introspection (APPLY/correlated subqueries over sys.*) derives the schema once
 	fresh := func() *tds.Query {
-		again, perr := tsql.Parse(sql)
-		if perr != nil {
+		next := again()
+		if next == nil {
 			return nil
 		}
-		prepareQuery(again, db, named)
-		return again
+		prepareQuery(next, db, named)
+		return next
 	}
 	if len(unreachable(q)) > 0 {
 		if err := allNameErrors(ctx, b, fresh); err != nil {

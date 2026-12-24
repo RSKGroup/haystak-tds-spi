@@ -60,6 +60,17 @@ type Writer interface {
 	Delete(ctx context.Context, del *Delete) (Result, error)
 }
 
+// KeyedWriter is the optional write contract of a backend whose tables each have one key column that names a record. For an UPDATE or DELETE the engine reads the keys of the records the statement's WHERE reaches, with any operator a SELECT takes, and hands them over, so the backend never evaluates a WHERE of its own. A backend that implements it takes its UPDATEs and DELETEs here and not through Writer.
+type KeyedWriter interface {
+	Writer
+	// WriteKey is the column that holds the key of the table, or the error that refuses a write to it.
+	WriteKey(ctx context.Context, database, schema, table string) (string, error)
+	// UpdateKeys applies the assignments to the records whose keys are the first column of keys, which the engine closes.
+	UpdateKeys(ctx context.Context, up *Update, keys Rows) (Result, error)
+	// DeleteKeys removes the records whose keys are the first column of keys, which the engine closes.
+	DeleteKeys(ctx context.Context, del *Delete, keys Rows) (Result, error)
+}
+
 // Aggregator optionally pushes a pure aggregation (no joins); return ErrAggregateUnsupported to fall back to scan.
 type Aggregator interface {
 	Aggregate(ctx context.Context, q *Query) (Rows, error)
@@ -161,4 +172,10 @@ type Rows interface {
 // Result reports the outcome of a write: the number of rows affected.
 type Result struct {
 	RowsAffected int64
+
+	// Output is the rows an INSERT's OUTPUT clause asked for, with the columns it named, or nil where the statement had none; the engine sends them as a result set and closes them.
+	Output Rows
+
+	// Notices are messages the client reads before the count, with no error: a write that did something its author may not expect says so.
+	Notices []string
 }
