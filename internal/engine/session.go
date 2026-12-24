@@ -245,6 +245,9 @@ func (s *Session) runBatch(ctx context.Context, sql string, top bool) ([]Result,
 		setLastError(ctx, err)
 		return nil, "", err
 	}
+	if err := syntaxFirst(ctx, s.b, stmts); err != nil { // and a batch that writes is read to its last statement before the first runs
+		return nil, "", err
+	}
 	if err := s.prebind(ctx, stmts); err != nil { // and binds it to the tables that are there
 		setLastError(ctx, err)
 		return nil, "", err
