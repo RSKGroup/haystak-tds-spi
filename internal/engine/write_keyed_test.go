@@ -599,3 +599,16 @@ func TestAWriteToASessionTableUnderImplicitTransactionsIsUndoneByTheRollback(t *
 		t.Errorf("the session table holds %s after the rollback, want it empty", got)
 	}
 }
+
+func TestTwoWritesUnderImplicitTransactionsAreOneTransaction(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	s := engine.NewSession(k, "")
+	for _, sql := range []string{"SET IMPLICIT_TRANSACTIONS ON", "UPDATE users SET name = 'x' WHERE id = 1", "DELETE FROM users WHERE id = 2"} {
+		if _, _, err := s.ExecBatch(context.Background(), sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if got := trancount(t, s); fmt.Sprint(got) != "1" {
+		t.Errorf("@@TRANCOUNT = %v after two writes, want the one transaction", got)
+	}
+}
