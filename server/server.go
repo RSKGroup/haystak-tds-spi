@@ -491,10 +491,14 @@ func buildTokens(results []engine.Result, envDB string, final error, inProc bool
 	return out, nil
 }
 
-// respond sends the answer to a message. A client that canceled while the statement ran is answered as SQL Server answers it, with the acknowledgement of the cancel alone: the statement's own result is discarded, and what the statement wrote is in its error, which the log keeps.
+// respond sends the answer to a message. A client that canceled while the statement ran is answered as SQL Server answers it: the end of the statement with no error of its own, then the acknowledgement of the cancel. What the write said when it stopped, such as how many records it had written, goes before the end as an informational message.
 func (s *Server) respond(conn net.Conn, ctx context.Context, payload []byte) error {
 	if w, ok := engine.WatcherFrom(ctx).(*connWatch); ok && w.canceled() {
-		if err := s.send(conn, wire.CancelDone()); err != nil {
+		var ended []byte
+		if msg := w.report(); msg != "" {
+			ended = wire.BuildInfo(wire.InfoToken{Msg: msg, State: 1})
+		}
+		if err := s.send(conn, append(ended, wire.CancelDone()...)); err != nil {
 			return err
 		}
 		return s.send(conn, wire.AttentionAck())

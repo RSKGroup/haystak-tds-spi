@@ -23,6 +23,7 @@ type connWatch struct {
 	attention bool
 	gone      error
 	acked     bool
+	said      string
 	held      []wire.Message
 	running   bool
 	over      chan struct{}
@@ -112,4 +113,17 @@ func (w *connWatch) acknowledged() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.acked
+}
+
+// Said keeps what the write that was running said when it ended.
+func (w *connWatch) Said(msg string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.said = msg
+}
+
+func (w *connWatch) report() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.said
 }

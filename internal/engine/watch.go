@@ -54,3 +54,15 @@ func whileWriting(ctx context.Context) (context.Context, func()) {
 		cancel(nil)
 	}
 }
+
+type said interface{ Said(msg string) }
+
+// tellWatcher hands the host the message of a write that failed, so that it can tell a client that canceled what the write had done.
+func tellWatcher(ctx context.Context, err error) {
+	if err == nil {
+		return
+	}
+	if s, ok := WatcherFrom(ctx).(said); ok {
+		s.Said(err.Error())
+	}
+}

@@ -4,6 +4,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -120,8 +121,16 @@ func TestAnAttentionWhileAWriteRunsStopsTheWriteAndIsAnsweredAtOnce(t *testing.T
 	<-b.reached
 	sendOnly(t, c, wire.PacketAttention, nil)
 
-	if got := txTokens(t, readMessage(t, c).Payload); len(got) != 1 || got[0] != "DONE 0x0002 cmd 0" {
-		t.Fatalf("the answer was %v, want the statement ended with the error bit and no message, as SQL Server ends it", got)
+	first := readMessage(t, c).Payload
+	if len(first) < 3 || first[0] != 0xAB {
+		t.Fatalf("the answer began with %x, want the message of the write that stopped", first)
+	}
+	end := 3 + int(binary.LittleEndian.Uint16(first[1:3]))
+	if !strings.Contains(string(utf16Text(first[:end])), "records were written") {
+		t.Errorf("the message of the write was %q, want how many records it had written", utf16Text(first[:end]))
+	}
+	if got := txTokens(t, first[end:]); len(got) != 1 || got[0] != "DONE 0x0002 cmd 0" {
+		t.Fatalf("the statement ended with %v, want the error bit and no error of its own, as SQL Server ends it", got)
 	}
 	if got := txTokens(t, readMessage(t, c).Payload); len(got) != 1 || got[0] != "DONE 0x0020 cmd 0" {
 		t.Fatalf("the next message was %v, want the acknowledgement of the cancel", got)
@@ -241,4 +250,9 @@ func TestAnAttentionAfterAReadIsAnsweredAfterTheRead(t *testing.T) {
 	if ack := txTokens(t, readMessage(t, c).Payload); len(ack) != 1 || ack[0] != "DONE 0x0020 cmd 0" {
 		t.Errorf("after the read came %v, want the acknowledgement", ack)
 	}
+}
+
+// utf16Text is the text of a token that holds UTF-16 text, with the zero bytes left out.
+func utf16Text(b []byte) []byte {
+	return bytes.ReplaceAll(b, []byte{0}, nil)
 }
