@@ -36,16 +36,16 @@ func keyedWrite(ctx context.Context, b tds.Backend, kw tds.KeyedWriter, sql, dat
 
 // answerWrite is what a write answers once the backend has: the count it affected, noted against the open transaction, and any messages and OUTPUT rows as the result sets that go before the count.
 func answerWrite(ctx context.Context, b tds.Backend, sql string, res tds.Result, err error, sets *tds.Rows) (int64, bool, error) {
+	if res.RowsAffected > 0 && b.Capabilities().Tx == tds.TxNone {
+		if st := stateFrom(ctx); st != nil {
+			st.tx.noteLive(res.RowsAffected)
+		}
+	}
 	if err != nil {
 		if res.Output != nil {
 			res.Output.Close()
 		}
 		return 0, true, err
-	}
-	if res.RowsAffected > 0 && b.Capabilities().Tx == tds.TxNone {
-		if st := stateFrom(ctx); st != nil {
-			st.tx.noteLive(res.RowsAffected)
-		}
 	}
 	if sets == nil || (len(res.Notices) == 0 && res.Output == nil) {
 		return res.RowsAffected, true, nil

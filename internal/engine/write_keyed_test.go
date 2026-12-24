@@ -32,6 +32,8 @@ type keyedBackend struct {
 	outCols  []string
 	inserts  int
 	seenDB   []string
+	failAt   int64
+	failWith error
 }
 
 func (k *keyedBackend) Capabilities() tds.Caps {
@@ -68,6 +70,9 @@ func (k *keyedBackend) UpdateKeys(_ context.Context, up *tds.Update, keys tds.Ro
 	k.seenDB = append(k.seenDB, "update:"+up.Database)
 	got, err := keysOf(keys)
 	k.updated, k.assigned = got, up.Assignments
+	if k.failWith != nil {
+		return tds.Result{RowsAffected: k.failAt}, k.failWith
+	}
 	return tds.Result{RowsAffected: int64(len(got)), Notices: k.notices}, err
 }
 
@@ -460,5 +465,34 @@ func TestAKeyedWriteNamesTheDatabaseTheSessionIsIn(t *testing.T) {
 		if got := strings.Join(k.seenDB, " "); got != want {
 			t.Errorf("%s: the backend saw %q, want %q", sql, got, want)
 		}
+	}
+}
+
+func TestAWriteThatFailsAfterChangingSomeRecordsStillCountsThemForARollback(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New(), failAt: 1, failWith: errors.New("the write stopped after 1 record")}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	if _, err := s.Transact(ctx, engine.TxBegin, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ExecBatch(ctx, "UPDATE users SET name = 'x'"); err == nil {
+		t.Fatal("the failing write answered no error")
+	}
+	_, err := s.Transact(ctx, engine.TxRollback, "")
+	if err == nil || !strings.Contains(err.Error(), "1 record change the transaction wrote were already applied") {
+		t.Fatalf("the rollback says %v, want the one change that landed before the failure", err)
+	}
+}
+
+func TestAWriteThatFailsBeforeChangingAnythingLeavesARollbackPlain(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New(), failWith: errors.New("refused")}
+	s := engine.NewSession(k, "")
+	ctx := context.Background()
+	if _, err := s.Transact(ctx, engine.TxBegin, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = s.ExecBatch(ctx, "UPDATE users SET name = 'x'")
+	if _, err := s.Transact(ctx, engine.TxRollback, ""); err != nil {
+		t.Errorf("a write that changed nothing left a rollback that says %v", err)
 	}
 }
