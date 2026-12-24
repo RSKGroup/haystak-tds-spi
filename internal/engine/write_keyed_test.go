@@ -318,11 +318,11 @@ func TestARollbackAfterWritesToABackendWithNoTransactionsSaysTheChangesStay(t *t
 		batch string
 		want  string
 	}{
-		"an update": {"BEGIN TRAN; UPDATE users SET name = 'x' WHERE id = 1; ROLLBACK", "1 record change the transaction wrote were"},
-		"a delete":  {"BEGIN TRAN; DELETE FROM users; ROLLBACK TRAN", "2 record changes the transaction wrote were"},
-		"an insert": {"BEGIN TRANSACTION; INSERT INTO users (id, name) VALUES (3, 'x'); ROLLBACK TRANSACTION", "1 record change the transaction wrote were"},
+		"an update": {"BEGIN TRAN; UPDATE users SET name = 'x' WHERE id = 1; ROLLBACK", "not undone: 1 record change."},
+		"a delete":  {"BEGIN TRAN; DELETE FROM users; ROLLBACK TRAN", "not undone: 2 record changes."},
+		"an insert": {"BEGIN TRANSACTION; INSERT INTO users (id, name) VALUES (3, 'x'); ROLLBACK TRANSACTION", "not undone: 1 record change."},
 		"two writes": {"BEGIN TRAN; UPDATE users SET name = 'x' WHERE id = 1; DELETE FROM users WHERE id = 2; ROLLBACK",
-			"2 record changes the transaction wrote were"},
+			"not undone: 2 record changes."},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -479,7 +479,7 @@ func TestAWriteThatFailsAfterChangingSomeRecordsStillCountsThemForARollback(t *t
 		t.Fatal("the failing write answered no error")
 	}
 	_, err := s.Transact(ctx, engine.TxRollback, "")
-	if err == nil || !strings.Contains(err.Error(), "1 record change the transaction wrote were already applied") {
+	if err == nil || !strings.Contains(err.Error(), "was already applied and is not undone: 1 record change.") {
 		t.Fatalf("the rollback says %v, want the one change that landed before the failure", err)
 	}
 }

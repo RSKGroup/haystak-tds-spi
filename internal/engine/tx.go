@@ -142,7 +142,7 @@ func (x *txState) rollback(store *tempStore, name string) (TxEvent, error) {
 
 // errChangesStay is what a ROLLBACK answers when the transaction wrote records of the backend, which a backend with no transactions of its own cannot give back: the transaction is over and the changes are not.
 func errChangesStay(n int64) error {
-	return &changesStay{txError(50000, "The transaction was rolled back, but %d record %s the transaction wrote were already applied and are not undone.", n, plural(n, "change", "changes"))}
+	return &changesStay{txError(50000, "The transaction was rolled back, but what it wrote was already applied and is not undone: %d record %s.", n, plural(n, "change", "changes"))}
 }
 
 func plural(n int64, one, many string) string {
