@@ -42,6 +42,7 @@ func answerWrite(ctx context.Context, b tds.Backend, sql string, res tds.Result,
 		}
 	}
 	if err != nil {
+		tellWatcher(ctx, err)
 		if res.Output != nil {
 			res.Output.Close()
 		}

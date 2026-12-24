@@ -144,6 +144,9 @@ func EndInProc(resp []byte) []byte {
 // EmptyDone is a standalone DONE(final) response for a command with no result set.
 func EmptyDone() []byte { return done(DoneFinal, 0, 0) }
 
+// CancelDone ends a statement the client canceled, as a DONE with the error bit and no message.
+func CancelDone() []byte { return done(0x0002, 0, 0) }
+
 // AttentionAck acknowledges a client ATTENTION (cancel) with a DONE carrying the attention status bit.
 func AttentionAck() []byte { return done(0x0020, 0, 0) }
 

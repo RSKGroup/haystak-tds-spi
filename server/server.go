@@ -260,15 +260,34 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 	sess.StreamRows()
 	defer sess.Close()
 	prep := newPrepared()
+	var held []wire.Message
 	for {
-		msg, err := wire.ReadMessage(conn)
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				s.logf("read error: %v", err)
+		var msg wire.Message
+		if len(held) > 0 {
+			msg, held = held[0], held[1:]
+		} else {
+			var err error
+			if msg, err = wire.ReadMessage(conn); err != nil {
+				if !errors.Is(err, io.EOF) {
+					s.logf("read error: %v", err)
+				}
+				return
 			}
+		}
+		watch := newConnWatch(conn)
+		keep := s.handleMessage(conn, sess, prep, engine.WithWatcher(ctx, watch), info, seeAll, msg)
+		attention, heard, gone := watch.finish()
+		held = append(held, heard...)
+		if !keep {
 			return
 		}
-		if !s.handleMessage(conn, sess, prep, ctx, info, seeAll, msg) {
+		if attention && !watch.acknowledged() && s.send(conn, wire.AttentionAck()) != nil {
+			return
+		}
+		if gone != nil {
+			if !errors.Is(gone, io.EOF) {
+				s.logf("read error: %v", gone)
+			}
 			return
 		}
 	}
@@ -298,22 +317,22 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, prep *prepar
 		calls, ok := wire.ParseRPCs(msg.Payload)
 		if !ok {
 			s.logf("rpc decode declined: %s", wire.RPCDiag(msg.Payload))
-			return s.send(conn, answer(procRefused("The incoming tabular data stream (TDS) remote procedure call (RPC) protocol stream is incorrect."))) == nil
+			return s.respond(conn, ctx, answer(procRefused("The incoming tabular data stream (TDS) remote procedure call (RPC) protocol stream is incorrect."))) == nil
 		}
 		if len(calls) > 1 || calls[0].Err != "" || preparedProc(calls[0]) {
-			return s.send(conn, answer(s.rpcCalls(ctx, sess, prep, info, seeAll, calls))) == nil
+			return s.respond(conn, ctx, answer(s.rpcCalls(ctx, sess, prep, info, seeAll, calls))) == nil
 		}
 		expanded, ok := calls[0].SQL()
 		if !ok {
 			s.logf("rpc declined: %s", wire.RPCDiag(msg.Payload))
-			return s.send(conn, answer(procRefused(notSupportedRPC(calls[0])))) == nil
+			return s.respond(conn, ctx, answer(procRefused(notSupportedRPC(calls[0])))) == nil
 		}
 		sql = expanded
 	case wire.PacketAttention:
 		_ = s.send(conn, wire.AttentionAck()) // ack the cancel so the client doesn't wait forever
 		return true
 	case wire.PacketTransactionManager:
-		return s.send(conn, answer(s.transactionResponse(ctx, sess, msg.Payload))) == nil
+		return s.respond(conn, ctx, answer(s.transactionResponse(ctx, sess, msg.Payload))) == nil
 	default:
 		return true
 	}
@@ -325,10 +344,10 @@ func (s *Server) handleMessage(conn net.Conn, sess *engine.Session, prep *prepar
 	resp, rerr := buildBatchResponse(results, envDB, err)
 	if rerr != nil { // a set failed as it was read: the sets before it go out, then its error
 		s.logf("response error: %v", rerr)
-		_ = s.send(conn, answer(append(resp, errorResponse(rerr)...)))
+		_ = s.respond(conn, ctx, answer(append(resp, errorResponse(rerr)...)))
 		return true
 	}
-	return s.send(conn, answer(resp)) == nil
+	return s.respond(conn, ctx, answer(resp)) == nil
 }
 
 // execBatch runs one batch for a client, which sees the sessions of its own login or all of them as the host allows.
@@ -470,6 +489,21 @@ func buildTokens(results []engine.Result, envDB string, final error, inProc bool
 		out = append(out, wire.EmptyDone()...) // the DONE that closes the batch follows a message
 	}
 	return out, nil
+}
+
+// respond sends the answer to a message. A client that canceled while the statement ran is answered as SQL Server answers it: the end of the statement with no error of its own, then the acknowledgement of the cancel. What the write said when it stopped, such as how many records it had written, goes before the end as an informational message.
+func (s *Server) respond(conn net.Conn, ctx context.Context, payload []byte) error {
+	if w, ok := engine.WatcherFrom(ctx).(*connWatch); ok && w.canceled() {
+		var ended []byte
+		if msg := w.report(); msg != "" {
+			ended = wire.BuildInfo(wire.InfoToken{Msg: msg, State: 1})
+		}
+		if err := s.send(conn, append(ended, wire.CancelDone()...)); err != nil {
+			return err
+		}
+		return s.send(conn, wire.AttentionAck())
+	}
+	return s.send(conn, payload)
 }
 
 func (s *Server) send(conn net.Conn, payload []byte) error {
