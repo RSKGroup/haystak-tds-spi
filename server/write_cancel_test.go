@@ -185,6 +185,7 @@ func TestAMessageSentWhileAWriteRunsIsAnsweredAfterIt(t *testing.T) {
 	b := newSlowWriter()
 	c := signIn(t, startSlowGateway(t, b), "ada", "pw")
 	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second)) // a message lost for good would otherwise be waited for forever
 	sendOnly(t, c, wire.PacketSQLBatch, batchBody(insertOf(10)))
 	<-b.reached
 	sendOnly(t, c, wire.PacketSQLBatch, batchBody("SELECT 9"))
