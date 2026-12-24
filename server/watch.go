@@ -22,6 +22,7 @@ type connWatch struct {
 	closeOnce sync.Once
 	attention bool
 	gone      error
+	acked     bool
 	held      []wire.Message
 	running   bool
 	over      chan struct{}
@@ -94,4 +95,21 @@ func (w *connWatch) finish() (attention bool, held []wire.Message, gone error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.attention, w.held, w.gone
+}
+
+// canceled is whether the client's cancel has been heard, which ends the listening so that nothing it sent later is lost; the answer to the statement is then the acknowledgement of the cancel, and finish is told it was sent.
+func (w *connWatch) canceled() bool {
+	w.end()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.attention {
+		w.acked = true
+	}
+	return w.attention
+}
+
+func (w *connWatch) acknowledged() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.acked
 }

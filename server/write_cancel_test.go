@@ -104,6 +104,7 @@ func insertOf(n int) string {
 
 func readMessage(t *testing.T, c net.Conn) wire.Message {
 	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second)) // a message that never comes fails the test and does not hang it
 	m, err := wire.ReadMessage(c)
 	if err != nil {
 		t.Fatal(err)
@@ -119,12 +120,8 @@ func TestAnAttentionWhileAWriteRunsStopsTheWriteAndIsAnsweredAtOnce(t *testing.T
 	<-b.reached
 	sendOnly(t, c, wire.PacketAttention, nil)
 
-	got := txTokens(t, readMessage(t, c).Payload)
-	if len(got) < 1 || !strings.HasPrefix(got[0], "ERROR") {
-		t.Fatalf("the answer was %v, want the statement's error", got)
-	}
-	if ack := txTokens(t, readMessage(t, c).Payload); len(ack) != 1 || ack[0] != "DONE 0x0020 cmd 0" {
-		t.Errorf("after the error came %v, want the acknowledgement of the attention", ack)
+	if got := txTokens(t, readMessage(t, c).Payload); len(got) != 1 || got[0] != "DONE 0x0020 cmd 0" {
+		t.Fatalf("the answer was %v, want the acknowledgement of the cancel alone, as SQL Server answers it", got)
 	}
 	at := b.written.Load()
 	if at >= 100 || !b.sawStop.Load() {
@@ -158,7 +155,6 @@ func TestAnUpdateAndADeleteAreStoppedByAnAttentionToo(t *testing.T) {
 		sendOnly(t, c, wire.PacketSQLBatch, batchBody(stmt))
 		<-b.reached
 		sendOnly(t, c, wire.PacketAttention, nil)
-		readMessage(t, c)
 		readMessage(t, c)
 		if !b.sawStop.Load() || b.written.Load() >= 200 {
 			t.Errorf("%s: %d of 200 records were written; the backend saw its context stopped: %v", stmt, b.written.Load(), b.sawStop.Load())

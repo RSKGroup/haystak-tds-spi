@@ -20,6 +20,12 @@ func WithWatcher(ctx context.Context, w Watcher) context.Context {
 	return context.WithValue(ctx, watcherKey{}, w)
 }
 
+// WatcherFrom is the Watcher ctx carries, or nil.
+func WatcherFrom(ctx context.Context) Watcher {
+	w, _ := ctx.Value(watcherKey{}).(Watcher)
+	return w
+}
+
 // ErrClientStopped is the cause of the context a write runs under when the client canceled the statement or closed the connection.
 var ErrClientStopped = errors.New("the client canceled the statement or closed the connection")
 
