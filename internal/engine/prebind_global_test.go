@@ -63,7 +63,7 @@ func TestTheGlobalTablesAStatementNamesAreCopiedIntoTheShadow(t *testing.T) {
 func TestAStatementWithNoScopeCopiesNoGlobalTable(t *testing.T) {
 	var none *tempStore
 	none.shadowGlobals(newTempStore(nil), "SELECT c FROM ##x")
-	if err := bindStatements(context.Background(), nil, []string{"SELECT x FROM ##c", "SELECT y FROM ##c"}, 1); err != nil {
+	if err := bindStatements(context.Background(), nil, []string{"SELECT x FROM ##c", "SELECT y FROM ##c"}, 1, nil); err != nil {
 		t.Errorf("bindStatements: %v", err)
 	}
 }

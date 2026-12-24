@@ -78,7 +78,8 @@ func shadowContext(ctx context.Context, sh *tempStore) context.Context {
 
 // prebind is the error SQL Server answers for the statements of a batch when it reads them, before the first one runs; nil where there is none, or only one statement stands in the batch (it fails as it runs, the same).
 func (s *Session) prebind(ctx context.Context, stmts []string) error {
-	return bindStatements(withHome(WithDatabase(ctx, s.db), s.home), s.b, stmts, 2)
+	ctx = withHome(WithDatabase(ctx, s.db), s.home)
+	return bindStatements(ctx, s.b, stmts, 2, s.plainBinder(ctx, stmts))
 }
 
 // prebindControl is prebind for a batch with control flow: the statements of every branch, with the batch's variables as the NULL of their type.
@@ -95,10 +96,10 @@ func bindText(ctx context.Context, b tds.Backend, sql string, min int) error {
 	if err != nil {
 		return nil
 	}
-	return bindStatements(ctx, b, batch.Split(resolved), min)
+	return bindStatements(ctx, b, batch.Split(resolved), min, nil)
 }
 
-func bindStatements(ctx context.Context, b tds.Backend, stmts []string, min int) error {
+func bindStatements(ctx context.Context, b tds.Backend, stmts []string, min int, plain func(string) error) error {
 	ts := tempStoreFrom(ctx)
 	n := 0
 	for _, st := range stmts {
@@ -111,14 +112,18 @@ func bindStatements(ctx context.Context, b tds.Backend, stmts []string, min int)
 	}
 	var bind func(string) error
 	for _, stmt := range stmts {
-		if !strings.ContainsAny(stmt, "#@") && leadKeyword(stmt) != "USE" {
-			continue
+		if strings.ContainsAny(stmt, "#@") || leadKeyword(stmt) == "USE" {
+			if bind == nil {
+				bind = binderFor(ctx, b, ts)
+			}
+			if err := bind(stmt); err != nil {
+				return err
+			}
 		}
-		if bind == nil {
-			bind = binderFor(ctx, b, ts)
-		}
-		if err := bind(stmt); err != nil {
-			return err
+		if plain != nil {
+			if err := plain(stmt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
