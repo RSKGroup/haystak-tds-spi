@@ -137,16 +137,22 @@ func execWriteSets(ctx context.Context, b tds.Backend, sql string, sets *tds.Row
 		if len(stmt.Insert.Output) > 0 && keyed == nil {
 			return 0, true, fmt.Errorf("OUTPUT is not supported by this backend: %w", tds.ErrUnsupported)
 		}
-		res, err := w.Insert(ctx, stmt.Insert)
+		wctx, end := whileWriting(ctx)
+		res, err := w.Insert(wctx, stmt.Insert)
+		end()
 		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Update != nil && keyed != nil:
 		res, err := keyedWrite(ctx, b, keyed, sql, stmt.Update.Database, stmt.Update.Schema, stmt.Update.Table, func(keys tds.Rows) (tds.Result, error) {
-			return keyed.UpdateKeys(ctx, stmt.Update, keys)
+			wctx, end := whileWriting(ctx)
+			defer end()
+			return keyed.UpdateKeys(wctx, stmt.Update, keys)
 		})
 		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Delete != nil && keyed != nil:
 		res, err := keyedWrite(ctx, b, keyed, sql, stmt.Delete.Database, stmt.Delete.Schema, stmt.Delete.Table, func(keys tds.Rows) (tds.Result, error) {
-			return keyed.DeleteKeys(ctx, stmt.Delete, keys)
+			wctx, end := whileWriting(ctx)
+			defer end()
+			return keyed.DeleteKeys(wctx, stmt.Delete, keys)
 		})
 		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Update != nil:
@@ -154,14 +160,18 @@ func execWriteSets(ctx context.Context, b tds.Backend, sql string, sets *tds.Row
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		res, err := w.Update(ctx, stmt.Update)
+		wctx, end := whileWriting(ctx)
+		res, err := w.Update(wctx, stmt.Update)
+		end()
 		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.Delete != nil:
 		w, ok := b.(tds.Writer)
 		if !ok {
 			return 0, true, tds.ErrUnsupported
 		}
-		res, err := w.Delete(ctx, stmt.Delete)
+		wctx, end := whileWriting(ctx)
+		res, err := w.Delete(wctx, stmt.Delete)
+		end()
 		return answerWrite(ctx, b, sql, res, err, sets)
 	case stmt.CreateTable != nil:
 		d, ok := b.(tds.DDL)

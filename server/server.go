@@ -260,15 +260,34 @@ func (s *Server) serve(conn net.Conn, princ tds.Principal, initialDB string, inf
 	sess.StreamRows()
 	defer sess.Close()
 	prep := newPrepared()
+	var held []wire.Message
 	for {
-		msg, err := wire.ReadMessage(conn)
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				s.logf("read error: %v", err)
+		var msg wire.Message
+		if len(held) > 0 {
+			msg, held = held[0], held[1:]
+		} else {
+			var err error
+			if msg, err = wire.ReadMessage(conn); err != nil {
+				if !errors.Is(err, io.EOF) {
+					s.logf("read error: %v", err)
+				}
+				return
 			}
+		}
+		watch := newConnWatch(conn)
+		keep := s.handleMessage(conn, sess, prep, engine.WithWatcher(ctx, watch), info, seeAll, msg)
+		attention, heard, gone := watch.finish()
+		held = append(held, heard...)
+		if !keep {
 			return
 		}
-		if !s.handleMessage(conn, sess, prep, ctx, info, seeAll, msg) {
+		if attention && s.send(conn, wire.AttentionAck()) != nil {
+			return
+		}
+		if gone != nil {
+			if !errors.Is(gone, io.EOF) {
+				s.logf("read error: %v", gone)
+			}
 			return
 		}
 	}
