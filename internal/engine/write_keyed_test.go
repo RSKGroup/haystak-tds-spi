@@ -23,6 +23,7 @@ type keyedBackend struct {
 	*inmem.Backend
 	tx       tds.TxModel
 	keyErr   error
+	keyCol   string
 	updated  []string
 	deleted  []string
 	assigned []tds.Assignment
@@ -41,6 +42,9 @@ func (k *keyedBackend) Capabilities() tds.Caps {
 func (k *keyedBackend) WriteKey(_ context.Context, _, _, table string) (string, error) {
 	if k.keyErr != nil {
 		return "", k.keyErr
+	}
+	if k.keyCol != "" {
+		return k.keyCol, nil
 	}
 	return "id", nil
 }
@@ -406,5 +410,31 @@ func TestAnOutputClauseIsRefusedBeforeAnyWriteByABackendThatCannotAnswerIt(t *te
 	}
 	if got := collectRows(t, rs); len(got) != 0 {
 		t.Errorf("the refused INSERT wrote %v", got)
+	}
+}
+
+func TestTheKeysAreTheColumnTheBackendNamesWhateverItsPlaceInTheTable(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New(), keyCol: "name"}
+	if _, err := runKeyed(t, k, "DELETE FROM users WHERE id = 1 OR id = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(k.deleted) != "[ada alan]" {
+		t.Errorf("keys %v, want the names", k.deleted)
+	}
+}
+
+func TestTheErrorOfARollbackThatLeavesChangesDoesNotEndTheBatch(t *testing.T) {
+	k := &keyedBackend{Backend: inmem.New()}
+	res, _, err := engine.NewSession(k, "").ExecBatch(context.Background(), "BEGIN TRAN; UPDATE users SET name = 'x' WHERE id = 1; ROLLBACK; SELECT 7 AS n")
+	if err != nil {
+		t.Fatalf("the error ended the batch: %v", err)
+	}
+	var sawError, sawSelect bool
+	for _, r := range res {
+		sawError = sawError || r.Err != nil
+		sawSelect = sawSelect || (r.Rows != nil && fmt.Sprint(collectRows(t, r.Rows)) == "[[7]]")
+	}
+	if !sawError || !sawSelect {
+		t.Errorf("error seen %v, the SELECT after it seen %v", sawError, sawSelect)
 	}
 }
