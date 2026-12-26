@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.24.0 - 2026-12-26
 
 **A batch that writes is bound to the tables before the first statement runs, so a column that a table does not have changes nothing (2261).** SQL Server answers Msg 207 `Invalid column name` for a table that is there and lacks the column a statement names, and runs none of the batch: `INSERT INTO t (id) VALUES (1); UPDATE t SET nosuchcol = 1` leaves `t` as it was. The toolkit ran such a script one statement at a time, so the `INSERT` was applied and the person saw only the error. A batch that holds an `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `TRUNCATE` now has its `INSERT` column lists, its `UPDATE` assignments and `WHERE`, its `DELETE` `WHERE` and its `SELECT` bound to the backend's tables as they are when the batch is read, without reading a record, and the first such error in the text of the batch (Msg 207, Msg 209, Msg 4104) answers with nothing run. A table that is not there is found when its statement is reached, as SQL Server finds it (Msg 208): the statements before it have run, and so have the statements of a table the batch makes itself. A batch that only reads, a statement alone in its batch, a statement that names a `#` table or a variable, and the statements after a `USE` answer as they did; text run by `EXEC` is read as a batch of its own.
 
